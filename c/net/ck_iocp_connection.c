@@ -244,6 +244,9 @@ static void ck_net_io_finish_locked(ck_net_io_operation_t *operation,
 			? operation->buffer_length : 0;
 	result->peer_eof = operation->base.kind == CK_NET_OPERATION_RECEIVE
 			&& error == ERROR_SUCCESS && bytes_transferred == 0;
+	result->cancelled_by_close = connection->socket == INVALID_SOCKET
+			&& (error == ERROR_OPERATION_ABORTED
+			|| error == ERROR_CONNECTION_ABORTED);
 }
 
 int ck_net_connection_retire(const ck_net_iocp_completion_t *completion,

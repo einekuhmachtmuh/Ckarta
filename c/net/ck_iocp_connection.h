@@ -34,6 +34,7 @@ typedef struct ck_net_io_result
 	const char *buffer;
 	DWORD buffer_capacity;
 	int peer_eof;
+	int cancelled_by_close;
 } ck_net_io_result_t;
 
 /*
@@ -67,7 +68,10 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
  * was continued, 1 when a final result is ready, and a negative API misuse
  * error otherwise. I/O failures are returned in result.error, not as a
  * negative function result. Results are move-only: do not copy the structure;
- * release exactly once, after consuming any receive buffer view.
+ * release exactly once, after consuming any receive buffer view. The raw
+ * completion error is preserved. cancelled_by_close is set only after this
+ * owner successfully closed the socket and the raw completion status is
+ * ERROR_OPERATION_ABORTED or ERROR_CONNECTION_ABORTED.
  */
 int ck_net_connection_retire(const ck_net_iocp_completion_t *completion,
 		ck_net_io_result_t *result);

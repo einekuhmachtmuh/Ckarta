@@ -2,50 +2,63 @@
 
 ## Scope and baseline
 
-Investigated the user-reported UCRT64 build/test failure on branch `UCRT64-dev`. Live base HEAD: `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`. Root `WORKING_RULES`, session prompt, document map and work state were read first. Specialist review covered the Winsock listener/connection source, loopback test, event/connection/cancellation contracts, error handling, naming rules, and the live Windows workflow.
+Investigated the UCRT64 cancellation test failure on `UCRT64-dev`. Base HEAD for the current correction: `06a247abe7ee011a77f5b567e97347b3266339c6`. Read the extensionless `WORKING_RULES`, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, and the relevant Winsock/IOCP source and canonical contracts.
 
-## Failure evidence
+## Reproducible CI evidence
 
-GitHub Actions run 976:
+Run 976, commit `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`:
 https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52636987557
 
-- Runner: Windows Server 2022; MSYS2 UCRT64; Temurin OpenJDK 21.0.13.
-- UCRT64 environment verification succeeded.
-- PE import audit succeeded: `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`.
-- Debug native/Java test stage then failed in `iocp-listener.exe` at the pending WSARecv cancellation assertion in `tests/net/ck_iocp_listener_test.c`.
-- Release build and clean were skipped because `make test` failed.
-- The job log did not include the actual `io_result.error`. The status observed by the failed assertion is therefore UNKNOWN; do not infer a specific Windows error code from that log.
+- Windows Server 2022, MSYS2 UCRT64, Temurin JDK 21.0.13.
+- Environment verification and PE import closure passed.
+- The loopback cancellation assertion failed, but that run did not log the actual `io_result.error`.
 
-## Root-cause analysis and correction
+Run 977, commit `06a247abe7ee011a77f5b567e97347b3266339c6`:
+https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52638937326
 
-Official Winsock contracts distinguish two successful overlapped submission cases: WSARecv/WSASend can return zero when the operation completed immediately, or return SOCKET_ERROR with WSA_IO_PENDING when the operation remains pending. The original connection API returned zero for both cases. The cancellation test then called closesocket without proving that the receive was still pending. An already-completed successful receive cannot be retroactively converted into an aborted completion by a later socket close.
+- Environment verification and PE import closure passed.
+- The newly added submission diagnostic did not print `CK_NET_CANCEL_TEST_EXPECTED_PENDING_RECEIVE`; therefore the receive was in fact pending when closesocket was called. The earlier hypothesis that immediate completion was being mistaken for pending was not the actual cause on this runner, though distinguishing these submission cases remains a valid API improvement.
+- The IOCP completion diagnostic was:
+  `error=1236 bytes=0 peer_eof=0 key=... runtime=... generation=2`.
+- The assertion failed because the test expected only `ERROR_OPERATION_ABORTED` (995). The IOCP status was `ERROR_CONNECTION_ABORTED` (1236).
+- Release build and clean were skipped because the debug test failed.
 
-Changed the connection submit result contract:
-- `CK_NET_SUBMISSION_PENDING = 0`: Winsock returned WSA_IO_PENDING; a later completion must be dequeued.
-- `CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY = 1`: Winsock returned zero; the completion indication is already due and the operation must still be retained/dequeued under the configured IOCP mode.
-- Negative result: synchronous submission failure; no completion packet will arrive, so counters are rolled back and the operation is freed locally.
+## Root cause
 
-Applied the same distinction to receive, send, and partial-send continuation. Corrected operation cleanup to run only for negative synchronous failures, not positive immediate-success returns.
+The actual observed failure is a status-contract mismatch: the operation was pending; after the connection owner successfully closed its socket, the failed IOCP completion was reported by `GetQueuedCompletionStatus` as Win32 `ERROR_CONNECTION_ABORTED` (1236), while the test only accepted `ERROR_OPERATION_ABORTED` (995).
 
-The cancellation test now requires an explicit pending receive before closesocket. If the completion still differs from ERROR_OPERATION_ABORTED, it prints the raw error, byte count, EOF flag, completion key, runtime address and generation before failing. This keeps the test strict while making the next failure diagnosable.
+Do not rewrite the raw status. The new result field `cancelled_by_close` separately classifies the lifecycle outcome only when:
+1. the connection's socket is invalid because the owner successfully completed closesocket; and
+2. the raw completion status is either `ERROR_OPERATION_ABORTED` (995) or `ERROR_CONNECTION_ABORTED` (1236).
 
-## Normative evidence
+The original `result.error` remains unchanged for diagnostics and higher-level error handling. The test checks both this cancellation classification and the bounded raw status set.
+
+## Changes in the current pending commit
+
+- Added `cancelled_by_close` to `ck_net_io_result_t`.
+- Set it in the completion-retirement path only for a successfully closed socket and the two evidenced local-abort statuses.
+- Kept the raw IOCP status in `result.error`.
+- Updated the loopback cancellation test to assert the classification plus raw status 995 or 1236.
+- Updated EVENT_BACKEND, CONNECTION_OWNERSHIP, CANCELLATION_MODEL, BUILD_SYSTEM, WORK_STATE, WORK_LOG and this report.
+
+## Official API evidence
 
 Microsoft Learn:
-- `WSARecv function (winsock2.h)`: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
-- `closesocket function (winsock2.h)`: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-closesocket
-- `Overlapped I/O and Event Objects`: https://learn.microsoft.com/en-us/windows/win32/winsock/overlapped-i-o-and-event-objects-2
-- `I/O Completion Ports`: https://learn.microsoft.com/en-us/windows/win32/fileio/i-o-completion-ports
+- “closesocket function (winsock2.h)”: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-closesocket
+- “GetQueuedCompletionStatus function (ioapiset.h)”: https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
+- “System Error Codes (1000-1299)”: https://learn.microsoft.com/windows/win32/debug/system-error-codes--1000-1299-
+- “Windows Sockets Error Codes”: https://learn.microsoft.com/en-us/windows/win32/winsock/windows-sockets-error-codes-2
+- “WSARecv function (winsock2.h)”: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
 
-The closesocket documentation states that pending overlapped send/receive operations are canceled and fail with WSA_OPERATION_ABORTED, and that their referenced OVERLAPPED resources must remain alive until completion. The WSARecv documentation states that zero is immediate completion and WSA_IO_PENDING is a successfully initiated operation whose completion is indicated later.
+The closesocket page describes cancellation of pending Winsock operations as `WSA_OPERATION_ABORTED`. The IOCP page says that a failed I/O completion packet is dequeued with error information retrievable through `GetLastError`. The System Error Codes page defines 1236 as `ERROR_CONNECTION_ABORTED`, “The network connection was aborted by the local system.” These are distinct documented layers; the observed CI completion value is retained rather than rewritten.
 
 ## Verification status
 
-- Static source/diff review performed for submission result handling, rollback, send partial continuation and cancellation-test precondition.
-- No MSYS2 UCRT64 compiler, Windows loader, or Windows runtime is available in this editing environment; no local Windows build/test claim is made.
-- The updated source/test/doc commit's Windows workflow is PENDING at handoff. Do not mark this fix verified until its UCRT64 run passes.
-- PowerShell isolated-PATH runtime verification and independent clean Windows x64 deployment remain separate pending gates.
+- Source and test changes have been statically reviewed.
+- No MSYS2 UCRT64 compiler or Windows runtime is available in this editing environment.
+- The current source/test/documentation patch has not yet run in Windows CI. Do not mark it verified until its workflow passes.
+- PowerShell isolated-PATH runtime probe and independent clean Windows x64 machine validation remain pending.
 
-## Next actionable step
+## Next action
 
-Inspect the new commit's Windows UCRT64 workflow. If cancellation still fails, use the newly emitted `CK_NET_CANCEL_COMPLETION_STATUS` or `CK_NET_CANCEL_TEST_EXPECTED_PENDING_RECEIVE` diagnostic to determine whether submission was immediate or pending and what exact completion status was dequeued. Do not widen the accepted cancellation status without evidence and an explicit lifecycle justification.
+Inspect the Windows UCRT64 workflow for the current patch. If the test still fails, use the raw completion code and `cancelled_by_close` value to inspect whether closesocket succeeded and whether the completion was correctly tied to this connection owner. Do not broaden accepted statuses beyond the two documented/observed codes without new evidence.

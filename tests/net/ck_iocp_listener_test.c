@@ -104,6 +104,7 @@ int main(void)
 	assert(ck_net_connection_retire(&completion, &io_result) == 1);
 	assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
 	assert(io_result.error == ERROR_SUCCESS);
+	assert(!io_result.cancelled_by_close);
 	assert(io_result.bytes_transferred == 1);
 	assert(io_result.buffer != NULL);
 	assert(io_result.buffer[0] == sent_byte);
@@ -172,6 +173,7 @@ int main(void)
 	assert(kind == CK_NET_OPERATION_RECEIVE);
 	assert(ck_net_connection_retire(&completion, &io_result) == 1);
 	assert(io_result.error == ERROR_SUCCESS);
+	assert(!io_result.cancelled_by_close);
 	assert(io_result.bytes_transferred == 0);
 	assert(io_result.peer_eof);
 	ck_net_io_result_release(&io_result);
@@ -203,7 +205,9 @@ int main(void)
 	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
 	assert(kind == CK_NET_OPERATION_RECEIVE);
 	assert(ck_net_connection_retire(&completion, &io_result) == 1);
-	if (io_result.error != ERROR_OPERATION_ABORTED)
+	if (!io_result.cancelled_by_close
+			|| (io_result.error != ERROR_OPERATION_ABORTED
+			&& io_result.error != ERROR_CONNECTION_ABORTED))
 	{
 		fprintf(stderr,
 				"CK_NET_CANCEL_COMPLETION_STATUS error=%lu bytes=%lu peer_eof=%d key=%p runtime=%p generation=%lld\n",

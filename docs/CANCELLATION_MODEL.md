@@ -12,14 +12,14 @@ A request terminal state does not imply that a future network operation has been
 
 ## Future overlapped I/O cancellation
 
-For each outstanding AcceptEx/WSARecv/WSASend, maintain stable operation storage and buffer ownership until its final completion is dequeued and processed. CancelIoEx is an asynchronous cancellation request; success does not authorize freeing OVERLAPPED or buffers. Normal completion and cancellation completion must converge on one exact-once retirement path.
+For each outstanding AcceptEx/WSARecv/WSASend, maintain stable operation storage and buffer ownership until its final completion is dequeued and processed. For Winsock socket I/O, initiate cancellation by closing the socket through its single owner; do not use CancelIoEx as the default cancellation mechanism. closesocket does not wait for pending operations to complete, and Microsoft warns that the socket's OVERLAPPED structures and buffers must remain alive until their completion notifications are processed. A close racing with normal completion may still produce a successful completion; normal and aborted completions must converge on one exact-once retirement path.
 
 ## Required Windows tests
 
 - request complete/cancel/fail races;
 - Java AsyncContext complete/timeout/error/disconnect races;
 - queue close racing with a blocked publisher;
-- WSARecv/WSASend cancellation racing with successful completion;
+- closesocket cancellation racing with successful WSARecv/WSASend completion;
 - socket close with operations still pending;
 - late completion after generation reuse;
 - JVM/queue shutdown with outstanding Java tasks;

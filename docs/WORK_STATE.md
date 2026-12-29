@@ -22,7 +22,7 @@
 ## 3. Implemented source slices (execution pending)
 
 - JNI runtime 使用 `_beginthreadex`、Win32 thread handles、CRITICAL_SECTION/CONDITION_VARIABLE。
-- JVM 從 `JAVA_HOME\bin\server\jvm.dll` 透過 `LoadLibraryExW`／`GetProcAddress` 動態載入，避免 Linux JNI linker/rpath。
+- JVM 從 `JAVA_HOME\bin\server\jvm.dll` 透過 `LoadLibraryExW`／`GetProcAddress` 動態載入；`ck_runtime_t` 保存符合 JNI `JNICALL` signature 的 `ck_jni_create_java_vm_fn_t`，並在 module unload 前清空。避免 Linux JNI linker/rpath。
 - Completion queue 是 64-record bounded ring；ring 用 CRITICAL_SECTION 保護，producer backpressure 使用 CONDITION_VARIABLE；獨立 IOCP 以不同 completion key 發布 data/close packets。
 - Queue close packet 不會被計為 data record；wait API 只回報 data packet count。
 - JNI `dispatchAsync` descriptor 與 Java method 的三個 long + 兩個 ByteBuffer 參數一致。
@@ -54,7 +54,9 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 
 ## 7. Verification status
 
-本次編輯環境沒有 MSYS2 UCRT64 compiler 或 Windows runtime，因此 source/build changes 尚未執行編譯或 tests；不能標記 passed。Windows Actions 必須對目前確切 HEAD 實際執行後才可更新狀態。
+本次修正處理了使用者回報的 `ck_runtime_t.create_java_vm` 欄位缺漏，並修正 build script 中未定義的 `JAVAC_WIN`／`JAVA_WIN` 變數引用。此為 source-level correction，尚不代表編譯或測試成功。
+
+本次編輯環境沒有 MSYS2 UCRT64 compiler 或 Windows runtime，因此尚未執行編譯、native/Java tests 或 JVM smoke；不能標記 passed。Windows Actions 必須對本次確切 HEAD 實際執行後才可更新狀態。
 
 ## 8. Next gates
 

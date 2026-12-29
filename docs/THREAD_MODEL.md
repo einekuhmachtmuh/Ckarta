@@ -12,8 +12,9 @@ Ckarta's only product target is Windows x64/MSYS2 UCRT64. Product code does not 
 - `CRITICAL_SECTION` to protect runtime state;
 - `CONDITION_VARIABLE` for bootstrap/shutdown coordination;
 - Windows JDK `jvm.dll` loaded using `AddDllDirectory`, `LoadLibraryExW` and `GetProcAddress`.
+- Each `ck_runtime_t` owns a typed `ck_jni_create_java_vm_fn_t` resolved from its loaded module. The pointer is valid only while that module remains loaded and is cleared before module release.
 
-The runtime bootstrap thread creates the JVM, registers the native completion publisher, calls Java runtime start, and waits for shutdown request. Shutdown calls Java stop first so Java admission/executor workers stop before the native completion queue is closed. It then closes completion admission, destroys the JVM, unloads the JVM module and removes the DLL-directory cookie.
+The runtime bootstrap thread creates the JVM through that function pointer, registers the native completion publisher, calls Java runtime start, and waits for shutdown request. Shutdown calls Java stop first so Java admission/executor workers stop before the native completion queue is closed. It then closes completion admission, destroys the JVM, clears/releases the JVM module and removes the DLL-directory cookie.
 
 Each native worker that calls `AttachCurrentThread` detaches on that same worker before exit. `JNIEnv*` is thread-local and must not be cached or passed between threads. `DestroyJavaVM` is called only after the submitting native worker has joined and Java stop has completed.
 

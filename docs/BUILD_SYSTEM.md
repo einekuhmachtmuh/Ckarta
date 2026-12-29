@@ -44,7 +44,11 @@ Native source include paths：
 - `$JAVA_HOME/include`
 - `$JAVA_HOME/include/win32`
 
-不使用 `include/linux`、ELF rpath 或 `-ljvm`。Smoke runtime 由 `GetEnvironmentVariableW`、`AddDllDirectory`、`LoadLibraryExW` 與 `GetProcAddress("JNI_CreateJavaVM")` 載入 Windows `jvm.dll`。JVM module 與 DLL-directory cookie 保留到 worker shutdown 和 `DestroyJavaVM` 完成。
+不使用 `include/linux`、ELF rpath 或 `-ljvm`。Smoke runtime 由 `GetEnvironmentVariableW`、`AddDllDirectory`、`LoadLibraryExW` 與 `GetProcAddress("JNI_CreateJavaVM")` 載入 Windows `jvm.dll`。`ck_runtime_t` 擁有該 module、DLL-directory cookie，以及明確宣告為 `ck_jni_create_java_vm_fn_t` 的 function pointer；型別包含 JNI 所要求的 `JNICALL` calling convention 與 `jint (JavaVM **, void **, void *)` 參數／回傳型別。載入時解析並保存 function pointer，卸載前先清空指標；module 與 cookie 必須保留到 worker shutdown 和 `DestroyJavaVM` 完成。
+
+該 function signature/calling convention 已對照 OpenJDK 21.0.8-ga 的 `jni.h` 與 Windows `jni_md.h`：
+- [OpenJDK 21.0.8-ga `jni.h`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.8-ga/src/java.base/share/native/include/jni.h)
+- [OpenJDK 21.0.8-ga Windows `jni_md.h`](https://github.com/openjdk/jdk21u/blob/jdk-21.0.8-ga/src/java.base/windows/native/include/jni_md.h)。
 
 Java sources 以 `javac --release 21` 編譯。MSYS path 與 native Windows path 之間明確使用 `cygpath`；Windows classpath 使用分號。Servlet API 6.1.0 依固定 SHA-256 驗證，僅作 compile/test API dependency。
 

@@ -134,7 +134,7 @@ while IFS= read -r -d '' source; do
   JAVA_SOURCES_WIN+=("$(cygpath -aw "$source")")
 done < <(find "$ROOT/java" -type f -name '*.java' -print0)
 (("${#JAVA_SOURCES_WIN[@]}" > 0)) || fail "no Java product sources found"
-MSYS2_ARG_CONV_EXCL='*' "$JAVAC_WIN" --release 21 -cp "$SERVLET_API_WIN" \
+MSYS2_ARG_CONV_EXCL='*' "$JAVAC" --release 21 -cp "$SERVLET_API_WIN" \
   -d "$CLASS_DIR_WIN" "${JAVA_SOURCES_WIN[@]}"
 
 CONFIG_FILE="$MODE_DIR/ckarta.conf"
@@ -188,7 +188,7 @@ if [[ "$MODE" == "debug" ]]; then
     JAVA_TEST_SOURCES_WIN+=("$(cygpath -aw "$source")")
   done
   JAVA_TEST_CP="$CLASS_DIR_WIN;$SERVLET_API_WIN"
-  MSYS2_ARG_CONV_EXCL='*' "$JAVAC_WIN" --release 21 -cp "$JAVA_TEST_CP" \
+  MSYS2_ARG_CONV_EXCL='*' "$JAVAC" --release 21 -cp "$JAVA_TEST_CP" \
     -d "$JAVA_TEST_DIR_WIN" "${JAVA_TEST_SOURCES_WIN[@]}"
 
   "$TEST_DIR/config-load.exe" tests/config/valid.conf
@@ -209,9 +209,9 @@ if [[ "$MODE" == "debug" ]]; then
   JAVA_TEST_CP_WIN="$JAVA_TEST_DIR_WIN;$CLASS_DIR_WIN;$SERVLET_API_WIN"
   MSYS2_ARG_CONV_EXCL='*' "$JAVA" -ea -cp "$JAVA_TEST_CP_WIN" \
     org.ckarta.servlet.CkartaAsyncContextTest
-  MSYS2_ARG_CONV_EXCL='*' "$JAVA_WIN" -ea -cp "$JAVA_TEST_CP_WIN" \
+  MSYS2_ARG_CONV_EXCL='*' "$JAVA" -ea -cp "$JAVA_TEST_CP_WIN" \
     org.ckarta.servlet.CkartaServletAsyncContextTest
-  MSYS2_ARG_CONV_EXCL='*' "$JAVA_WIN" -ea -cp "$JAVA_TEST_CP_WIN" \
+  MSYS2_ARG_CONV_EXCL='*' "$JAVA" -ea -cp "$JAVA_TEST_CP_WIN" \
     org.ckarta.servlet.CkartaServletRequestAsyncTest
 
   MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$CONFIG_FILE_WIN"

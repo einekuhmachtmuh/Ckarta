@@ -108,6 +108,7 @@ static int ck_runtime_load_jvm(ck_runtime_t *runtime)
 
 static void ck_runtime_unload_jvm(ck_runtime_t *runtime)
 {
+	runtime->create_java_vm = NULL;
 	if (runtime->jvm_module != NULL)
 	{
 		(void)FreeLibrary(runtime->jvm_module);
@@ -118,7 +119,6 @@ static void ck_runtime_unload_jvm(ck_runtime_t *runtime)
 		(void)RemoveDllDirectory(runtime->java_bin_cookie);
 		runtime->java_bin_cookie = NULL;
 	}
-	runtime->create_java_vm = NULL;
 }
 
 static jint ck_native_publish_completion(JNIEnv *env, jclass clazz,

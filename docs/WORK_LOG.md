@@ -125,3 +125,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Removed obsolete POSIX socket/event/readiness/connection source and Linux-only tests; retained transport-independent HTTP parser/framing/input/body/response components.
 - Updated build, architecture, thread, connection, cancellation, event, function-flow, ServletInputStream and work-state documents to distinguish software completion from the still-unimplemented Winsock network IOCP backend.
 - Verification limitation: this editing environment has no MSYS2 UCRT64 compiler or Windows runtime. No build, native/Java test, JVM run, PE audit or Windows CI success is claimed. The exact branch HEAD must be tested on a Windows runner and by the user in their UCRT64 shell.
+
+## 2026-12-29 — Repair typed JNI Invocation pointer and UCRT64 Java tool references
+
+- Re-read the active branch startup rules, document-routing and runtime/build owners; confirmed the branch HEAD before editing.
+- Reproduced the reported source/header inconsistency by inspection: `ck_jni_runtime.c` resolves, invokes, and clears `runtime->create_java_vm`, but `struct ck_runtime` had no such member.
+- Added runtime-owned `ck_jni_create_java_vm_fn_t` with the JDK 21 `JNI_CreateJavaVM(JavaVM **, void **, void *)` signature and `JNICALL` calling convention; cleared it before releasing `jvm.dll`. Cross-checked the declaration and Windows calling convention against OpenJDK 21.0.8-ga `jni.h` and `jni_md.h`.
+- Found and repaired latent `set -u` failures in `scripts/build.sh`: Java compile/run commands referenced undefined `JAVAC_WIN` and `JAVA_WIN` although the script defines `JAVAC` and `JAVA`.
+- Updated BUILD_SYSTEM, THREAD_MODEL, WORK_STATE and this handoff/log to keep function-pointer ownership, unload order and verification status consistent.
+- Verification: static source/document inspection only. No local MSYS2 UCRT64 compiler or Windows runtime is available here; no C build, Java tests, JVM smoke or PE audit is claimed as passed. The updated branch HEAD must complete the Windows Actions workflow and the user's UCRT64 run.

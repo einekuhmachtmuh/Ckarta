@@ -1,29 +1,29 @@
-# Last Work Report — UCRT64 build-path repair
+# Last Work Report — repair typed JNI Invocation pointer
 
 Date: 2026-12-29
 Branch: UCRT64-dev
 
-## User-reported failure and diagnosis
+## User-reported failure
 
-The reported compiler errors contain two independent causes:
+The UCRT64 compiler reported that `ck_runtime_t` had no member `create_java_vm` at the function-pointer size assertion, pointer copy, unload, and JVM creation call sites.
 
-1. JNI platform header: the current Makefile included `$JAVA_HOME/include` and `$JAVA_HOME/include/linux`. A Windows JDK uses `$JAVA_HOME/include/win32/jni_md.h`; the missing file is therefore caused by an incorrect platform include directory, not by the mere presence of `jni.h`.
-2. Linux-only implementation: the same Makefile directly compiled epoll/eventfd/POSIX socket sources. `sys/epoll.h`, `sys/eventfd.h` and `netinet/in.h` are not Windows UCRT64 headers. Adding the JNI include directory cannot fix those errors.
+## Diagnosis
+
+`ck_jni_runtime.c` consistently treats `create_java_vm` as per-runtime state: it receives the address from `GetProcAddress`, calls it to create the JVM, and clears it during unload. The corresponding `struct ck_runtime` declaration in `ck_jni_runtime.h` omitted the member. Removing those uses or introducing a process-global pointer would break the existing runtime ownership model.
+
+OpenJDK 21.0.8-ga declares `JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *args)` with `JNICALL`; its Windows `jni_md.h` defines `JNICALL` as `__stdcall`. The Ckarta function-pointer typedef now matches that signature and calling convention.
+
+A further static inspection found a separate build-script defect: `scripts/build.sh` defined `JAVAC`/`JAVA` but referenced undefined `JAVAC_WIN`/`JAVA_WIN` later. With `set -u`, those references would abort the build after the native compile stage.
 
 ## Changes
 
-- Replaced the completion queue with a Win32 bounded ring, critical section, condition variable and dedicated software IOCP notification port.
-- Replaced pthread JNI runtime synchronization/thread creation with Win32 synchronization and `_beginthreadex`.
-- Changed JVM loading to Windows `jvm.dll` via `LoadLibraryExW` / `GetProcAddress`; fixed the JNI `dispatchAsync` descriptor to match Java's two ByteBuffer arguments.
-- Changed C main smoke orchestration to wait for IOCP software-completion notifications, not epoll/eventfd.
-- Ported completion queue and request-race tests to Win32 threads.
-- Added UCRT64-only `scripts/build.sh`, thin Makefile aliases, and Windows Actions workflow.
-- Removed POSIX socket/event/readiness transport and its Linux-only tests from the product tree; retained transport-independent HTTP parser/framing/body/response components.
-
-## Important scope limit
-
-This repairs the UCRT64 JNI/software-completion smoke build path. It does not implement Winsock listener/AcceptEx/WSARecv/WSASend, a socket-attached network IOCP backend, TLS, a production HTTP server or complete Servlet 6.1 compatibility.
+- Added `ck_jni_create_java_vm_fn_t` and the `create_java_vm` member to `ck_runtime_t`.
+- Invalidated the function pointer before releasing the JVM module.
+- Corrected all Java compiler/launcher references to use the variables actually defined by the build script.
+- Updated BUILD_SYSTEM, THREAD_MODEL and WORK_STATE to describe the function-pointer type, ownership and lifetime; appended WORK_LOG and replaced this report.
 
 ## Verification
 
-The editing environment did not provide an MSYS2 UCRT64 compiler or Windows runtime. No Windows compile, native/Java test, JVM launch, PE import audit or network integration test is claimed as passed. The Windows Actions result for the exact committed HEAD must be checked.
+Static source and document inspection only. This environment has no MSYS2 UCRT64 compiler or Windows runtime. No compile, native/Java tests, JVM bootstrap, release build, or PE dependency audit is claimed as successful.
+
+The Windows Actions workflow must run against this exact commit. The next local verification is `make clean && make test` in an MSYS2 UCRT64 shell with Windows JDK 21. If `make test` reports another failure, preserve the full output beginning with the first failing command.

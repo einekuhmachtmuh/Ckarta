@@ -9,10 +9,15 @@
 #include "ck_request.h"
 #include "../completion/ck_completion_queue.h"
 
+typedef jint (JNICALL *ck_jni_create_java_vm_fn_t)(
+		JavaVM **pvm, void **penv, void *args);
+
 struct ck_runtime
 {
 	JavaVM *vm;
 	HMODULE jvm_module;
+	/* Valid only while jvm_module remains loaded. */
+	ck_jni_create_java_vm_fn_t create_java_vm;
 	DLL_DIRECTORY_COOKIE java_bin_cookie;
 	HANDLE bootstrap_thread;
 	CRITICAL_SECTION lock;

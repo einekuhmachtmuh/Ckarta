@@ -43,6 +43,7 @@ int main(void)
 	assert(ntohs(local_address.sin_port) != 0);
 
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
+	assert(unclosed_accept_socket == INVALID_SOCKET);
 	client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
 			NULL, 0, WSA_FLAG_OVERLAPPED);
 	assert(client_socket != INVALID_SOCKET);

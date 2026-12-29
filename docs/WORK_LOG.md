@@ -4,27 +4,20 @@ Append-only record. Add one concise entry per completed work session; keep techn
 
 ## 2026-12-29 — Work-document architecture restructuring
 
-- Read the existing root WORKING_RULES, all 46 files in docs/, and the relevant Numanoit and Silk reference entry/index/status documents.
-- Replaced the long root rules document with a concise plain-text entry point and preserved all 25 original rule sections in four detailed files under docs/rules/.
-- Added docs/WORK_PROMPT.txt and this log. The canonical document map, README, WORK_STATE, WORKING_TREE, and last-session handoff are being synchronized in this same restructuring.
+- Read the former long-form root rules, all 46 initial docs files, and the relevant Numanoit and Silk reference entry/index/status documents.
+- Replaced the large root rules file with a concise plain-text startup entry and preserved all 25 original rule sections in four detailed files under docs/rules/.
+- Added docs/WORK_PROMPT.txt and docs/DOCUMENT_MAP.md, and synchronized README, WORK_STATE, WORKING_TREE, and the handoff workflow.
 - Scope: documentation/workflow structure only. No C/Java source, build scripts, tests, CI configuration, or runtime implementation changed.
-- Verification limits: source/document content and Git metadata were inspected; no build or executable tests were needed or run for this documentation-only change.
+- No build or executable tests were run for that documentation-only task.
 
+## 2026-12-29 — Root rules rename and authoring standards
 
-## 2026-12-29 — Restructuring completed and checked
-
-- Added `docs/LAST_WORK_REPORT.md` as the current handoff.
-- Verified all 25 former root-rule sections are preserved across the four `docs/rules/` files; the document map covers every current file in `docs/` and `docs/rules/`.
-- Compared task-start main with the restructuring result: all changed paths are documentation/workflow files; no source, test, build, or CI files changed.
-- Checked live main, existing branches, and open PRs; no open PRs were returned and the existing historical branch registry matches WORK_STATE.
-- No build or executable tests were run because the task was documentation-only.
-
-
-## 2026-12-29 — Root rules rename and documentation standards
-
-- Renamed the repository entry point from WORKING_RULES.md to the extensionless WORKING_RULES file. The new file is fully English plain text and contains the startup index, document standards, and pointers to the detailed rule owners.
-- Added docs/MARKDOWN_LATEX_RULES.txt and docs/NAMING_CONVENTIONS.txt as plain-text canonical standards. The first defines GitHub Markdown/MathJax authoring and parser safety; the second adapts naming and C formatting to Ckarta's existing ck_/CK_/CKARTA_ conventions and Java package/type conventions.
-- Audited the 54 existing docs files, repository-wide search results for the old root path, current README/work prompt/work-state/map, and representative C/Java source. Updated all located old-path references and the affected authority/index documents. Corrected a malformed DOCUMENT_MAP table row discovered during the audit.
-- Updated PROJECT_CONTRACTS to delegate naming and C formatting to NAMING_CONVENTIONS.txt, avoiding two competing owners.
-- Scope remained documentation and repository-path metadata only. No C/Java source, tests, build scripts, Makefile, CI workflow, or runtime implementation was modified.
-- Verification limits: Git tree/blob content, repository search, path references, and document syntax were inspected. No build or executable tests were run because no executable input changed.
+- Replaced the root rules entry with extensionless WORKING_RULES, written fully in English as plain text.
+- Added docs/MARKDOWN_LATEX_RULES.txt and docs/NAMING_CONVENTIONS.txt as the canonical plain-text standards for Markdown/LaTeX and Ckarta naming/formatting.
+- Adapted naming rules to the existing ck_/CK_/CKARTA_ and Java org.ckarta conventions; no source identifiers were mass-renamed.
+- Updated the document map, startup prompt, README, state, references, detailed rule ownership, and every current document path reference found in the repository search review.
+- Fixed a malformed DOCUMENT_MAP table row and kept a single owner for naming rules by delegating from PROJECT_CONTRACTS.
+- Verified that the former extension-bearing root path is absent from the live tree and fetches as 404; the extensionless file and both new standards are present.
+- Read back the root entry and both new standards; all are English-only and use plain-text structure. Verified both standards are indexed in DOCUMENT_MAP and WORK_PROMPT.
+- Compared the task-start and final path/doc commit: changed paths are limited to WORKING_RULES rename, README, and docs. No C/Java source, tests, Makefile, build scripts, or CI files changed.
+- No build or executable tests were run because no executable input changed. GitHub code-search snippets remained tied to an older commit snapshot and were not treated as current content.

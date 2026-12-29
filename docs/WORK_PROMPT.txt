@@ -1,0 +1,38 @@
+CKARTA WORK PROMPT
+Startup, task execution, recovery, and handoff procedure.
+
+STARTUP — ALWAYS FOLLOW THIS ORDER
+1. Read repository-root WORKING_RULES.md.
+2. Read this file.
+3. Read docs/DOCUMENT_MAP.md.
+4. Read docs/WORK_STATE.md.
+5. Query the live branch, HEAD, tree, working-tree state, relevant branches/PRs, and CI. Treat saved SHAs as historical baselines, not live truth.
+6. Route the task through DOCUMENT_MAP. Read the owning canonical document and only the dependent documents required by the task. Do not indiscriminately reread every specialist document.
+
+BEFORE RESEARCH OR EDITING
+1. Define the requested scope, non-goals, affected boundaries, acceptance criteria, and required verification.
+2. Search the canonical owner for the same topic, source path, symbol, caller, field, state, format, decision, or test before creating analysis.
+3. Reuse verified work when the source revision and scope match. Record only new evidence, changed baselines, uncovered callers, contradictions, or verification results.
+4. Identify the normative authority: applicable specification/standard, official API, Ckarta canonical contract, pinned reference implementation, academic evidence, or observed implementation. Do not treat these evidence classes as interchangeable.
+5. Trace the relevant end-to-end path, including callers, indirect calls, callbacks, ownership, lifetime, error/cancellation, shutdown, persistence, and tests. If coverage is incomplete, state the unchecked boundaries.
+6. Before editing a file, fetch its current contents and version/SHA. Check related files and current branch state. Reconcile concurrent changes; never overwrite from a stale snapshot.
+
+DOCUMENT MAINTENANCE
+1. Edit the existing canonical owner whenever possible. A new document is justified only by an independent, lasting topic with a distinct owner.
+2. Keep one authoritative copy of each rule, decision, research conclusion, status, and procedure. Use links for dependencies; do not duplicate whole explanations.
+3. Any new or moved document requires updates to DOCUMENT_MAP and every affected index/cross-reference.
+4. Separate stable rules/design from volatile status and dated history. WORK_STATE contains current verifiable state only; WORK_LOG is append-only; LAST_WORK_REPORT is the latest handoff and is fully replaced each round.
+5. Use English when it reduces translation overhead or improves precision/searchability. Keep identifiers, symbols, API names, official terms, quotations, and source paths unchanged.
+
+EXECUTION AND VERIFICATION
+1. Work in bounded slices with explicit dependencies and completion conditions.
+2. Respect all current implementation/readiness gates in WORK_STATE and the owning canonical documents. A documentation-only request does not authorize source implementation.
+3. Validate changes at the level their risk requires: compile/build, unit/integration tests, protocol/security/fuzz tests, compatibility/TCK, runtime, parity, or reproducible benchmarks. Do not claim an unrun check.
+4. Distinguish source read, static inspection, build, test, runtime, parity, and performance evidence. Mark unverified items UNKNOWN, PENDING, or BLOCKED.
+5. Review the actual diff, changed paths, links, duplicated rules, authority conflicts, and cross-document consistency. Read back the committed contents.
+
+HANDOFF
+1. Update the true owner document(s), DOCUMENT_MAP if routes changed, and WORK_STATE if current state/gates changed.
+2. Append concise dated facts and verification limits to WORK_LOG; do not copy full specialist analysis.
+3. Replace LAST_WORK_REPORT with the current scope, baseline, actual changes, checks performed/not performed, and next actionable step.
+4. Ensure the next session can recover from repository files and live Git state alone. Never rely on unpersisted conversation context.

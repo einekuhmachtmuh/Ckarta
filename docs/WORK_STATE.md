@@ -25,6 +25,7 @@
 - JNI runtime 使用 `_beginthreadex`、Win32 thread handles、CRITICAL_SECTION/CONDITION_VARIABLE。
 - JVM 從 `JAVA_HOME\bin\server\jvm.dll` 透過 `LoadLibraryExW`／`GetProcAddress` 動態載入；`ck_runtime_t` 保存符合 JNI `JNICALL` signature 的 `ck_jni_create_java_vm_fn_t`，並在 module unload 前清空。避免 Linux JNI linker/rpath。
 - Completion queue 是 64-record bounded ring；ring 用 CRITICAL_SECTION 保護，producer backpressure 使用 CONDITION_VARIABLE；獨立 IOCP 以不同 completion key 發布 data/close packets。
+- 新增 standalone IPv4 Winsock listener module：WSAStartup/WSACleanup ownership、socket-associated IOCP、AcceptEx extension lookup/submission、stable accept OVERLAPPED/buffer、SO_UPDATE_ACCEPT_CONTEXT、accepted socket association、pending-operation/socket counters 與 close/drain guards。尚未整合進 production runtime。
 - Queue close packet 不會被計為 data record；wait API 只回報 data packet count。
 - JNI `dispatchAsync` descriptor 與 Java method 的三個 long + 兩個 ByteBuffer 參數一致。
 - HTTP parser、chunked framing、input/body FIFO、response transaction/header serialization 保留為 transport-independent components。
@@ -47,9 +48,10 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 
 ## 6. Explicitly pending
 
-- WSAStartup/WSACleanup、SOCKET owner、listener、AcceptEx。
-- WSARecv/WSASend、socket-attached IOCP、OVERLAPPED/buffer lifetime、partial transfer。
-- closesocket-vs-completion race、late completion、final operation retirement、shutdown drain。
+- WSARecv/WSASend、connection owner、partial transfer continuation、per-connection send serialization。
+- Production IOCP worker pool/sharding and integration with process/JVM shutdown.
+- closesocket-vs-completion race for WSARecv/WSASend, late completion, final operation retirement, and global network shutdown drain.
+- IPv6/dual-stack listener policy; the current standalone AcceptEx slice is IPv4-only.
 - Production connection owner、HTTP network input/output integration。
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
 - 本次新增的 static PE import-closure audit 尚未在 UCRT64 執行；isolated-PATH PowerShell smoke 與獨立 clean Windows machine launch 仍待驗證。
@@ -73,12 +75,12 @@ GitHub Actions 對該 baseline 的 run `52551936399` 在 `Verify UCRT64 environm
 - The future network backend will use a separate socket-associated IOCP unless a later architecture decision explicitly merges software and network completion routing.
 - Corrected the cancellation premise: Microsoft Winsock overlapped-I/O guidance recommends closing the socket rather than directly canceling socket I/O. closesocket initiates cancellation but does not wait for completion; OVERLAPPED records and buffers remain live until each completion is dequeued. Do not make CancelIoEx the default Winsock socket-cancellation path.
 - AcceptEx requires a fresh unbound/unconnected accept socket, a stable output buffer, and runtime retrieval of its extension function pointer through WSAIoctl. The initial design uses zero initial receive bytes and applies SO_UPDATE_ACCEPT_CONTEXT before publishing an accepted socket.
-- The source tree still has no Winsock implementation. This audit is a design/contract result, not an implementation or runtime verification.
+- The first standalone Winsock listener/AcceptEx implementation now exists and is included in the build source set with a separate loopback test. It is not a production server listener and has not yet been compiled or executed on Windows in this session.
 
 ## 9. Next gates
 
-1. Implement the first bounded network slice: WSAStartup/WSACleanup ownership, a socket-associated IOCP, listener/socket ownership, AcceptEx submission, and exact-once accept-operation retirement.
-2. Add Windows loopback tests for startup/cleanup, listener bind/listen, accepted-socket context update, success, peer-aborted accept, listener close with pending accepts, and shutdown drain.
-3. Only after the accept lifecycle passes, add WSARecv/WSASend operation records, partial transfer continuation, per-connection send serialization, and closesocket cancellation races.
+1. Run the new UCRT64 debug build and iocp-listener loopback test on Windows; verify AcceptEx success, SO_UPDATE_ACCEPT_CONTEXT, accepted-socket association, listener close with a pending accept, and complete socket/operation drain.
+2. Correct any compile/runtime defects found by that test before extending the backend.
+3. Add WSARecv/WSASend operation records, partial transfer continuation, per-connection send serialization, and closesocket cancellation races.
 4. Integrate completed receive spans with the existing HTTP parser/input state and response output cursor; then add HTTP transport tests.
-5. TLS, production server lifecycle, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.
+5. Add production IOCP workers and integrate network shutdown with process/JVM shutdown. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.

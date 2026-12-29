@@ -2,9 +2,9 @@
 
 ## 1. 唯一權威與目前狀態
 
-本文件是 Ckarta build orchestration、build profile、compiler/source selection、test inclusion、artifact layout、toolchain 與 runtime dependency policy 的唯一權威文件。平台 API 語意由 `docs/WIN32_LINUX_PLATFORM_RESEARCH.md` 與各 subsystem contract 擁有；本文件定義 build 如何選擇、編譯及驗證它們。
+本文件是 Ckarta build orchestration、build profile、compiler/source selection、test inclusion、artifact layout、toolchain 與 runtime dependency policy 的唯一權威文件。平台 API 語意由 `docs/rules/PROJECT_CONTRACTS.md` 與各 subsystem contract 擁有；本文件定義 UCRT64 Windows build 如何選擇、編譯及驗證它們。
 
-**目前狀態：規格待實作。** 本 branch tree 尚無 `scripts/build.sh` 或 `scripts/` 目錄；root `Makefile` 仍是 Linux-oriented implementation；現有 GitHub Actions 只執行 Ubuntu/OpenJDK 21 `make test`。本文件定義目標，不能當成 build implementation 已完成的證據。
+**目前狀態：規格待實作。** 本 branch tree 尚無 `scripts/build.sh` 或 `scripts/` 目錄；root `Makefile` 是 Linux-only legacy implementation，不是 UCRT64 build path。UCRT64 Windows CI 尚未建立。本文件定義目標，不能當成 build implementation 已完成的證據。
 
 ## 2. 唯一公開 build entry point
 
@@ -16,7 +16,7 @@ bash scripts/build.sh release
 bash scripts/build.sh clean
 ```
 
-`scripts/build.sh` 是 Linux 與 Windows/MSYS2 UCRT64 的唯一公開 build entry point。root `Makefile` 可以保留為內部 build implementation，但不得形成第二套使用者入口。不得要求使用者自行選擇 platform Makefile target、手工 CFLAGS、JDK JNI include path 或 link flags。
+`scripts/build.sh` 是 Windows/MSYS2 UCRT64 的唯一公開 build entry point。root `Makefile` 可作內部 UCRT64 build implementation；Linux-only targets/flags 必須移除，不保留 Linux build mode 或 parity requirement。不得要求使用者自行選擇 platform Makefile target、手工 CFLAGS、JDK JNI include path 或 link flags。
 
 參數與路徑規則：
 
@@ -203,10 +203,9 @@ Windows build 雖使用 MinGW-w64 GCC/UCRT，runtime backend 仍必須使用 doc
 - Connection registry source 使用 pthread mutex；connection race test 使用 pthread create/join。這是 source fact，不代表產品 PE 會 import `libwinpthread-1.dll`。
 - Windows JDK 21 JNI headers/import/link/load strategy 與 PE transitive runtime dependency closure 尚未驗證。
 
-## 10. 必須完成的 build/runtime verification gates
+## 10. UCRT64 必須完成的 build/runtime verification gates
 
-1. Linux `debug`、`release`、`clean` 均經 `scripts/build.sh` 工作，且現有 Linux test coverage 不退化。
-2. UCRT64 preflight 能拒絕錯誤 MSYS environment、compiler path/target、CRT、architecture 或 JDK。
+1. UCRT64 preflight 能拒絕錯誤 MSYS environment、compiler path/target、CRT、architecture 或 JDK。
 3. UCRT64 `debug` 編譯 native/Java debug targets、compile/run test targets，並記錄 compiler/JDK versions。
 4. UCRT64 `release` manifests 不含 test sources/debug macros/templates；preprocessing/generated-source/PE/class/JAR audits 證明 debug/test implementation 已排除。
 5. Debug/release 切換不會重用錯 profile 的 object/class/generated files。

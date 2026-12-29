@@ -63,7 +63,8 @@ int ck_net_runtime_destroy(ck_net_runtime_t *runtime)
 		return -ERROR_INVALID_PARAMETER;
 	}
 	if (InterlockedCompareExchange(&runtime->outstanding_operations, 0, 0) != 0
-			|| InterlockedCompareExchange(&runtime->open_sockets, 0, 0) != 0)
+			|| InterlockedCompareExchange(&runtime->open_sockets, 0, 0) != 0
+			|| InterlockedCompareExchange(&runtime->active_listeners, 0, 0) != 0)
 	{
 		return -ERROR_BUSY;
 	}
@@ -167,10 +168,20 @@ int ck_net_listener_open(ck_net_runtime_t *runtime,
 	}
 
 	listener->initialized = 1;
+	InterlockedIncrement(&runtime->active_listeners);
 	return 0;
 
 fail:
-	(void)ck_net_listener_release_socket(listener);
+	{
+		int close_result = ck_net_listener_release_socket(listener);
+		if (close_result != 0)
+		{
+			listener->initialized = 1;
+			listener->closing = 1;
+			InterlockedIncrement(&runtime->active_listeners);
+			return close_result;
+		}
+	}
 	DeleteCriticalSection(&listener->lock);
 	memset(listener, 0, sizeof(*listener));
 	return result;
@@ -430,6 +441,7 @@ int ck_net_listener_destroy(ck_net_listener_t *listener)
 		return -ERROR_BUSY;
 	}
 	listener->initialized = 0;
+	InterlockedDecrement(&listener->runtime->active_listeners);
 	LeaveCriticalSection(&listener->lock);
 	DeleteCriticalSection(&listener->lock);
 	memset(listener, 0, sizeof(*listener));

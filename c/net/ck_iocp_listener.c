@@ -203,17 +203,20 @@ int ck_net_listener_get_local_address(ck_net_listener_t *listener,
 	return result;
 }
 
-int ck_net_listener_post_accept(ck_net_listener_t *listener)
+int ck_net_listener_post_accept(ck_net_listener_t *listener,
+	SOCKET *unclosed_accept_socket)
 {
 	ck_net_accept_operation_t *operation;
 	DWORD bytes_received = 0;
 	BOOL accepted;
 	int error;
 
-	if (listener == NULL || !listener->initialized)
+	if (listener == NULL || !listener->initialized
+			|| unclosed_accept_socket == NULL)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
+	*unclosed_accept_socket = INVALID_SOCKET;
 
 	EnterCriticalSection(&listener->lock);
 	if (listener->closing || listener->socket == INVALID_SOCKET)
@@ -253,8 +256,14 @@ int ck_net_listener_post_accept(ck_net_listener_t *listener)
 		error = WSAGetLastError();
 		if (error != WSA_IO_PENDING)
 		{
-			(void)ck_net_close_untracked_socket(operation->accept_socket);
-			InterlockedDecrement(&listener->runtime->open_sockets);
+			if (ck_net_close_untracked_socket(operation->accept_socket) == 0)
+			{
+				InterlockedDecrement(&listener->runtime->open_sockets);
+			}
+			else
+			{
+				*unclosed_accept_socket = operation->accept_socket;
+			}
 			InterlockedDecrement(&listener->runtime->outstanding_operations);
 			InterlockedDecrement(&listener->pending_accepts);
 			free(operation);

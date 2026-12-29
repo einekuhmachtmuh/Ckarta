@@ -2,41 +2,30 @@
 
 ## Scope and baseline
 
-Renamed the repository-root work entry point and added two plain-text documentation standards. Task-start Ckarta main HEAD: `1e18585e6f59408b71e83adfa268d2c79eb18f9e`. Final main commit for the atomic path/doc update: `66f15e341d1e55d90b1939736557c1866d480992`.
+UCRT64 Windows portability preflight for `einekuhmachtmuh/Ckarta`. The live `main` baseline at task start was `af29b873c567456f500481c6bcd5c8109178d232`. The mandatory startup sequence was followed, beginning with root `WORKING_RULES`.
 
-Reference sources inspected:
-- Numanoit startup and document-index model.
-- Silk `native-armv8-dev` branch at `ddb238d3ae8a5d551f9efb585e422c0ffed51e72`.
-- Silk `docs/GITHUB_MARKDOWN_LATEX_RULES.txt`.
-- Silk `docs/android/NAMING_CONVENTIONS.md`. The branch-root `docs/NAMING_CONVENTIONS.md` is only a migration notice, not the canonical rule body.
+## Work completed
 
-## Changes
+1. Re-read `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, and `docs/WORK_STATE.md`.
+2. Read the canonical Win32/Linux platform research, historical Win32 source audit, event backend, completion notification research, connection ownership, thread model, project/runtime/evidence rules, naming rules, and Markdown authoring rules.
+3. Verified the live repository state: `main` pointed to `af29b873c567456f500481c6bcd5c8109178d232`; there were no open pull requests. The `build-smoke` run `52499953689` for this exact HEAD remained `in_progress` at the last check.
+4. Reviewed the current socket-related source boundary and related tests. The existing API still exposes POSIX `int` socket handles and `ssize_t`; reader/writer code checks POSIX `errno` values; listener, connection, registry, and tests consume the descriptor representation. Linux `epoll` and `eventfd` remain a separate, later backend/notification gate.
+5. Corrected the stale statement in `docs/PTHREAD_COMPATIBILITY_RESEARCH.md`: the current registry implementation uses pthread mutex APIs, a connection race test uses pthread create/join, and the Makefile applies `-pthread` through shared C flags.
 
-1. Renamed the root entry point to extensionless `WORKING_RULES`. It is English-only plain text with no Markdown structure and contains the mandatory startup order, project-wide constraints, document standards, and canonical-owner index.
-2. Added `docs/MARKDOWN_LATEX_RULES.txt`, a plain-text standard for GitHub Markdown structure, LaTeX delimiters, MathJax scope, parser safety, and review.
-3. Added `docs/NAMING_CONVENTIONS.txt`, a Ckarta-specific plain-text standard for C, Java, JNI, tests, directories, and documentation names. It follows existing `ck_`, `CK_`, `CKARTA_`, `ck_*_t`, Java package/type, Tab, and Allman conventions; it does not copy Silk's project prefix.
-4. Updated README, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, WORKING_TREE, CODEX_PROMPT, REFERENCE_SOURCES, and affected rule/specialist documents. DOCUMENT_MAP indexes both new standards and routes the relevant tasks to them.
-5. Updated every current document reference to the old root filename. Delegated C/Java naming and C formatting authority from PROJECT_CONTRACTS to NAMING_CONVENTIONS.txt.
-6. Corrected the malformed WORK_LOG row in DOCUMENT_MAP.
-7. Replaced this handoff and appended the final verification result to WORK_LOG.
+## Findings and constraints
 
-## Repository impact review and verification
+- A socket-handle migration must cover listener, connection, registry, HTTP reader, output writer, socket result/error semantics, invalid-handle representation, and the associated Linux integration tests as one coherent slice. A type-only rename is insufficient.
+- Winsock `SOCKET` cannot be treated as POSIX `int`; the current platform wrapper also exposes `ssize_t` and makes higher layers inspect `errno`, so the I/O result contract must be addressed with the handle type.
+- The current `ck_event_loop` is an epoll backend and also receives the Linux completion-notification descriptor. It must not be relabeled as a portable IOCP abstraction. Per the current WORK_STATE ordering, completion notification/event abstraction is a later, independent stage.
+- The source review in this session was targeted preparation, not the required complete post-CI portability rescan.
+- The presence of `-pthread` does not by itself prove a dynamic `libwinpthread-1.dll` dependency. No UCRT64 build, PE import-table inspection, or Windows runtime execution has been performed.
 
-- Task-start recursive tree: 227 entries, 165 blobs; 54 existing files under docs were inspected for path and style-rule impact.
-- Repository code search identified 21 files containing the former root filename. Each corresponding current document was updated; the direct live-content readback found no remaining occurrence in those files after the handoff/log wording was normalized.
-- The old root path is absent from the live tree; fetching that path returns 404. The extensionless root file and both new text rules exist in the live tree.
-- The new WORKING_RULES, MARKDOWN_LATEX_RULES.txt, and NAMING_CONVENTIONS.txt were read back. Each is English-only and contains no Markdown heading, list, or fenced-code structure.
-- DOCUMENT_MAP and WORK_PROMPT both reference the new rule files. The malformed table row is absent.
-- Compared task-start main with the final path/doc commit: every changed path is the root rules rename or a README/docs file. No C/Java source, tests, Makefile, build script, or CI path changed.
-- No build or executable tests were run because no executable input changed. This is not a build/test pass claim.
-- GitHub code search still returned snippets linked to an older commit snapshot; those snippets were not treated as live content. Current tree, current file readback, and the old-path 404 were used for verification.
+## Verification
 
-## Next-session entry
+- Repository rules and selected current source/docs were read from GitHub.
+- The latest Linux Actions job for task-start HEAD was checked and remained in progress; no CI pass is claimed.
+- No source/build/test/CI changes were made. The only project change in this preflight is the correction to the canonical pthread research document and the corresponding work records.
 
-Read in this order:
-1. `WORKING_RULES`
-2. `docs/WORK_PROMPT.txt`
-3. `docs/DOCUMENT_MAP.md`
-4. `docs/WORK_STATE.md`
+## Next actionable step
 
-Then follow the relevant canonical owner in DOCUMENT_MAP. Apply MARKDOWN_LATEX_RULES.txt when editing Markdown and NAMING_CONVENTIONS.txt when changing project-owned identifiers or file names.
+Recheck current `main` HEAD and its exact GitHub Actions result. Only after the current-HEAD Linux `make test` gate passes, perform the complete source-level socket portability rescan required by `docs/WORK_STATE.md`, then implement and test the full socket-handle contract migration as one cohesive change. Keep IOCP/completion notification and the UCRT64 PE import audit as separately verified later gates.

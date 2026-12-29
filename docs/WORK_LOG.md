@@ -21,3 +21,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Read back the root entry and both new standards; all are English-only and use plain-text structure. Verified both standards are indexed in DOCUMENT_MAP and WORK_PROMPT.
 - Compared the task-start and final path/doc commit: changed paths are limited to WORKING_RULES rename, README, and docs. No C/Java source, tests, Makefile, build scripts, or CI files changed.
 - No build or executable tests were run because no executable input changed. GitHub code-search snippets remained tied to an older commit snapshot and were not treated as current content.
+
+## 2026-12-29 — UCRT64 portability preflight
+
+- Re-read the mandatory startup documents and routed the task through the Win32/Linux platform, event backend, connection ownership, thread model, and toolchain contracts.
+- Verified live `main` baseline `af29b873c567456f500481c6bcd5c8109178d232`; no open PRs were present. The `build-smoke` run for that exact HEAD (`52499953689`) was still `in_progress`, so the Linux verification gate was not marked passed.
+- Performed a targeted, not repository-wide, source review of the socket boundary, listener, connection, registry, HTTP reader, output writer, event loop, and their related tests. Confirmed that the shared socket contract still exposes POSIX `int` handles/`ssize_t` and that reader/writer code interprets `errno` directly.
+- Confirmed that registry implementation uses pthread mutex APIs, the connection race test uses pthread create/join, and the Makefile applies `-pthread` through shared build flags. Corrected the obsolete contrary statement in `PTHREAD_COMPATIBILITY_RESEARCH.md`; the UCRT64 PE import result remains unverified.
+- No C/Java source, tests, Makefile, build script, or CI configuration was changed. No UCRT64 build, Windows runtime test, dependency/import audit, or new Linux test run was performed. The socket-handle migration remains gated on a passing current-HEAD CI run and the subsequent complete source rescan.

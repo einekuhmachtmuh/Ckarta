@@ -29,3 +29,9 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Performed a targeted, not repository-wide, source review of the socket boundary, listener, connection, registry, HTTP reader, output writer, event loop, and their related tests. Confirmed that the shared socket contract still exposes POSIX `int` handles/`ssize_t` and that reader/writer code interprets `errno` directly.
 - Confirmed that registry implementation uses pthread mutex APIs, the connection race test uses pthread create/join, and the Makefile applies `-pthread` through shared build flags. Corrected the obsolete contrary statement in `PTHREAD_COMPATIBILITY_RESEARCH.md`; the UCRT64 PE import result remains unverified.
 - No C/Java source, tests, Makefile, build script, or CI configuration was changed. No UCRT64 build, Windows runtime test, dependency/import audit, or new Linux test run was performed. The socket-handle migration remains gated on a passing current-HEAD CI run and the subsequent complete source rescan.
+
+## 2026-12-29 — Preserve UCRT64 preflight on UCRT64-dev
+
+- Created `UCRT64-dev` from the then-current main HEAD `abca5c2c31478e223aa246a3579d380a996029ed`, preserving the previous UCRT64 portability preflight commit and its three documentation changes.
+- This branch is the active workspace for subsequent UCRT64 work. No source/build/test/CI implementation is implied by the branch creation.
+- No pull request has been opened.

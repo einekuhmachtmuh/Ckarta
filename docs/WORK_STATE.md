@@ -237,7 +237,7 @@ UCRT64 branch Windows CI is the relevant CI truth source. Linux/main Actions sta
 
 ## 8. Active branch registry
 
-目前工作分支為 `UCRT64-dev`，由 `main` 的 UCRT64 portability preflight 結果 `abca5c2c31478e223aa246a3579d380a996029ed` 建立；目前尚無對應 open PR。此分支保留前置研究與文件修正，供後續 UCRT64 工作使用。除本分支外，其餘既有分支均視為 historical/provenance branches，不作目前工作基線：
+目前工作分支為 `UCRT64-dev`，是獨立 Windows/UCRT64 產品工作線；不得以 main 的產品要求或 CI 作為此分支 gate。目前尚無對應 open PR。除本分支外，其餘既有分支均視為 historical/provenance branches，不作目前工作基線：
 
 ```
 codex/bootstrap-jdk21-audit

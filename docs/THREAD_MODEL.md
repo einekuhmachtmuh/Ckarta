@@ -268,12 +268,12 @@ pthread mutex/condition variable 可以使用，但不得因「pthread 是傳統
 
 Windows worker 的 execution role、ownership、JNI attachment、queue contract 與 shutdown order 必須與 Linux 保持相同；底層 thread primitive 不要求相同。
 
-Windows backend 優先採 documented Win32 thread/synchronization APIs。若 thread routine 使用 UCRT/CRT，應評估 \`_beginthreadex\` 而不是直接把 \`CreateThread\` 當作等價替換；thread handle 由建立者或明確 owner wait 並 close。不得以 \`TerminateThread\` 作為正常 shutdown/cancellation path。
+Windows backend 優先採 documented Win32 thread/synchronization APIs。若 thread routine 使用 UCRT/CRT，應評估 `_beginthreadex` 而不是直接把 `CreateThread` 當作等價替換；thread handle 由建立者或明確 owner wait 並 close。不得以 `TerminateThread` 作為正常 shutdown/cancellation path。
 
-目前 registry source 的 pthread mutex 是 Linux implementation fact。Windows port 必須先建立 Ckarta-owned mutex/thread abstraction，再分別提供 pthread 與 Win32 implementation；不得把 \`pthread_mutex_t\`、\`SRWLOCK\` 或 \`HANDLE\` 洩漏到 connection/HTTP/Servlet layer。
+目前 registry source 的 pthread mutex 是 Linux implementation fact。Windows port 必須先建立 Ckarta-owned mutex/thread abstraction，再分別提供 pthread 與 Win32 implementation；不得把 `pthread_mutex_t`、`SRWLOCK` 或 `HANDLE` 洩漏到 connection/HTTP/Servlet layer。
 
 SRW lock、critical section、condition variable 與 pthread mutex/condition variable 不得只按名稱對映。實作前必須檢查 recursion、lock ownership、wait atomicity、wake-one/wake-all、fairness assumptions、error behavior、object initialization/destruction 與 shutdown races。SRW lock 不支援遞迴 acquisition；若現有 call path 需要遞迴，不得使用 SRW lock 代替。
 
 每個 native thread 都必須在退出前完成其 JNI detach（若有 attach）；不得在任何 thread 可能再呼叫 JNI 或發佈 completion 時銷毀 JVM、connection owner 或 queue。Windows thread handle lifetime 與 thread execution lifetime 也必須分開處理。
 
-本節是未來 Windows thread backend contract；Windows worker/thread/synchronization implementation 與 performance comparison 仍未完成。Build/runtime policy 由 \`docs/BUILD_SYSTEM.md\` 維護。
+本節是未來 Windows thread backend contract；Windows worker/thread/synchronization implementation 與 performance comparison 仍未完成。Build/runtime policy 由 `docs/BUILD_SYSTEM.md` 維護。

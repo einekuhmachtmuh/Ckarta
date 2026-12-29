@@ -20,10 +20,10 @@
 ## 1.1 UCRT64 與 build system 基線
 
 - Windows target：MSYS2 UCRT64（x86_64 MinGW-w64 GCC + UCRT）；deployment baseline 暫定 Windows 10+ / Windows Server 2016+，若要支援更舊版本必須另立 UCRT/API/test matrix。
-- \`docs/BUILD_SYSTEM.md\` 是 build entry point/profile、C macro compile-out、Java source generation、test isolation、UCRT64 toolchain、JNI link/load、runtime dependency audit 的 canonical owner。
-- 目前 tree 尚無 \`scripts/\` 或 \`scripts/build.sh\`；root \`Makefile\` 仍為 Linux-oriented implementation。Build-system specification 不代表 script 已實作。
+- `docs/BUILD_SYSTEM.md` 是 build entry point/profile、C macro compile-out、Java source generation、test isolation、UCRT64 toolchain、JNI link/load、runtime dependency audit 的 canonical owner。
+- 目前 tree 尚無 `scripts/` 或 `scripts/build.sh`；root `Makefile` 仍為 Linux-oriented implementation。Build-system specification 不代表 script 已實作。
 - MSYS2/UCRT64 GCC、Windows JDK 21 JNI headers/link/load、Win32 socket/IOCP backend、native Windows synchronization 與 runtime DLL dependency closure 均尚未完成 UCRT64 executable verification。
-- MSYS2 shell/utilities 僅允許 build-time 使用；release product 禁止依賴 \`msys-2.0.dll\`、Cygwin runtime 或 MSYS2 PATH。UCRT、MinGW support DLL 與 JDK/JVM dependency 必須分別盤點。
+- MSYS2 shell/utilities 僅允許 build-time 使用；release product 禁止依賴 `msys-2.0.dll`、Cygwin runtime 或 MSYS2 PATH。UCRT、MinGW support DLL 與 JDK/JVM dependency 必須分別盤點。
 - Debug metrics/test code 的 release compile-out 是硬性 build contract：C 透過 preprocessor macros；Java 透過 build-time source generation/source selection；release 不編譯 test sources/classes。
 
 ## 2. 架構責任
@@ -272,15 +272,15 @@ UCRT64-dev (active)
 
 ## 10. 下一個工程閘門
 
-1. 先以目前最新 \`main\` HEAD 的 GitHub Actions \`make test\` 確認既有 Linux baseline；不得因本 branch 的 docs-only commit 改寫 main 的 gate。
-2. 在 UCRT64-dev 內實作 \`scripts/build.sh\` 三模式與可重現 build/source manifests；保留 Linux CI 可回歸。Release C/Java compile-out 必須由 preprocessor/generated-source/source-list 與 artifact audit 驗證。
+1. 先以目前最新 `main` HEAD 的 GitHub Actions `make test` 確認既有 Linux baseline；不得因本 branch 的 docs-only commit 改寫 main 的 gate。
+2. 在 UCRT64-dev 內實作 `scripts/build.sh` 三模式與可重現 build/source manifests；保留 Linux CI 可回歸。Release C/Java compile-out 必須由 preprocessor/generated-source/source-list 與 artifact audit 驗證。
 3. 執行完整 source-level socket portability rescan，完成 Ckarta-owned socket handle contract：listener、event registration boundary、connection、registry、HTTP reader、output writer、invalid handle、I/O result/error、close semantics 與 Linux integration tests；不得做半套 migration。
 4. Socket handle migration 後，獨立實作 Windows IOCP/completion notification backend，明確區分 Linux eventfd/epoll readiness 與 Windows IOCP completion packet，並驗證 OVERLAPPED lifetime/cancel/late completion。
 5. 建立 Ckarta-owned thread/synchronization boundary；Windows backend 優先 documented Win32 thread/synchronization APIs，除非有明確 evidence 決定使用 winpthreads。保留現有 race/lifetime/shutdown tests。
-6. 驗證 Windows JDK 21 JNI header/import/link/load contract；\`jvm.dll\` 及其 runtime dependencies 必須符合安全 DLL search 與 deployment policy。
+6. 驗證 Windows JDK 21 JNI header/import/link/load contract；`jvm.dll` 及其 runtime dependencies 必須符合安全 DLL search 與 deployment policy。
 7. 建立 UCRT64 Windows CI，檢查 debug/release/clean、loopback socket、IOCP、thread race、JNI bootstrap、shutdown/failure paths；產物做 PE import/delay-import 與 runtime dependency audit。
 8. 在無 MSYS2 安裝、無 MSYS2 PATH 的 clean Windows environment 測試 release product；JDK runtime 依明確部署策略提供。
-9. 完成上述 platform boundary 後，才進 \`CkartaServletInputStream.BodySource\` → production native request-body owner 整合。
+9. 完成上述 platform boundary 後，才進 `CkartaServletInputStream.BodySource` → production native request-body owner 整合。
 5. 接合 request body lifetime 與 AsyncContext / connection terminal arbitration，並為 cancellation race、late completion、owner teardown 建立測試。
 6. 建立 Linux io_uring completion backend prototype，第一階段使用 one-shot ACCEPT/RECV/SEND 與 direct syscalls；與 epoll 保持可切換。
 7. 建立 epoll vs io_uring identical-workload benchmark，再決定預設 backend與最低支援 kernel。

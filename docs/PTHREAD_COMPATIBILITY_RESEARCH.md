@@ -219,13 +219,13 @@ mutex 不是錯誤，也不是禁止使用；但 connection hot path 應先採 w
 
 ### 6.5 UCRT64 的 native synchronization 決策方向
 
-Windows UCRT64 目標優先使用 Win32 synchronization APIs，而不是為了讓現有 \`pthread_mutex_t\` 原樣編譯就把 winpthreads 引入產品 runtime。此為 target design policy，尚不是已完成的 source migration 或 runtime dependency result。
+Windows UCRT64 目標優先使用 Win32 synchronization APIs，而不是為了讓現有 `pthread_mutex_t` 原樣編譯就把 winpthreads 引入產品 runtime。此為 target design policy，尚不是已完成的 source migration 或 runtime dependency result。
 
 - 先將 Ckarta 使用的 mutex/thread lifecycle 封裝成狹窄的 Ckarta-owned API；portable callers 不應直接持有 pthread 或 Windows native object。
-- Linux backend 保留 pthread/NPTL implementation；Windows backend 依實際 lock semantics 選擇 \`SRWLOCK\`、\`CRITICAL_SECTION\` 或其他 documented Win32 primitive。
+- Linux backend 保留 pthread/NPTL implementation；Windows backend 依實際 lock semantics 選擇 `SRWLOCK`、`CRITICAL_SECTION` 或其他 documented Win32 primitive。
 - SRW lock 不可遞迴；選擇前必須檢查所有 lock/unlock call paths、nested acquisition、destruction 與 wait assumptions。不能證明語意可接受時不得直接使用。
-- 若 worker thread routine 使用 CRT，應依 Microsoft guidance 評估 \`_beginthreadex\`；完整保留 start argument lifetime、thread handle ownership、wait/join、CRT teardown 與 shutdown ordering。
+- 若 worker thread routine 使用 CRT，應依 Microsoft guidance 評估 `_beginthreadex`；完整保留 start argument lifetime、thread handle ownership、wait/join、CRT teardown 與 shutdown ordering。
 - Race tests 必須在 Linux backend 與 native Windows backend 分別驗證同一 Ckarta synchronization contract。
-- Release PE 是否仍需 \`libwinpthread-1.dll\`，只能由實際 product executable 的 import/delay-import 與 clean Windows runtime test 決定；GCC package 依賴 winpthreads 不等於每個產品 executable 都動態載入該 DLL。
+- Release PE 是否仍需 `libwinpthread-1.dll`，只能由實際 product executable 的 import/delay-import 與 clean Windows runtime test 決定；GCC package 依賴 winpthreads 不等於每個產品 executable 都動態載入該 DLL。
 
-Windows native implementation 不得使用 undocumented NT thread/synchronization API。官方 references 與 build acceptance 由 \`docs/WIN32_LINUX_PLATFORM_RESEARCH.md\`、\`docs/BUILD_SYSTEM.md\` 維護。
+Windows native implementation 不得使用 undocumented NT thread/synchronization API。官方 references 與 build acceptance 由 `docs/WIN32_LINUX_PLATFORM_RESEARCH.md`、`docs/BUILD_SYSTEM.md` 維護。

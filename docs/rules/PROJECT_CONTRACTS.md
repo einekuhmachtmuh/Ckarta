@@ -95,6 +95,6 @@ Nginx/Tomcat 是 reference implementations，不是 Servlet/HTTP/C language auth
 
 ## 20. Build profiles 與產物邊界
 
-\`docs/BUILD_SYSTEM.md\` 是 \`scripts/build.sh\`、\`debug/release/clean\` profiles、C/Java compile-time instrumentation/test exclusion、UCRT64 toolchain、JDK/JNI link/load、runtime dependency isolation 與 build verification 的唯一規格 owner。
+`docs/BUILD_SYSTEM.md` 是 `scripts/build.sh`、`debug/release/clean` profiles、C/Java compile-time instrumentation/test exclusion、UCRT64 toolchain、JDK/JNI link/load、runtime dependency isolation 與 build verification 的唯一規格 owner。
 
 任何 build change 都必須維持 ISO C11/JLS/JVMS/JNI contract；debug/metrics/test code 的 release exclusion 必須在 C preprocessing 或 Java source-generation/source-selection 階段完成，不能只靠 runtime flag 或 optimizer dead-code elimination。MSYS2 build tools 不得成為產品 runtime dependencies。

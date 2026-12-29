@@ -85,3 +85,14 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Updated `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` with the complete observed pthread-use inventory and moved its UCRT64 synchronization subsection into the correct section order.
 - Updated `docs/THREAD_MODEL.md` to identify all current shared pthread-dependent modules, and reordered `docs/WORK_STATE.md` so the Ckarta-owned thread/synchronization boundary precedes Windows IOCP implementation.
 - No C/Java source, tests, Makefile, build script, or CI workflow changed. No Linux build/test or UCRT64 compile/runtime/dependency audit was run. A local Git clone was unavailable because the container could not resolve github.com; GitHub source and tree data were used for static review.
+
+
+## 2026-12-29 — UCRT64-only platform mandate
+
+- User explicitly changed product scope: UCRT64-dev is an independent Windows x64/UCRT project; Linux/main requirements, CI, runtime parity, and implementation gates no longer apply.
+- Updated root WORKING_RULES and docs/WORK_PROMPT.txt with the Windows-native implementation mandate: documented Win32/Winsock first, aggressive Windows-specific optimization, no POSIX facade solely for source compatibility, and Linux source retained only where verified useful.
+- Rewrote PROJECT_CONTRACTS platform policy, WORK_STATE implementation gates, DOCUMENT_MAP routing, EVENT_BACKEND IOCP contract, COMPLETION_NOTIFICATION_RESEARCH IOCP delivery contract, BUILD_SYSTEM scope, THREAD_MODEL policy, and WORKING_TREE platform descriptions. Marked Linux epoll/io_uring/pthread/platform comparison documents as historical research.
+- Current source remains Linux/POSIX: root Makefile uses Linux JNI paths and -pthread; socket source uses POSIX descriptors; event backend uses epoll; notification uses eventfd; connection/JNI/completion sources use pthread. No source implementation or Linux-source deletion was performed in this documentation slice.
+- Live branch baseline before edits: UCRT64-dev HEAD f710c3ff70c696b532e62d21ca197189ac916bf0; latest branch had no Actions runs and no open PR. main HEAD/CI are not acceptance gates under the new scope.
+- Local clone was unavailable in the prior attempt because container DNS could not resolve github.com. No UCRT64 compiler, Windows runtime, build, test, PE import audit, or performance measurement was executed in this turn.
+- Next implementation slice must establish a native UCRT64 build/Windows CI path, then replace pthread dependencies, POSIX socket representations, epoll/eventfd, and Linux-only tests with native Windows contracts. Do not claim implementation or performance gains until built and tested on Windows.

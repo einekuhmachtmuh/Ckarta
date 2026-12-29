@@ -1,44 +1,26 @@
-# Ckarta Windows Completion Delivery Contract
+# Ckarta Windows Completion Delivery
 
-## 1. Decision
+UCRT64-dev targets Windows x64/UCRT only. This document distinguishes:
+1. Software/JNI completion: Java executor results are published as bounded value-only records.
+2. Socket I/O completion: future Winsock overlapped operations complete through a socket-attached IOCP.
 
-UCRT64-dev is Windows-only. Windows I/O and internal completion delivery use one IOCP completion queue per selected worker/shard topology. Linux eventfd/epoll research is historical only and is not a product requirement.
+Current source implements only software/JNI completion. The port is dedicated and is not associated with a Winsock SOCKET.
 
-## 2. Native delivery path
+## Implemented queue
 
-```
-Java executor completion
-→ JNI native publisher
-→ bounded C completion queue (release publication)
-→ PostQueuedCompletionStatus
-→ GetQueuedCompletionStatusEx batch
-→ drain bounded completion records
-→ validate request/owner generation
-→ route terminal transition
-```
+`c/completion/ck_completion_queue.[ch]` uses a fixed 64-record ring, CRITICAL_SECTION for ring state, CONDITION_VARIABLE for producer backpressure, a dedicated IOCP, one PostQueuedCompletionStatus data packet per successful push, and GetQueuedCompletionStatusEx for batched notification dequeue.
 
-Socket I/O completions and application-defined packets may share an IOCP. Every packet must have an explicit type and stable identity. Do not encode arbitrary raw pointers into completion keys or OVERLAPPED fields without a documented lifetime guarantee.
+The queue supports one consumer. Data and close-control packets use different completion keys. Close is not a queue record. The wait API reports only data-packet count; closed and drained returns `-ERROR_OPERATION_ABORTED`. The IOCP packet is a wakeup/count notification, not a replacement for ring memory synchronization.
 
-## 3. Queue publication and wakeup
+Queue records are value-only and must not retain JNIEnv, Java references, Throwable, stack pointers or borrowed short-lived memory.
 
-The producer must fully initialize a completion record before publishing it to the bounded queue. The queue's C11 atomic protocol provides the required release/acquire ordering; IOCP notification is a wakeup mechanism, not a substitute for the queue's memory-order proof.
+## Shutdown
+Stop Java/native admission, stop/join all publishers, close the queue to wake blocked producers, drain or explicitly discard pending records, join the consumer, then close the IOCP and destroy queue synchronization/storage. Destroy must not race with any producer or consumer.
 
-Coalescing is permitted only if the implementation proves:
-- a non-empty queue cannot remain permanently unwoken;
-- a consumer drains until the queue is empty or its budget is exhausted;
-- a producer racing with the consumer's empty transition either observes an armed wakeup or posts another packet;
-- queue-full behavior is explicit and never silently drops a terminal completion.
+## Future socket completion
+Every AcceptEx/WSARecv/WSASend requires a stable operation record containing OVERLAPPED, operation kind, socket owner, connection handle/generation, buffer owner and range, cancellation/submission state and completion result. Operation and buffer storage remain alive until the final completion is dequeued and processed. A successful CancelIoEx request does not prove operation retirement.
 
-## 4. Batching and optimization
+## Current boundary
+Not implemented: WSAStartup/WSACleanup, SOCKET owner, listener/AcceptEx, WSARecv/WSASend, socket-attached IOCP, network operation records, partial send/receive continuation, CancelIoEx completion race or final socket-operation retirement. The previous epoll/eventfd/io_uring source and POSIX synchronous socket reader/writer were removed. Transport-independent parser/framing/body/response source remains.
 
-Use GetQueuedCompletionStatusEx to consume multiple packets per wait. A bounded dequeue/dispatch budget must balance throughput and control/shutdown responsiveness. Measure batch size, wakeups per completion, JNI crossings, queue contention, allocation rate, CPU, and tail latency.
-
-Do not claim IOCP is inherently faster than another model; performance depends on workload, concurrency, batching, and operation lifetime.
-
-## 5. Shutdown
-
-Shutdown must prevent new publishers, wake blocked workers, drain already-published records, resolve outstanding I/O completions, and join workers before destroying queues or runtime state. A shutdown packet is not permission to abandon earlier packets.
-
-## 6. Verification
-
-Test queue saturation, concurrent producers, coalesced wakeups, no lost wakeup, duplicate/late completion, generation mismatch, cancellation, and shutdown under load. Include Windows JNI integration tests. Linux eventfd behavior is not accepted as evidence for this contract.
+Required tests: concurrent producers, capacity, blocked producer wakeup, close control key, Winsock AcceptEx association, receive/send partial completions, peer disconnect, cancel-vs-success, close with pending I/O, stale generation, shutdown drain and exact-once release.

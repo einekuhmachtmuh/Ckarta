@@ -41,15 +41,15 @@ GitHub Actions 是最新 CI truth source。CI 未完成、被取消或存在不�
 
 compatibility claim 必須以正式 compatibility test/TCK 或明確規範允許的驗證方式為準；smoke test 不等於 compatibility certification。
 
-若 verification environment 未固定，結果只能稱為該環境的 measurement；重要 benchmark/compatibility evidence 必須記錄 Ckarta commit、OS、kernel、CPU、compiler exact version、JDK exact version、TLS、concurrency、workload、request/response size、keep-alive、cache state、build flags 與相關 backend configuration。
+若 verification environment 未固定，結果只能稱為該環境的 measurement；重要 benchmark evidence 必須記錄 Ckarta commit、Windows version/build、CPU、compiler exact version/target、JDK version、TLS、concurrency、workload、request/response size、keep-alive、cache state、build flags 與 Winsock/IOCP configuration。
 
-epoll 與 io_uring 比較還必須記錄 kernel exact release、runtime probe result、required features/opcodes、ring entries、SQ/CQ configuration、SQPOLL/其他 special flags、registered/provided buffers、CPU affinity 與 fallback status；不同 capability/fallback 狀態不得直接比較。
+Linux epoll/io_uring 歷史比較不是 UCRT64 product benchmark gate。UCRT64 comparisons 記錄 Windows build、Winsock/IOCP operation policy、completion batch size、worker count/affinity、outstanding operation limits、buffer strategy、cancellation/shutdown policy 與 fallback path。
 
 ## 22. CI 與 reproducibility policy
 
 CI environment 是工程 contract 的一部分。不得依賴 moving compiler default、moving Java default、moving OS image 或未固定 dependency 產生無法解釋的 semantics 差異。
 
-workflow SHOULD 固定主要 OS image label，並在 verification log 中輸出 `java -version`、`javac -version`、compiler version、kernel release 與重要 dependency/version information。
+workflow SHOULD 記錄 Windows runner image、java -version、javac -version、compiler version/target、Windows version/build 與 dependency/version information。
 
 build flags 必須明確指定 language level；不得因 compiler upgrade 而依賴 implicit default dialect。
 

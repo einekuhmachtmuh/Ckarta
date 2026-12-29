@@ -78,15 +78,15 @@ Purpose: Detailed mandatory rules split from the former WORKING_RULES. This file
 
 ## 23. Branch、main、PR 與工作守則來源
 
-若工作可以直接安全完成在 `main`，優先直接使用 `main`；不得為形式上的隔離建立不必要 branch。
+若使用者或 task 明確指定既有 branch，或該 branch 被定義為獨立產品線，必須在指定 branch 工作；不得因一般偏好而把工作改寫到 main。
 
 若必須建立 branch，建立前必須盤點 active branch/PR，檢查其 WORK_STATE、程式碼、研究、測試、CI、設定與其他相關 repository 內容，並以此作為 diff、精簡與整併 baseline。
 
-`main/WORKING_RULES` 是唯一有效的工作守則來源。非 main branch 若存在 WORKING_RULES，不得視為該 branch 的執行準則；應移除，若需歷史比對只能讀取並抽取有效規則。
+`WORKING_RULES` at the explicitly selected working ref is the mandatory entry point for that work session. `main/WORKING_RULES` governs work on main; an independent branch with its own WORKING_RULES governs that branch unless integration into main is explicitly required.
 
 非 main branch 的 WORK_STATE 只代表該 branch 自身狀態，不得覆蓋 main canonical state。branch 整併時只能抽取仍有效且尚未存在於 main canonical docs 的事實、決策與限制。
 
-每次建立、重新啟用、修改或準備關閉 branch 時，必須更新 main `docs/WORK_STATE.md` 的 branch status registry；branch 自身的 WORK_STATE 也必須保持與實際 GitHub branch/PR 狀態一致。文件與 Git 實際狀態不一致時，先查 Git，再修文件。
+只有 task 明確要求 repo-wide branch registry 時，才更新 main docs/WORK_STATE.md。獨立產品 branch 必須維護自己的 WORK_STATE，不得將其產品狀態寫成 main 的產品現況。文件與 Git 實際狀態不一致時，先查 Git，再修文件。
 
 branch 結束、merged、superseded 或不再需要時，應刪除／關閉；若權限不允許刪除，至少關閉待合併狀態並記錄 superseded/merged reason。
 

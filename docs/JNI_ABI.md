@@ -150,15 +150,15 @@ Java executor 必須使用有界容量；飽和時不得 fallback 到 C event-lo
 
 目前已固定 Jakarta Servlet API dependency `jakarta.servlet:jakarta.servlet-api:6.1.0` 作為 application-facing API compile/test boundary；`CkartaServletAsyncContext` 是薄 adapter，不把 native connection、queue 或 token 暴露給 Servlet application。這不是 TCK compatibility claim。
 
-## 18. Native completion notification slice
+## 18. Windows completion notification
 
-C runtime 另有 Linux `eventfd(EFD_CLOEXEC | EFD_NONBLOCK)` notification primitive：`c/event/ck_completion_notification.[ch]` 可建立 notification fd、coalescing signal 與 drain。這個 primitive 已被接入目前單一 executable smoke path：`c/core/main.c` 以 `ck_runtime_completion_fd()` 將 notification fd 加入 `ck_event_loop`，等待 `ck_event_loop_wait()` 返回後 drain notification，再由 bounded completion queue routing 取得 completion record。
+The runtime-owned completion queue is a bounded software-completion queue. Its ring is protected by CRITICAL_SECTION; producer backpressure uses CONDITION_VARIABLE. Each successful publication posts one data packet with PostQueuedCompletionStatus to a dedicated IOCP. The single current consumer waits through GetQueuedCompletionStatusEx, then pops matching value-only records.
 
-因此目前正確狀態是：**Linux eventfd → Ckarta event-backend wait 的單一 executable integration 已存在；尚未完成 production multi-worker/cross-platform final backend。** 不應再將它描述為 polling-only，也不得把這個 smoke integration 擴大宣稱為正式多 worker completion architecture。
+Data and close-control packets use separate completion keys. The wait API returns only the data-packet count; close-control is not a record. Closed/drained returns ERROR_OPERATION_ABORTED.
 
-多請求 completion 的 value-only record 固定包含 request_id、owner_token、lifetime_token、cycle_id、result 與 status。Java side 不持有 completion queue ownership，也不接收 raw native object graph。
+Java TerminalEvent ordinals are explicitly translated to native terminal-event enum values in ck_async_bridge.c; do not cast Java ordinals directly or rely on declaration order.
 
-Consumer 必須先 drain notification，再反覆 dequeue 至 queue 為空；notification 本身只是 wake-up mechanism，不是 completion record storage。queue overflow、shutdown drain、cancellation、duplicate completion、late completion 與 owner disappearance 的完整 production semantics 仍由後續正式 completion routing contract 定義。
+This IOCP is not associated with a Winsock SOCKET. There is no listener, AcceptEx, WSARecv, WSASend or overlapped network completion path in the current source. Do not describe this queue as a completed network backend.
 
 ## 19. 多請求 completion ownership
 

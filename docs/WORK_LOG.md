@@ -96,3 +96,16 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Live branch baseline before edits: UCRT64-dev HEAD f710c3ff70c696b532e62d21ca197189ac916bf0; latest branch had no Actions runs and no open PR. main HEAD/CI are not acceptance gates under the new scope.
 - Local clone was unavailable in the prior attempt because container DNS could not resolve github.com. No UCRT64 compiler, Windows runtime, build, test, PE import audit, or performance measurement was executed in this turn.
 - Next implementation slice must establish a native UCRT64 build/Windows CI path, then replace pthread dependencies, POSIX socket representations, epoll/eventfd, and Linux-only tests with native Windows contracts. Do not claim implementation or performance gains until built and tested on Windows.
+
+
+## 2026-12-29 UCRT64 branch disposition
+
+- Confirmed UCRT64-dev as the independent product branch and read its branch rules and document map.
+- Replaced pthread-based runtime concurrency with _beginthreadex, Win32 handles, CRITICAL_SECTION and CONDITION_VARIABLE.
+- Replaced eventfd notification with a bounded queue and dedicated software IOCP notification port; data and close-control completion keys are distinct.
+- Replaced Linux connection/registry transport ownership with atomic connection lifecycle and SRWLOCK-protected generation handles.
+- Added explicit Java TerminalEvent ordinal mapping and corrected JNI dispatchAsync descriptor for two ByteBuffer arguments.
+- Added Windows-native queue/request/registry/JNI bridge tests and debug/release/clean UCRT64 build workflow.
+- Removed POSIX socket/event/readiness transport and tests that only covered the removed Linux path; retained HTTP parser/framing/input/body/response semantics.
+- Windows socket-attached IOCP (AcceptEx/WSARecv/WSASend), operation lifetime/cancellation, full server and Servlet 6.1 TCK remain unimplemented.
+- No Windows compilation/runtime/tests were available in this environment; exact-head Windows Actions execution is mandatory before marking tests passed.

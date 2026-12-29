@@ -65,9 +65,7 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/REQUEST_HANDOFF.md` | Implemented HTTP request → JNI → Java NativeRequest handoff slice and its limits. |
 | `docs/SERVLET_INPUT_STREAM_MODEL.md` | ServletInputStream/ReadListener semantics and native request-body bridge contract. |
 | `docs/HTTP_FRAMING_POLICY.md` | Sole HTTP/1.1 message-framing and parser-semantics policy. |
-| `docs/HTTP_CONNECTION_READER.md` | Connection-owned nonblocking HTTP input reader, body queue, pipeline, and bounded dispatch. |
 | `docs/HTTP_RESPONSE_STATE.md` | Native response transaction state, Content-Length invariants, and response lifecycle. |
-| `docs/HTTP_OUTPUT_WRITER.md` | Bounded serialized-output queue, partial writes, writable continuation, and drain contract. |
 | `docs/EVENT_BACKEND.md` | UCRT64-native IOCP completion contract, operation lifetime, batching, and shutdown. |
 | `docs/SECURITY_BASELINE.md` | Threat model, input/resource security requirements, and security verification baseline. |
 
@@ -86,10 +84,7 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/TOMCAT_SERVLET_USER_COMPATIBILITY.md` | Servlet/Tomcat user-facing mental models and compatibility expectations from public developer material. |
 | `docs/JNI_COST_MODEL.md` | JNI transition/objectification cost model and OpenJDK HotSpot implementation observations. |
 | `docs/OPENJDK_21U_SOURCE_AUDIT.md` | OpenJDK 21u tag-difference audit for JNI/HotSpot conclusions. |
-| `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` | Historical Linux/glibc pthread research only; not a UCRT64 product requirement. |
-| `docs/COMPLETION_NOTIFICATION_RESEARCH.md` | Linux/Windows completion-notification primitive comparison and candidate selection. |
-| `docs/IO_URING_BACKEND_RESEARCH.md` | Historical Linux io_uring research only; not a UCRT64 product requirement. |
-| `docs/WIN32_LINUX_PLATFORM_RESEARCH.md` | Historical platform comparison; UCRT64 native implementation authority is PROJECT_CONTRACTS + EVENT_BACKEND + BUILD_SYSTEM. |
+| `docs/COMPLETION_NOTIFICATION_RESEARCH.md` | Windows software-completion queue implementation, IOCP notification semantics, pending socket-completion integration. |
 
 ## 7. Verification plans and historical audits
 
@@ -97,9 +92,6 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 |---|---|
 | `docs/THREAD_BENCHMARK_PLAN.md` | Reproducible thread-topology/JNI benchmark design; not a result report. |
 | `docs/TCK_INTEGRATION_PLAN.md` | Jakarta Servlet 6.1 TCK integration and acceptance plan. |
-| `docs/CONSISTENCY_AUDIT_2026-09-10.md` | Historical cold-start documentation/source consistency audit snapshot. |
-| `docs/CONSISTENCY_AUDIT_2026-09-10_FOLLOWUP.md` | Historical follow-up consistency audit snapshot. |
-| `docs/WIN32_SOURCE_AUDIT_2026-09-10.md` | Historical Win32 source/portability audit snapshot. |
 
 Historical audits preserve what was checked at their recorded baseline. They do not override current code, CI, WORK_STATE, or a current specialist contract.
 
@@ -119,9 +111,8 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 | Startup, JVM bootstrap, module/configuration work | ENTRYPOINT_DESIGN, STARTUP_STATE_MACHINE, STARTUP_CONFIGURATION_RESEARCH, MODULE_ARCHITECTURE_RESEARCH, CORE_CONFIGURATION_CANDIDATES |
 | C/Java/JNI ABI or request handoff | JNI_ABI, REQUEST_HANDOFF, CONNECTION_OWNERSHIP, THREAD_MODEL, affected source/tests |
 | Threading, notification, shutdown, cancellation | THREAD_MODEL, CONCURRENCY_MODEL, COMPLETION_NOTIFICATION_RESEARCH, CANCELLATION_MODEL, ERROR_STATE_MATRIX |
-| HTTP parser, request input/body, output | HTTP_FRAMING_POLICY, HTTP_CONNECTION_READER, SERVLET_INPUT_STREAM_MODEL, HTTP_RESPONSE_STATE, HTTP_OUTPUT_WRITER |
 | Windows IOCP/Winsock completion backend | EVENT_BACKEND, COMPLETION_NOTIFICATION_RESEARCH, CONNECTION_OWNERSHIP, THREAD_MODEL, WORK_STATE |
-| UCRT64 native platform implementation | PROJECT_CONTRACTS, BUILD_SYSTEM, EVENT_BACKEND, THREAD_MODEL, COMPLETION_NOTIFICATION_RESEARCH, platform source |
+| UCRT64 native platform implementation | PROJECT_CONTRACTS, BUILD_SYSTEM, EVENT_BACKEND, THREAD_MODEL, COMPLETION_NOTIFICATION_RESEARCH, current Win32 source |
 | Build script, profiles, release compile-out, UCRT64 toolchain/JNI/runtime dependencies | BUILD_SYSTEM, PROJECT_CONTRACTS, THREAD_MODEL, EVENT_BACKEND |
 | Servlet behavior/compatibility | Servlet 6.1 specification/API first; SERVLET_INPUT_STREAM_MODEL, SERVLET_6_1_CRITIQUE, TOMCAT_SERVLET_USER_COMPATIBILITY, TCK_INTEGRATION_PLAN |
 | CGI/FastCGI/external gateway | CGI_FASTCGI_RESEARCH, GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH, MODULE_ARCHITECTURE_RESEARCH |

@@ -113,7 +113,7 @@ COMMON_FLAGS=(
   -I"$JAVA_HOME_UNIX/include/win32"
   "${OPT_FLAGS[@]}"
 )
-LINK_FLAGS=(-static-libgcc)
+LINK_FLAGS=(-static-libgcc -lws2_32)
 
 PRODUCT_SOURCES=(
   c/core/main.c
@@ -122,6 +122,7 @@ PRODUCT_SOURCES=(
   c/jni/ck_request.c
   c/jni/ck_jni_runtime.c
   c/completion/ck_completion_queue.c
+  c/net/ck_iocp_listener.c
   c/http/ck_http_parser.c
   c/http/ck_http_chunked.c
 )
@@ -167,6 +168,8 @@ if [[ "$MODE" == "debug" ]]; then
     c/jni/ck_request.c c/error/ck_error.c
   compile_test completion-queue tests/completion/ck_completion_queue_test.c \
     c/completion/ck_completion_queue.c
+  compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
+    c/net/ck_iocp_listener.c
   compile_test http-parser tests/http/ck_http_parser_test.c c/http/ck_http_parser.c
   compile_test http-chunked tests/http/ck_http_chunked_test.c c/http/ck_http_chunked.c
   compile_test http-input tests/http/ck_http_input_test.c c/http/ck_http_input.c \
@@ -198,6 +201,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/request-error-race.exe"
   "$TEST_DIR/request-terminal-race.exe"
   "$TEST_DIR/completion-queue.exe"
+  "$TEST_DIR/iocp-listener.exe"
   "$TEST_DIR/http-parser.exe"
   "$TEST_DIR/http-chunked.exe"
   "$TEST_DIR/http-input.exe"

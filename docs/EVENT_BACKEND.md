@@ -70,6 +70,6 @@ The module:
 - discards an accept that completes after listener shutdown begins; otherwise it applies SO_UPDATE_ACCEPT_CONTEXT and associates the accepted SOCKET with the same IOCP before transferring ownership;
 - refuses listener/runtime destruction while pending operations or owned sockets remain.
 
-This is a standalone module and loopback test, not a production listener or worker pool. The smoke executable compiles the module, while the listener test exercises it separately. No WSARecv/WSASend or HTTP network path is present yet.
+This is a standalone module and loopback test, not a production listener or worker pool. The smoke executable compiles the module, while the listener test exercises it separately. The test issues one raw WSARecv only to prove that an accepted socket is associated with the network IOCP; no production WSARecv/WSASend continuation or HTTP network path is present yet.
 
 The current module is intentionally IPv4-only. Dual-stack/IPv6 policy is not established by this slice.

@@ -270,7 +270,7 @@ Windows worker 的 execution role、ownership、JNI attachment、queue contract 
 
 Windows backend 優先採 documented Win32 thread/synchronization APIs。若 thread routine 使用 UCRT/CRT，應評估 `_beginthreadex` 而不是直接把 `CreateThread` 當作等價替換；thread handle 由建立者或明確 owner wait 並 close。不得以 `TerminateThread` 作為正常 shutdown/cancellation path。
 
-目前 registry source 的 pthread mutex 是 Linux implementation fact。Windows port 必須先建立 Ckarta-owned mutex/thread abstraction，再分別提供 pthread 與 Win32 implementation；不得把 `pthread_mutex_t`、`SRWLOCK` 或 `HANDLE` 洩漏到 connection/HTTP/Servlet layer。
+目前 `c/connection/ck_connection_registry.[ch]`、`c/completion/ck_completion_queue.[ch]` 與 `c/jni/ck_jni_runtime.[ch]` 都直接依賴 pthread mutex/condition/thread API，是 Linux implementation fact；完整 source inventory 由 `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` 維護。Windows port 必須先建立 Ckarta-owned mutex/condition/thread abstraction，再分別提供 pthread 與 Win32 implementation；不得把 `pthread_mutex_t`、`pthread_cond_t`、`pthread_t`、`SRWLOCK` 或 `HANDLE` 洩漏到 connection/HTTP/Servlet layer。
 
 SRW lock、critical section、condition variable 與 pthread mutex/condition variable 不得只按名稱對映。實作前必須檢查 recursion、lock ownership、wait atomicity、wake-one/wake-all、fairness assumptions、error behavior、object initialization/destruction 與 shutdown races。SRW lock 不支援遞迴 acquisition；若現有 call path 需要遞迴，不得使用 SRW lock 代替。
 

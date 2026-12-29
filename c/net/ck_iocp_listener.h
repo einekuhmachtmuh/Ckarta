@@ -37,6 +37,14 @@ typedef struct ck_net_accept_operation
 	char address_buffer[2U * (sizeof(SOCKADDR_IN) + 16U)];
 } ck_net_accept_operation_t;
 
+typedef struct ck_net_iocp_completion
+{
+	ULONG_PTR completion_key;
+	LPOVERLAPPED overlapped;
+	DWORD bytes_transferred;
+	DWORD error;
+} ck_net_iocp_completion_t;
+
 /*
  * Return zero on success and a negative native error code on failure.
  * Winsock calls return WSAGetLastError() values; Win32 calls return
@@ -61,14 +69,13 @@ int ck_net_listener_close(ck_net_listener_t *listener);
 int ck_net_listener_destroy(ck_net_listener_t *listener);
 
 /*
- * Wait returns 1 for one completion, 0 for timeout, or a negative Win32
- * error. A failed I/O completion is still returned as 1; completion_error
- * then contains the GetLastError() status for that operation.
+ * Generic IOCP dequeue for the network port. Returns 1 for one completion,
+ * 0 for timeout, or a negative Win32 wait error. Failed I/O is still a
+ * completion (return 1) and its Win32 status is stored in completion.error.
+ * The caller routes completion.overlapped by its containing operation type.
  */
 int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
-		ck_net_listener_t **listener,
-		ck_net_accept_operation_t **operation,
-		DWORD *bytes_transferred, DWORD *completion_error);
+		ck_net_iocp_completion_t *completion);
 
 /*
  * Retire exactly one dequeued accept operation. Returns zero and transfers

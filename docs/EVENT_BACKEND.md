@@ -54,3 +54,22 @@ Official API contracts:
 - https://learn.microsoft.com/en-us/windows/win32/winsock/overlapped-i-o-and-event-objects-2
 - https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsastartup
 - https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsacleanup
+
+
+## First Winsock accept slice
+
+The source now includes a standalone Windows-native listener lifecycle module in c/net/ck_iocp_listener.[ch]. It owns a Winsock 2.2 startup reference, a network IOCP, an overlapped IPv4 listening socket, AcceptEx extension lookup, per-accept operation storage, and accepted-socket context/IOCP association.
+
+The module:
+- associates the listening SOCKET with its own IOCP and uses the listener address as the completion key;
+- allocates a fresh overlapped accept SOCKET and stable OVERLAPPED/address buffer for each AcceptEx;
+- posts AcceptEx with zero initial receive bytes;
+- counts outstanding accept operations and open sockets before submission;
+- treats synchronous non-pending submission failure as a local retirement, while successful immediate or pending submissions retire from IOCP completion;
+- serializes listener close against accept submission and completion-side SO_UPDATE_ACCEPT_CONTEXT;
+- discards an accept that completes after listener shutdown begins; otherwise it applies SO_UPDATE_ACCEPT_CONTEXT and associates the accepted SOCKET with the same IOCP before transferring ownership;
+- refuses listener/runtime destruction while pending operations or owned sockets remain.
+
+This is a standalone module and loopback test, not a production listener or worker pool. The smoke executable compiles the module, while the listener test exercises it separately. No WSARecv/WSASend or HTTP network path is present yet.
+
+The current module is intentionally IPv4-only. Dual-stack/IPv6 policy is not established by this slice.

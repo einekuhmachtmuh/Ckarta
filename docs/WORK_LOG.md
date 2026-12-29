@@ -54,3 +54,14 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Moved the Build system and toolchain owner entry before task routing, renumbered subsequent sections, and retained the existing build task route.
 - Added BUILD_SYSTEM to WORK_STATE's authority-entry list; no new procedure or technical contract was duplicated.
 - Documentation/index-only change. No source, build, test, or CI files changed; no build or executable tests were run.
+
+
+## 2026-12-29 — UCRT64 readiness and response-workflow review
+
+- Re-read the branch startup rules, work prompt, document map, work state, build contract, Win32/Linux platform research, event backend, pthread/thread contracts, and naming rules.
+- Added the concise user-facing response and UCRT64 local-test handoff rule to the canonical `docs/WORK_PROMPT.txt`; did not duplicate it in the compatibility-only CODEX prompt.
+- Reorganized WORK_STATE's next-gate sequence, removed duplicated stale Linux follow-up numbering, and made the still-pending main Linux CI prerequisite explicit.
+- Clarified that BUILD_SYSTEM section 9 records a historical source baseline, not live branch state.
+- Confirmed `scripts/build.sh` is absent; root Makefile remains Linux-oriented; current socket/event/notification implementation still contains POSIX/Linux assumptions; Windows IOCP/thread/JNI implementation and UCRT64 execution verification remain incomplete.
+- The current main HEAD's `build-smoke` run was still queued at review. Per the existing WORK_STATE readiness gate, no source/build implementation was started before that Linux baseline was verified.
+- No C/Java source, tests, Makefile, build script, or CI workflow changed. No build or executable tests were run. Existing Linux backend sources were retained because they remain the Linux executable baseline and regression reference.

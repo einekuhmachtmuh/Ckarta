@@ -30,4 +30,4 @@ Required tests: concurrent producers, capacity, blocked producer wakeup, close c
 
 A standalone AcceptEx listener module is now present under c/net. It owns WSAStartup/WSACleanup, a dedicated socket-associated IOCP, listener SOCKET lifetime, AcceptEx operation allocation/submission, completion dequeue, SO_UPDATE_ACCEPT_CONTEXT, accepted-socket IOCP association, and exact-once accept-operation retirement. The initial implementation is IPv4-only and uses AcceptEx with zero initial receive bytes.
 
-This does not yet provide a production listener/worker pool, connection owner, WSARecv/WSASend, HTTP transport, or network shutdown integration with the JVM runtime. The loopback test is configured in the debug build but remains unverified until run on Windows UCRT64.
+This does not yet provide a production listener/worker pool, connection owner, WSARecv/WSASend, HTTP transport, or network shutdown integration with the JVM runtime. The loopback test passed in GitHub Actions run 959 on Windows UCRT64, including an accepted-socket WSARecv completion through the network IOCP. Production connection and receive/send continuations remain unimplemented.

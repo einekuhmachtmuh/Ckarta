@@ -37,3 +37,21 @@ A future IOCP receive handler will publish completed byte spans into the parser/
 ## Required integration tests
 
 Loopback listener/AcceptEx, WSARecv/WSASend immediate and pending completion, partial transfers, peer close, cancellation-vs-success, close with pending I/O, late completion after generation reuse, exact-once resource release, and shutdown drain.
+
+
+## Operation ownership contract
+
+A pending operation is an independently live resource, not merely a callback attached to a connection. Its storage must remain valid until exactly one completion path retires it. The operation record owns:
+- its unique OVERLAPPED/WSAOVERLAPPED storage;
+- the WSABUF array and the buffer allocation/range referenced by the operation;
+- operation kind and submission state;
+- a strong reference to the listener or connection owner;
+- the owner's generation/identity snapshot.
+
+The owner maintains an outstanding-operation count. Reserve the operation and increment the count before calling AcceptEx, WSARecv, or WSASend. For an accepted overlapped submission, decrement only in the completion-retirement path. If submission fails synchronously with an error other than WSA_IO_PENDING, roll back the reservation and retire locally because no completion will arrive. Immediate success is still completed through the IOCP under the default notification mode; do not process it twice.
+
+A connection owner serializes all calls that can race with closesocket. No thread may call closesocket concurrently with WSARecv/WSASend submission on the same SOCKET. Close changes the owner state first, rejects new submissions, and issues closesocket once. The SOCKET numeric value must never be used as a durable identity because Windows may reuse it immediately after close; use an owner token plus generation.
+
+Do not free a connection, listener, operation, WSABUF array, or I/O buffer until all operations that reference it have been dequeued and retired. Generation validation prevents stale completions from mutating a reused logical connection; it does not make stale OVERLAPPED memory safe to free.
+
+The first network slice should introduce the native Winsock runtime, listener ownership, socket-associated IOCP, and AcceptEx posting/retirement. WSARecv/WSASend and HTTP byte-stream integration remain subsequent slices.

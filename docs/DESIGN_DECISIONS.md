@@ -4,7 +4,7 @@
 
 ## 1. 事件驅動核心
 
-決策：C 資料平面採 worker + event loop；Linux 優先 epoll。
+決策：UCRT64 C 資料平面採 worker + completion-driven event loop；Windows 使用 Winsock overlapped I/O + IOCP，並以 GetQueuedCompletionStatusEx 批次取回 completion。Linux epoll 僅為歷史參考，不是產品 backend。
 
 Nginx：third_party/nginx/src/event/ngx_event.c 的 ngx_process_events_and_timers()；third_party/nginx/src/event/modules/ngx_epoll_module.c 的 ngx_epoll_process_events() 與 epoll_wait()。
 

@@ -119,6 +119,8 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows
 
 ## 9. Verification status
 
+本次 GitHub Actions 的 Windows UCRT64 workflow 在 `Verify UCRT64 environment` 使用 MSYS2 shell 執行裸命令 `javac` 時，曾因 setup-java 的 JDK `bin` 未出現在該 shell 的 `PATH` 而於 build 前失敗（`javac: command not found`）。Workflow 現改為由 `JAVA_HOME` 經 `cygpath` 取得 Windows JDK 路徑，再直接執行 `javac.exe`／`java.exe`；build script 本身亦使用同一絕對路徑，不依賴 PATH。
+
 使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
 
 本次編輯環境只有 Linux `/usr/bin/gcc`，沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell。已對 `audit_pe_dependencies.sh` 執行本機 `bash -n` syntax check；沒有執行 Windows `objdump` PE resolution、build、PowerShell parsing、JVM launch 或 clean-machine test。新 scripts 的實際成功狀態仍是未驗證。

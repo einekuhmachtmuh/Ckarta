@@ -162,3 +162,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Updated BUILD_SYSTEM, WORK_STATE, WORKING_TREE and README. No runtime/network source was changed; the Winsock/IOCP implementation gate remains downstream of deployment verification.
 - User-reported `make test` and `make release` passed on the preceding baseline, but do not include these new checks.
 - Local validation: `bash -n` passed for the PE audit script. No UCRT64 objdump, Windows PowerShell, PE audit execution, build, JVM launch or clean-machine test was available here; the new checks remain unverified pending Windows execution.
+
+
+## 2026-12-29 — Fix Windows Actions Java path in the UCRT64 shell
+
+- Inspected the failed Actions run for baseline `d165b6a75837b159b380ff714803c03ed6459ab9`. The failure occurred in `Verify UCRT64 environment` before build: the MSYS2 shell could not resolve bare `javac` from PATH; compile/test and release steps were skipped.
+- Updated `.github/workflows/build-smoke.yml` to convert `JAVA_HOME` with `cygpath`, verify the Windows JDK executables, and invoke `javac.exe`/`java.exe` by explicit path. This matches `scripts/build.sh` and removes dependence on setup-java PATH propagation into MSYS2.
+- Updated BUILD_SYSTEM, WORK_STATE and this handoff/log. The new exact-HEAD workflow result remains pending; no success is claimed before it completes.

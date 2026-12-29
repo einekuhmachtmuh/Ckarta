@@ -44,8 +44,11 @@ jobs:
           echo "MINGW_PREFIX=$MINGW_PREFIX"
           gcc --version
           gcc -dumpmachine
-          javac -version
-          java -version
+          JAVA_HOME_UNIX="$(cygpath -au "$JAVA_HOME")"
+          test -f "$JAVA_HOME_UNIX/bin/javac.exe"
+          test -f "$JAVA_HOME_UNIX/bin/java.exe"
+          "$JAVA_HOME_UNIX/bin/javac.exe" -version
+          "$JAVA_HOME_UNIX/bin/java.exe" -version
           objdump --version
       - name: Build and test
         run: make test

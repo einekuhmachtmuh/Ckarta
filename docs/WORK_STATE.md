@@ -57,16 +57,18 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 
 ## 7. Verification status
 
-使用者回報在本次 PE audit 變更前的 baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test` 已輸出 `CKARTA_SMOKE_OK` 與 debug `CKARTA_BUILD_OK`，`make release` 亦輸出 release `CKARTA_BUILD_OK`。這證明前一 baseline 的 JNI/software-completion smoke 與 release compile 成功，不涵蓋本次新增的 audit。
+使用者回報在 PE audit 變更前的 baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test` 與 `make release` 成功。這些結果涵蓋當時的 JNI/software-completion smoke，不涵蓋目前新增的 PE audit。
 
-本次新增 `scripts/audit_pe_dependencies.sh`，由 debug/release build 自動遞迴檢查 product EXE 與 JDK `jvm.dll` static imports；新增 `scripts/verify-windows-runtime.ps1`，可在 64-bit Windows PowerShell 下把 child PATH 限縮至 System32 並執行 release JNI/JVM smoke。這些檢查尚未在 Windows 執行。
+GitHub Actions 對該 baseline 的 run `52551936399` 在 `Verify UCRT64 environment` 失敗，原因是 MSYS2 shell 的 `PATH` 找不到裸命令 `javac`（`javac: command not found`）；Build and test/release steps 因前置步驟失敗而 skipped，並非 C compile/test 結果。已修正 workflow，改用 `JAVA_HOME` + `cygpath` 直接執行 `javac.exe` 與 `java.exe`。新 workflow run 仍須以實際結果確認修復。
 
-本地唯一實際檢查為對 PE audit Bash script 執行 `bash -n`；本環境沒有 MSYS2 UCRT64、Windows `objdump` 或 Windows loader，因此沒有宣稱新 audit、PowerShell probe、build 或 JVM runtime 已通過。
+本次新增 `scripts/audit_pe_dependencies.sh`，debug/release 會遞迴檢查 product EXE 與 JDK `jvm.dll` 的 static imports；`scripts/verify-windows-runtime.ps1` 可在 64-bit Windows PowerShell 下以 System32-only child PATH 執行 release JNI/JVM smoke。這兩項也尚未在 Windows 執行。
+
+本地唯一實際檢查為 PE audit Bash script 的 `bash -n`；本環境沒有 MSYS2 UCRT64、Windows `objdump`、PowerShell 或 Windows loader，因此沒有宣稱新 audit、workflow 修復、build 或 runtime probe 已通過。
 
 ## 8. Next gates
 
-1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`，確認新 static PE import-closure audit 及原有 smoke/tests 均成功。
-2. 在 64-bit Windows PowerShell 執行 `scripts/verify-windows-runtime.ps1`，確認 System32-only PATH 下的 release JNI/JVM smoke。
-3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package。
-4. 前置 deployment gates 完成後，實作 Winsock/IOCP network operation/lifetime model。
-5. 完成 HTTP transport integration、TLS、Servlet routing/TCK。
+1. 確認修正後的 exact-HEAD Windows Actions run 完整通過 UCRT64 environment、debug tests、PE import audit、release build 及 clean steps。
+2. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`，確認使用者端新 HEAD 結果。
+3. 在 64-bit Windows PowerShell 執行 `scripts/verify-windows-runtime.ps1`，確認 System32-only PATH 下的 release JNI/JVM smoke。
+4. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package。
+5. 前置 deployment gates 完成後，實作 Winsock/IOCP network operation/lifetime model，再完成 HTTP transport integration、TLS、Servlet routing/TCK。

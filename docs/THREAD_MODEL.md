@@ -41,3 +41,10 @@ The completion queue is single-consumer. It uses a bounded fixed-size ring; prod
 ## Not implemented
 
 Production IOCP worker pool/sharding, Winsock socket ownership, overlapped AcceptEx/WSARecv/WSASend operation objects, cancellation-vs-completion lifetime, and network worker fairness remain future implementation. The current smoke worker is a one-shot JNI submission thread, not the final server worker topology.
+
+
+## Future network worker shutdown contract
+
+The software/JNI completion consumer and future network IOCP workers have separate responsibilities. IOCP workers may advance native socket state and retire operation records; they must not execute Servlet application code.
+
+The network worker pool remains alive while listener/connection sockets are closed and their outstanding AcceptEx/WSARecv/WSASend completions are drained. Worker stop packets are posted only after the global outstanding-operation count reaches zero and no new submissions are possible. Join every worker before closing the network IOCP or calling WSACleanup. The process must not rely on thread exit to cancel socket I/O: Winsock documents that I/O initiated by a thread can be canceled when that thread exits, so workers must outlive the operations they submit.

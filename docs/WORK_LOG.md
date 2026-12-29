@@ -169,3 +169,14 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Inspected the failed Actions run for baseline `d165b6a75837b159b380ff714803c03ed6459ab9`. The failure occurred in `Verify UCRT64 environment` before build: the MSYS2 shell could not resolve bare `javac` from PATH; compile/test and release steps were skipped.
 - Updated `.github/workflows/build-smoke.yml` to convert `JAVA_HOME` with `cygpath`, verify the Windows JDK executables, and invoke `javac.exe`/`java.exe` by explicit path. This matches `scripts/build.sh` and removes dependence on setup-java PATH propagation into MSYS2.
 - Updated BUILD_SYSTEM, WORK_STATE and this handoff/log. The new exact-HEAD workflow result remains pending; no success is claimed before it completes.
+
+
+## 2026-12-30 — Audit Winsock/IOCP ownership and cancellation before implementation
+
+- Re-read the UCRT64 branch startup rules, task routing, current work state, and the canonical event, completion, connection, thread, cancellation, error, and build contracts.
+- Inspected the current bounded software completion queue and its concurrency test, JNI runtime shutdown, Java executor stop behavior, and current build source/test inventory. Confirmed that no production SOCKET owner, listener, socket-attached IOCP, overlapped operation record, or network worker pool exists.
+- Recorded the boundary between software/JNI completion and future socket I/O completion. Specified stable per-operation OVERLAPPED/buffer ownership, pre-submission reservation, synchronous-failure rollback, completion-only retirement, generation validation, serialized closesocket ownership, and shutdown drain before worker/port/WSACleanup teardown.
+- Corrected the planned socket-cancellation mechanism against Microsoft Winsock documentation: close the socket through its owner to initiate cancellation; do not use CancelIoEx as the default socket path. Keep all operation storage alive until completion dequeue, because closesocket does not wait for completion.
+- Defined the first implementation slice as WSAStartup/WSACleanup ownership, socket-associated IOCP, listener ownership, AcceptEx posting, SO_UPDATE_ACCEPT_CONTEXT, and exact-once accept-operation retirement. WSARecv/WSASend and HTTP transport remain subsequent slices.
+- User reports that the preceding requested smoke tests all passed. Exact tested HEAD/commands/raw outputs were not provided in this session; this entry does not claim independent reproduction.
+- No source or test code changed in this audit slice. No new Windows build, loopback test, or runtime test was run here.

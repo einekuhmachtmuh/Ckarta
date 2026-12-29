@@ -158,18 +158,9 @@ https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/j
 
 ## 6. 對 Ckarta 的相容性結論
 
-### 6.1 保留 pthread 為可替換的 platform facility；current tree 確實有使用
+### 6.1 不需要全面移除 pthread
 
-截至本次檢查的 main HEAD `af29b873c567456f500481c6bcd5c8109178d232`，不能再說 Ckarta main tree 沒有 `pthread_*` API 使用：
-
-- `c/connection/ck_connection_registry.h` include `<pthread.h>`，並在 registry 結構中嵌入 `pthread_mutex_t`。
-- `c/connection/ck_connection_registry.c` 使用 `pthread_mutex_init`、`pthread_mutex_lock`、`pthread_mutex_unlock` 與 `pthread_mutex_destroy` 保護 registry entry lifetime。
-- `tests/connection/ck_connection_test.c` 使用 `pthread_create`／`pthread_join` 驗證 terminal arbitration race。
-- 根目錄 `Makefile` 將 `-pthread` 放在共用 `CFLAGS` 與 `LDFLAGS`；目前各 C build recipe 因而會帶入這個 toolchain contract。
-
-以上是 source/build configuration fact，不足以證明任何特定 Windows executable 最後一定動態依賴 `libwinpthread-1.dll`。實際 runtime dependency 必須在目標 UCRT64 toolchain 建置後，針對每個要交付的 PE binary 檢查 import table；test-only executable 與產品 runtime executable 必須分開記錄。本次尚未執行 UCRT64 build、link map 或 PE import audit。
-
-因此不能機械式移除 `-pthread`，也不能把它當成所有 C source 都必須直接呼叫 pthread API 的證據。若 UCRT64 runtime dependency audit 證實需要避免動態載入 winpthreads，應先依 `docs/THREAD_MODEL.md` 保留 mutex/thread lifecycle semantics，再比較窄化的 Ckarta-owned synchronization boundary 與 Win32 native synchronization implementation；不得在未核對 ownership、publication、shutdown 與 race tests 前直接替換 primitive。pthread/winpthreads 仍是可替換的 platform/toolchain facility，不是 Ckarta worker architecture invariant。
+目前 main tree 的 C source code search 沒有找到 `pthread_` API 使用；目前 build flag 的 `-pthread` 是 compiler/linker/thread-runtime contract，不等於程式碼一定直接呼叫 pthread API。因此不能因舊程式曾使用 pthread，就機械式移除 `-pthread` 或全面禁止 pthread。
 
 ### 6.2 應禁止的是「未經模型化的 pthread 使用」
 

@@ -1,4 +1,6 @@
-# Ckarta Win32／Linux 平台層研究
+# Historical Research: Win32／Linux Platform Comparison
+
+> Historical research only. UCRT64-dev is a Windows-only product. This document is not a cross-platform requirement, architecture mandate, build/test gate, or authority for retaining Linux source. Current Windows product contracts are owned by docs/rules/PROJECT_CONTRACTS.md, docs/EVENT_BACKEND.md, docs/BUILD_SYSTEM.md, and subsystem contracts. Linux material may be consulted only as non-normative algorithmic reference.
 
 ## 1. 決策摘要
 

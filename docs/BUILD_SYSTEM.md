@@ -71,6 +71,7 @@ UCRT64 smoke executable 編譯：
 - `c/jni/ck_request.c`
 - `c/jni/ck_jni_runtime.c`
 - `c/completion/ck_completion_queue.c`
+- `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle slice; not yet connected to main server flow)
 - `c/http/ck_http_parser.c`
 - `c/http/ck_http_chunked.c`
 
@@ -96,7 +97,7 @@ Java tests：
 - `CkartaServletRequestAsyncTest`
 - `NativeRequestTest`（metadata layout、range validation、buffer views）。
 
-最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。
+最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock loopback accept lifecycle；這不代表 main executable 已啟動 production network listener。
 
 這是 script 設定的 test inventory，**不是測試已經通過的證據**。只有 UCRT64 Windows runner 對確切 HEAD 的實際結果能證明成功。
 

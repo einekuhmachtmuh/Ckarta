@@ -48,3 +48,8 @@ Production IOCP worker pool/sharding, Winsock socket ownership, overlapped Accep
 The software/JNI completion consumer and future network IOCP workers have separate responsibilities. IOCP workers may advance native socket state and retire operation records; they must not execute Servlet application code.
 
 The network worker pool remains alive while listener/connection sockets are closed and their outstanding AcceptEx/WSARecv/WSASend completions are drained. Worker stop packets are posted only after the global outstanding-operation count reaches zero and no new submissions are possible. Join every worker before closing the network IOCP or calling WSACleanup. The process must not rely on thread exit to cancel socket I/O: Winsock documents that I/O initiated by a thread can be canceled when that thread exits, so workers must outlive the operations they submit.
+
+
+## First Winsock accept slice
+
+The standalone listener module does not yet start IOCP workers. Its test thread dequeues AcceptEx completions and retires them explicitly. The listener lock serializes AcceptEx submission, listener close, and SO_UPDATE_ACCEPT_CONTEXT so closesocket cannot race with another Winsock call on the listening SOCKET. The listener object must remain alive until its pending-accept count reaches zero.

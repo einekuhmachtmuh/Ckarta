@@ -190,3 +190,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added the module to the build source set, linked Mswsock/Winsock libraries, and wired the loopback test into debug build execution.
 - This is an isolated IPv4 listener/AcceptEx slice; no WSARecv/WSASend, HTTP network integration, production IOCP worker pool, or JVM shutdown integration is implemented.
 - No Windows compiler/runtime is available in this editing environment. The new source and loopback test are uncompiled and unexecuted here; UCRT64 verification is required before proceeding.
+
+
+## 2026-12-30 — Strengthen AcceptEx verification and generic IOCP routing
+
+- Changed the network dequeue API to return a generic completion record (completion key, OVERLAPPED pointer, transferred bytes, Win32 completion error), so future receive/send operation kinds can share the port without being miscast as AcceptEx records.
+- Extended the loopback test to check the accepted socket's local/peer addresses after SO_UPDATE_ACCEPT_CONTEXT and post one WSARecv on the accepted socket. The test verifies that its completion arrives on the same IOCP with the expected listener key and OVERLAPPED pointer. This is a test-only probe, not a production receive pipeline.
+- Added runtime active-listener accounting and a test that runtime destruction is rejected until the listener object itself is destroyed.
+- Windows compilation and execution remain pending.

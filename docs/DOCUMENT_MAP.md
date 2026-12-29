@@ -19,8 +19,7 @@ At every session start, query the live branch, HEAD, tree, relevant PRs/branches
 |---|---|
 | `docs/WORK_PROMPT.txt` | Mandatory startup, task slicing, evidence reuse, impact review, verification, and handoff procedure. |
 | `docs/DOCUMENT_MAP.md` | Canonical owner registry, authority boundaries, and task routing. |
-| `docs/WORK_STATE.md` | Current state, verified implementation slices, active branches, blockers, gates, and next work. Never use it as a changelog. |
-| `docs/WORK_LOG.md` | Append-only dated record of completed work, decisions, and verification limits. |
+| `docs/WORK_STATE.md` | Current state, verified implementation slices, active branches, blockers, gates, and next work. Never use it as a changelog. || `docs/WORK_LOG.md` | Append-only dated record of completed work, decisions, and verification limits. |
 | `docs/LAST_WORK_REPORT.md` | Latest complete session handoff; overwrite each session. |
 | `docs/WORKING_TREE.md` | Repository directory/function guide; live Git tree remains authoritative. |
 | `docs/CODEX_PROMPT.md` | Compatibility pointer to WORK_PROMPT; contains no independent workflow rules. |

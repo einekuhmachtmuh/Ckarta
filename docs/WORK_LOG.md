@@ -74,3 +74,14 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Kept `docs/WIN32_SOURCE_AUDIT_2026-09-10.md` as a dated historical audit, not current status. No Linux backend source was deleted because the Linux socket/event implementation and tests remain the active executable backend and regression reference.
 - Reconfirmed that the current `main` root WORKING_RULES is the authoritative work-rule entry and that main's latest `build-smoke` run was still pending at the final review.
 - Documentation only; no C/Java source, tests, build scripts, Makefile, or CI workflow changed. No build or executable tests were run.
+
+
+## 2026-12-29 — Final UCRT64 documentation and source-boundary review
+
+- Restarted from the authoritative main `WORKING_RULES`, branch `WORK_PROMPT`, `DOCUMENT_MAP`, and `WORK_STATE`; rechecked live branch heads, open PRs, and the exact latest-main Actions run.
+- Main HEAD remained `8baa3701c76631bea92504cc826f2a102bc7af6f`; its `build-smoke` run `52505953062` remained `queued`. The branch has no UCRT64 CI run and no open PR. The existing WORK_STATE source/build implementation gate therefore remains blocked; no source/build implementation was started.
+- Targeted source/blob and GitHub code-search review confirmed pthread use in `c/connection/ck_connection_registry.[ch]`, `c/completion/ck_completion_queue.[ch]`, and `c/jni/ck_jni_runtime.[ch]`; pthread is also used by the connection/error/completion/reader concurrency tests and the JNI thread benchmark. No WinSock/IOCP implementation symbols were found in current C source search.
+- Confirmed the Linux platform code and tests remain valuable: `c/platform/ck_socket.c`, `c/event/ck_event_loop.c`, `c/event/ck_completion_notification.c`, `c/event/ck_io_uring_probe.c`, and Linux socket/epoll/eventfd integration tests provide the existing Linux backend and regression/reference behavior. No Linux source was deleted.
+- Updated `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` with the complete observed pthread-use inventory and moved its UCRT64 synchronization subsection into the correct section order.
+- Updated `docs/THREAD_MODEL.md` to identify all current shared pthread-dependent modules, and reordered `docs/WORK_STATE.md` so the Ckarta-owned thread/synchronization boundary precedes Windows IOCP implementation.
+- No C/Java source, tests, Makefile, build script, or CI workflow changed. No Linux build/test or UCRT64 compile/runtime/dependency audit was run. A local Git clone was unavailable because the container could not resolve github.com; GitHub source and tree data were used for static review.

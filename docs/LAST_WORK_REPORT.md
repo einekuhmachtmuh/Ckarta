@@ -1,37 +1,37 @@
 # Last Work Report — 2026-12-30
 
-## Scope and baseline
+## Scope
 
-Investigated the UCRT64 cancellation test failure on `UCRT64-dev`. Current proposed correction is based on HEAD `c3e296716e7c7a166498b82e8ec118098664acc9`. Read the extensionless `WORKING_RULES`, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, and relevant Winsock/IOCP source and canonical contracts.
+Investigated the reported Windows UCRT64 cancellation test failure on `UCRT64-dev`. Read the extensionless `WORKING_RULES` first, then WORK_PROMPT, DOCUMENT_MAP, WORK_STATE and the relevant Winsock/IOCP source and canonical lifecycle documents.
 
-## CI evidence
+## Root cause
 
-Run 976, commit `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`:
-https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52636987557
+The cancellation test posts an overlapped `WSARecv`, closes the accepted socket through its owner, dequeues the failed operation from IOCP, and checks its status. The receive was confirmed pending before close. The Windows runner returned Win32 status 1236 (`ERROR_CONNECTION_ABORTED`), not only the 995 (`ERROR_OPERATION_ABORTED`) value originally hard-coded in the test.
 
-Environment verification and PE import closure passed. The loopback cancellation assertion failed, but the run did not log the raw IOCP error.
+The first status-diagnostic fix introduced `cancelled_by_close` as a separate lifecycle classification while preserving `result.error`. It is set only when the owner successfully closed the socket and the raw IOCP completion status is 995 or 1236. Run 978 showed that this classification and bounded status check passed, but a separate old assertion still required 995. Run 979 repeated that stale-assertion failure. The final correction removed this inconsistent assertion and explicitly checks both the classification flag and the two evidenced raw status values.
 
-Run 977, commit `06a247abe7ee011a77f5b567e97347b3266339c6`:
-https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52638937326
+## Commits
 
-The pending-receive precondition was satisfied. The IOCP returned raw error 1236 (`ERROR_CONNECTION_ABORTED`), while the assertion only accepted 995 (`ERROR_OPERATION_ABORTED`). Release build and clean were skipped after the test failure.
+- `06a247abe7ee011a77f5b567e97347b3266339c6`: distinguished pending and immediate Winsock submissions; added diagnostic output.
+- `8c94e9e03dcfe81b6bab2fb69ce452ca3c6d5dd1`: preserved raw IOCP status and introduced `cancelled_by_close` classification.
+- `1ba415f0e34b208f5f877f25902ae8dda5093d54`: fixed the remaining stale final test assertion and updated work-state documentation.
 
-Run 978, commit `8c94e9e03dcfe81b6bab2fb69ce452ca3c6d5dd1`:
-https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52639749157
+## Final Windows CI evidence
 
-The new diagnostic did not print its `CK_NET_CANCEL_COMPLETION_STATUS` line. That condition would print if `cancelled_by_close` were false or if raw status were outside 995/1236. Therefore the close-cancellation classification and status whitelist passed, but the test then failed at a stale, separate assertion still requiring `ERROR_OPERATION_ABORTED` alone. Release build and clean were skipped.
+GitHub Actions run 980:
+https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52640284210
 
-## Root cause and corrections
+Commit: `1ba415f0e34b208f5f877f25902ae8dda5093d54`.
 
-The operation was pending when closesocket was called. The IOCP returned Win32 status 1236, `ERROR_CONNECTION_ABORTED`. Microsoft defines 1236 as “The network connection was aborted by the local system.”（「網路連線已由本機系統中止。」）
+All Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 workflow steps passed:
+- Verify UCRT64 environment — success.
+- Build and test — success, including the IOCP listener/connection cancellation loopback test.
+- Release build — success.
+- Clean generated build — success.
 
-The connection result preserves the raw IOCP code in `result.error` and separately sets `cancelled_by_close` only if:
-1. the owner successfully closed the socket (the stored SOCKET is `INVALID_SOCKET`); and
-2. the failed completion status is `ERROR_OPERATION_ABORTED` (995) or `ERROR_CONNECTION_ABORTED` (1236).
+Debug and release PE audits each printed `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds printed `CKARTA_BUILD_OK`.
 
-The loopback test checked the classification and bounded status set in its diagnostic condition, but the final assertion remained stale. The current patch replaces that assertion with explicit assertions for `cancelled_by_close` and either evidenced status. Normal receive and successful peer EOF explicitly assert that `cancelled_by_close` is false.
-
-## Official Microsoft documentation
+## Normative sources
 
 - Microsoft, “closesocket function (winsock2.h)”: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-closesocket
 - Microsoft, “GetQueuedCompletionStatus function (ioapiset.h)”: https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
@@ -39,15 +39,12 @@ The loopback test checked the classification and bounded status set in its diagn
 - Microsoft, “Windows Sockets Error Codes”: https://learn.microsoft.com/en-us/windows/win32/winsock/windows-sockets-error-codes-2
 - Microsoft, “WSARecv function (winsock2.h)”: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
 
-`closesocket` documents cancellation of pending Winsock operations as `WSA_OPERATION_ABORTED`; `GetQueuedCompletionStatus` documents that failed I/O packets are dequeued with status available through `GetLastError`. The Win32 error table defines 1236 separately as `ERROR_CONNECTION_ABORTED`. Ckarta preserves the observed IOCP value instead of rewriting it.
+Microsoft documents `WSA_OPERATION_ABORTED` for pending overlapped Winsock operations canceled by closesocket. It also documents that `GetQueuedCompletionStatus` dequeues failed I/O with error details retrievable by `GetLastError`. The Win32 error table defines 1236 as `ERROR_CONNECTION_ABORTED`: “The network connection was aborted by the local system.”（「網路連線已由本機系統中止。」）The implementation preserves this observed IOCP status rather than converting it to 995.
 
-## Verification status
+## Remaining verification limits
 
-- The cancellation classification was observed to pass its diagnostic condition in run 978, but the overall test still failed due to the stale final assertion.
-- The latest assertion correction is committed but has not yet completed Windows UCRT64 CI.
-- This editing environment has no MSYS2 UCRT64 compiler or Windows runtime; no local Windows build/test claim is made.
-- PowerShell isolated-PATH runtime probe and independent clean Windows x64 machine validation remain pending.
+The cancellation fix and complete `make test`, release build, PE import audit, and build-directory clean passed in Windows UCRT64 CI. This editing environment did not run a separate local UCRT64 build. The PowerShell isolated-PATH runtime probe and independent clean Windows x64 deployment test remain pending; they are not covered by run 980.
 
-## Next action
+## Next work
 
-Check the latest UCRT64 workflow. If the corrected test passes, proceed to the rest of the workflow's release and clean gates. Do not claim success until those steps complete.
+Expand concurrent close-versus-success coverage, simultaneous receive/send cancellation, peer reset, stale-generation and exact-once retirement tests. Then integrate receive byte spans with HTTP input state and send cursors with HTTP output state before production IOCP worker and JVM/process shutdown integration.

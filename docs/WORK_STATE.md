@@ -36,13 +36,13 @@
 
 Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 prototype，不會列入 build smoke tests，也不得宣稱 native connection bridge 已整合。
 
-## 5. Test inventory (IOCP close-status classification fix pending CI)
+## 5. Test inventory (connection-owner cancellation fix verified in CI)
 
 - Config valid/invalid；native error。
 - Request lifecycle；request error/terminal races（Win32 threads）。
 - Completion queue concurrent producer/capacity/blocked producer wakeup/close。
 - HTTP parser/chunked/input/request-body/response serialization。
-- Winsock IOCP listener/connection loopback test：AcceptEx、accepted socket context/association、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、submit disposition (`PENDING` vs immediate success)、pending WSARecv cancellation、raw Win32 completion status + `cancelled_by_close` classification、operation/result busy guards、listener close with pending accept；最新修正 HEAD CI execution pending。
+- Winsock IOCP listener/connection loopback test：AcceptEx、accepted socket context/association、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、submit disposition (`PENDING` vs immediate success)、pending WSARecv cancellation、raw Win32 completion status + `cancelled_by_close` classification、operation/result busy guards、listener close with pending accept；GitHub Actions run 980 passed environment verification、debug build/tests、release build 與 clean。
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
 - Java `NativeRequest` metadata layout/range validation and read-only buffer views。
 - JNI/JVM smoke：Windows JDK 21 dynamic JVM load、兩筆 async dispatch、IOCP software completion、orderly stop。
@@ -59,13 +59,15 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 
 ## 7. Verification status
 
+GitHub Actions run 980（commit `1ba415f0e34b208f5f877f25902ae8dda5093d54`）已在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成所有 workflow steps：environment verification、debug build/tests、release build、clean。PE import-closure audit 在 debug 與 release 均通過；`Build and test` 中的 Winsock cancellation loopback 測試已通過。這是本輪修正的實際 Windows CI evidence。
+
 使用者回報前一輪在本端實機上，MSYS2 UCRT64 + Windows JDK 21 的 smoke tests 已成功；未提供精確 HEAD、完整命令或 stdout，因此保留為 user-reported evidence，不作為本輪新增 connection-owner test 的驗證。GitHub Actions run 975（前一個 HEAD `02fd64401984bb244e3348e4f2e07f3b45bbdb74`）的 environment verification、debug build/tests、release build/PE import audit、clean 全部成功。
 
 GitHub Actions 對該 baseline 的 run `52551936399` 在 `Verify UCRT64 environment` 失敗，原因是 MSYS2 shell 的 `PATH` 找不到裸命令 `javac`（`javac: command not found`）；Build and test/release steps 因前置步驟失敗而 skipped，並非 C compile/test 結果。已修正 workflow，改用 `JAVA_HOME` + `cygpath` 直接執行 `javac.exe` 與 `java.exe`。新 workflow run 仍須以實際結果確認修復。
 
 本次新增 `scripts/audit_pe_dependencies.sh`，debug/release 會遞迴檢查 product EXE 與 JDK `jvm.dll` 的 static imports；前一個 HEAD 的 run 975 已在 Windows UCRT64 CI 通過該 audit。`scripts/verify-windows-runtime.ps1` 的 System32-only child PATH runtime smoke 尚未執行。
 
-Run 976（commit `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`；Windows Server 2022、MSYS2 UCRT64、Temurin JDK 21.0.13）通過 environment verification 與 `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`，但 pending-receive cancellation assertion 失敗，且沒有印出 raw error。Run 977（commit `06a247abe7ee011a77f5b567e97347b3266339c6`）確認 receive 確實 pending，IOCP error 為 1236 (`ERROR_CONNECTION_ABORTED`)，非原 assertion 預期的 995 (`ERROR_OPERATION_ABORTED`)。Run 978（commit `8c94e9e03dcfe81b6bab2fb69ce452ca3c6d5dd1`）的 raw status 為 1236，且 cancellation diagnostic 條件沒有觸發，代表 `cancelled_by_close` classification 與 995/1236 whitelist 已通過；但第 221 行仍保留舊 assertion `io_result.error == ERROR_OPERATION_ABORTED`，所以 test 仍失敗。最新 patch 改為明確 assert `cancelled_by_close` 並接受 raw Win32 status 995 或 1236；此 patch 尚未經 Windows CI 驗證。此編輯環境沒有 MSYS2 UCRT64、Windows `objdump`、PowerShell 或 Windows loader，未宣稱新 build/test 通過；PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
+Run 976–979 的失敗原因與更正軌跡見上文及 `docs/WORK_LOG.md`。Run 980 已通過全部 Windows UCRT64 workflow steps；本次取消狀態修正有實際 Windows CI 證據。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
 
 ## 8. Winsock/IOCP audit outcome
 
@@ -75,11 +77,11 @@ Run 976（commit `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`；Windows Server 202
 - The standalone network slice uses a separate socket-associated IOCP; the software/JNI completion port remains independent.
 - Corrected the cancellation premise: Microsoft Winsock overlapped-I/O guidance recommends closing the socket rather than directly canceling socket I/O. closesocket initiates cancellation but does not wait for completion; OVERLAPPED records and buffers remain live until each completion is dequeued. Do not make CancelIoEx the default Winsock socket-cancellation path.
 - AcceptEx requires a fresh unbound/unconnected accept socket, a stable output buffer, and runtime retrieval of its extension function pointer through WSAIoctl. The initial design uses zero initial receive bytes and applies SO_UPDATE_ACCEPT_CONTEXT before publishing an accepted socket.
-- The standalone listener/AcceptEx slice passed Windows UCRT64 CI run 959. Pre-connection-owner baseline run 975 passed environment verification, debug build/tests, release build/PE audit, and clean. Run 976 passed environment verification and PE import audit but failed the cancellation assertion without logging the raw status. Run 977 confirmed the receive was pending but IOCP reported Win32 error 1236 (`ERROR_CONNECTION_ABORTED`), not the asserted 995 (`ERROR_OPERATION_ABORTED`). The latest patch preserves raw status and separately classifies an owner-close cancellation; its Windows CI remains pending.
+- The standalone listener/AcceptEx slice passed Windows UCRT64 CI run 959. Pre-connection-owner baseline run 975 passed environment verification, debug build/tests, release build/PE audit, and clean. Runs 976–979 captured the cancellation-status mismatch and the stale final assertion. Run 980 passed the complete Windows UCRT64 workflow (environment verification, debug build/tests, release build/PE audit, and clean) for the corrected connection-cancellation test.
 
 ## 9. Next gates
 
-1. Verify the `cancelled_by_close` classification and raw-status test on Windows UCRT64 CI. If it fails again, preserve the new status and determine whether the socket had successfully closed before the completion was retired. Then expand standalone owner coverage for close-vs-success races, simultaneous receive/send, peer reset, multiple pending operations, stale-generation rejection, and exact-once retirement under concurrency.
+1. Expand standalone owner coverage for close-vs-success races, simultaneous receive/send, peer reset, multiple pending operations, stale-generation rejection, and exact-once retirement under concurrency.
 2. Integrate completed receive spans with the existing HTTP parser/input state and response output cursor; add framing/pipelining/backpressure transport tests.
 3. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
 4. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.

@@ -102,7 +102,7 @@ Java tests：
 
 最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
 
-這是 script 設定的 test inventory。GitHub Actions run 976 通過 environment verification 與 PE import-closure audit，但 debug test 的 pending-receive cancellation assertion 失敗。Run 977 確認 receive submission 為 pending，IOCP status 為 1236 (`ERROR_CONNECTION_ABORTED`)。Run 978 證明 `cancelled_by_close` 分類與 995/1236 status whitelist 已通過，但其後仍執行一條舊的單一 995 assertion 而失敗；release/clean skipped。最新 commit 已修正該最後 assertion，Windows UCRT64 workflow 待驗證。
+這是 script 設定的 test inventory。GitHub Actions run 980（commit `1ba415f0e34b208f5f877f25902ae8dda5093d54`）已在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成 environment verification、debug build/tests、release build、clean generated build，全部成功。該 run 的 debug/release PE import audit 均輸出 `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`；debug 與 release 均輸出 `CKARTA_BUILD_OK`。此 run 包含修正後的 cancellation assertion。
 
 ## 8. PE/runtime dependency audit
 
@@ -127,7 +127,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows
 
 使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
 
-本次編輯環境沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。Run 976 通過 PE import audit 但 cancellation test 失敗；run 977 則確認 pending submission 後的 IOCP status 為 Win32 `ERROR_CONNECTION_ABORTED` (1236)。第二次修正已增加 raw status 保留與 owner-close cancellation 分類，尚未通過新 Windows CI。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
+本次編輯環境沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。Windows CI run 980 已完成本輪 source/test 的 environment verification、debug build/tests、release build、clean，全部成功。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
 
 Next gates：
 

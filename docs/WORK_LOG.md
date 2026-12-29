@@ -245,3 +245,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - The run emitted no `CK_NET_CANCEL_COMPLETION_STATUS` diagnostic. Given the preceding condition, this means `cancelled_by_close` was true and the raw completion status was in the allowed set (995 or 1236); the subsequent stale assertion still rejected the observed 1236.
 - Replaced the stale assertion with two explicit checks: `cancelled_by_close` must be true, and raw `result.error` must be `ERROR_OPERATION_ABORTED` or `ERROR_CONNECTION_ABORTED`.
 - The latest test/documentation commit's Windows UCRT64 workflow is pending; no success is claimed until it completes.
+ 
+## 2026-12-30 — Windows UCRT64 verification of cancellation fix
+
+- Run 979 (commit `c3e296716e7c7a166498b82e8ec118098664acc9`) repeated the run-978 failure because it still contained the stale `ERROR_OPERATION_ABORTED`-only assertion.
+- Commit `1ba415f0e34b208f5f877f25902ae8dda5093d54` replaced that final assertion with explicit checks for `cancelled_by_close` and raw status 995 or 1236.
+- GitHub Actions run 980 passed all steps on Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13: environment verification, Build and test (including the Winsock listener/connection loopback test), Release build, and Clean generated build.
+- Debug and release PE import audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
+- This verifies the cancellation test correction on the CI runner. PowerShell isolated-PATH runtime probe and independent clean Windows x64 deployment remain pending.

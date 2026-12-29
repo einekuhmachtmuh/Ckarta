@@ -12,6 +12,11 @@ MANDATORY STARTUP
 05) Check the live branch, HEAD, repository tree, relevant branches and pull requests, and CI.
 06) Use DOCUMENT_MAP to select only the canonical documents required by the task.
 
+PLATFORM TARGET — UCRT64-ONLY
+01) Ckarta on UCRT64-dev is an independent Windows application targeting MSYS2 UCRT64; Windows x64, UCRT, Win32, and Winsock are the product platform contract.
+02) Linux/main build, CI, runtime, portability, and feature requirements are not gates or acceptance criteria for this branch. Linux source may be consulted only as non-normative algorithmic/reference material.
+03) Prefer documented native Windows APIs and optimize deliberately for Windows semantics, lifecycle, batching, and kernel interfaces. Do not preserve POSIX-shaped abstractions or cross-platform parity unless a concrete Ckarta contract requires them.
+
 WORK SAFELY
 01) Current source, tests, Git state, and reproducible evidence outrank conversation history, assumptions, and old reports.
 02) Before changing a file, inspect its current content and version. Trace relevant callers, dependencies, ownership, lifetimes, error paths, and tests.

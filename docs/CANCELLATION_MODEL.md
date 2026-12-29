@@ -4,7 +4,7 @@
 
 `ck_request_t` owns request-level atomic lifecycle and error publication. Its states are PENDING, RUNNING, CANCELLING, FAILING, COMPLETED and FAILED. Transitions use C11 atomics; error publication is completed before the FAILED state is published.
 
-Java `CkartaAsyncContext` and `CkartaAsyncCycleBinding` implement Servlet async semantic prototypes. The Java native connection bridge remains a prototype only; no native connection registry or Winsock transport is currently built into the smoke executable.
+Java `CkartaAsyncContext` and `CkartaAsyncCycleBinding` implement Servlet async semantic prototypes. The Java native connection bridge remains a prototype only. The smoke executable now compiles a standalone Winsock listener/AcceptEx module, and a separate debug loopback test exercises it; neither is integrated into the Java bridge or production server runtime.
 
 ## Current cancellation boundary
 

@@ -22,6 +22,7 @@ int main(void)
 	SOCKADDR_IN local_address;
 	SOCKADDR_IN peer_address;
 	SOCKET client_socket = INVALID_SOCKET;
+	SOCKET unclosed_accept_socket = INVALID_SOCKET;
 	SOCKET accepted_socket = INVALID_SOCKET;
 	int peer_length = (int)sizeof(peer_address);
 	DWORD bytes_transferred = 0;
@@ -41,7 +42,7 @@ int main(void)
 	assert(ck_net_listener_get_local_address(&listener, &local_address) == 0);
 	assert(ntohs(local_address.sin_port) != 0);
 
-	assert(ck_net_listener_post_accept(&listener) == 0);
+	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
 	client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
 			NULL, 0, WSA_FLAG_OVERLAPPED);
 	assert(client_socket != INVALID_SOCKET);

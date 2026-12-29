@@ -4,7 +4,7 @@ UCRT64-dev targets Windows x64/UCRT only. This document distinguishes:
 1. Software/JNI completion: Java executor results are published as bounded value-only records.
 2. Socket I/O completion: future Winsock overlapped operations complete through a socket-attached IOCP.
 
-Current source implements only software/JNI completion. The port is dedicated and is not associated with a Winsock SOCKET.
+Current source implements software/JNI completion and a separate standalone IPv4 Winsock listener/AcceptEx slice. The software completion port remains dedicated and is not associated with a Winsock SOCKET; the listener module creates its own socket-associated network IOCP. Neither path is yet integrated into a production server worker/runtime.
 
 ## Implemented queue
 
@@ -21,7 +21,7 @@ Stop Java/native admission, stop/join all publishers, close the queue to wake bl
 Every AcceptEx/WSARecv/WSASend requires a stable operation record containing OVERLAPPED, operation kind, socket owner, connection handle/generation, buffer owner and range, cancellation/submission state and completion result. Operation and buffer storage remain alive until the final completion is dequeued and processed. For Winsock socket operations, closesocket initiates cancellation but does not prove operation retirement; retain OVERLAPPED and buffer storage until completion dequeue. The Winsock overlapped-I/O guidance recommends closing the socket rather than directly canceling an individual socket operation.
 
 ## Current boundary
-Not implemented: WSAStartup/WSACleanup, SOCKET owner, listener/AcceptEx, WSARecv/WSASend, socket-attached IOCP, network operation records, partial send/receive continuation, closesocket-vs-completion race or final socket-operation retirement. The previous epoll/eventfd/io_uring source and POSIX synchronous socket reader/writer were removed. Transport-independent parser/framing/body/response source remains.
+Implemented as an isolated source/test slice: WSAStartup/WSACleanup ownership, IPv4 listener SOCKET, socket-associated IOCP, AcceptEx submission/completion retirement, SO_UPDATE_ACCEPT_CONTEXT and accepted-socket association. Not implemented: production connection owner, IOCP worker pool, WSARecv/WSASend, partial send/receive continuation, HTTP network integration, JVM/process shutdown integration, or global network operation drain. The previous epoll/eventfd/io_uring source and POSIX synchronous socket reader/writer were removed. Transport-independent parser/framing/body/response source remains.
 
 Required tests: concurrent producers, capacity, blocked producer wakeup, close control key, Winsock AcceptEx association, receive/send partial completions, peer disconnect, closesocket-vs-success, close with pending I/O, stale generation, shutdown drain and exact-once release.
 

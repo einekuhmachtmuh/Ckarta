@@ -228,7 +228,7 @@ GitHub Actions 是最新 CI truth source。
 
 ## 8. Active branch registry
 
-目前 GitHub 報告無 open PR。除 `main` 外的既有分支均視為 historical/provenance branches，不作目前工作基線：
+目前 `main` 為正式基線；`UCRT64-dev` 是本次建立的 active work branch，從先前 UCRT64 preflight 狀態分出，尚無 open PR。其餘既有分支均視為 historical/provenance branches，不作目前工作基線：
 
 ```
 codex/bootstrap-jdk21-audit
@@ -248,6 +248,7 @@ codex/servlet-critique-executor-slice
 codex/startup-config-loader
 codex/web-server-theory-servlet-analysis
 codex/win32-research-notification
+UCRT64-dev (active; based on preserved UCRT64 preflight)
 ```
 
 這些 branch 的詳細歷史由各 branch commit graph／closed PR 保存；main 不以其 historical WORK_STATE 覆蓋目前狀態。

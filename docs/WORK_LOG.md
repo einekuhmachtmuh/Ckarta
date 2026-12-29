@@ -21,3 +21,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Read back the root entry and both new standards; all are English-only and use plain-text structure. Verified both standards are indexed in DOCUMENT_MAP and WORK_PROMPT.
 - Compared the task-start and final path/doc commit: changed paths are limited to WORKING_RULES rename, README, and docs. No C/Java source, tests, Makefile, build scripts, or CI files changed.
 - No build or executable tests were run because no executable input changed. GitHub code-search snippets remained tied to an older commit snapshot and were not treated as current content.
+
+## 2026-12-29 — Split UCRT64 preflight from main
+
+- Created `UCRT64-dev` from the pre-rollback main state `abca5c2c31478e223aa246a3579d380a996029ed`; the branch retains the prior UCRT64 preflight and its pthread research correction.
+- Reverted `abca5c2c31478e223aa246a3579d380a996029ed` on `main` with commit `06ac80ad9ca6291670c189ecb336faafdbad6e4c`, restoring the three files changed by that preflight commit to their parent versions.
+- Repository tree inspection found no `scripts/build.sh` and no UCRT64-specific build-script commit on the inspected main history; therefore there was no build-script file/change to revert.
+- Older Win32/socket research and migration experiments were not reverted: they predate this UCRT64 task and include their own historical revert commits.
+- Registered `UCRT64-dev` as the active work branch in main's WORK_STATE. No source, tests, Makefile, build script, or CI configuration was changed.

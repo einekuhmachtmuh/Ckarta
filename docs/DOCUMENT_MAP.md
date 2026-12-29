@@ -146,4 +146,4 @@ Before adding or moving any document, identify the existing owner and check for 
 
 | Document | Sole responsibility |
 |---|---|
-| \`docs/BUILD_SYSTEM.md\` | Public build entry point, \`debug/release/clean\` profiles, C/Java compile-time instrumentation/test exclusion, MSYS2 UCRT64 toolchain, JDK/JNI link/load, runtime dependency isolation, packaging and build verification. |
+| `docs/BUILD_SYSTEM.md` | Public build entry point, `debug/release/clean` profiles, C/Java compile-time instrumentation/test exclusion, MSYS2 UCRT64 toolchain, JDK/JNI link/load, runtime dependency isolation, packaging and build verification. |

@@ -189,6 +189,6 @@ Michael/Scott 1996 的 non-blocking queue work 仍僅作替代設計參考；本
 
 ## 10. UCRT64 build/runtime boundary
 
-Windows UCRT64 implementation 應將 IOCP 當成 native completion queue，而非在 Windows 模擬 Linux \`eventfd\` readable descriptor。Application-owned completion 可使用 \`PostQueuedCompletionStatus\`，但必須與 kernel-generated overlapped-I/O completion 分清 operation type、identity、ownership、cancellation 與 terminal outcome。
+Windows UCRT64 implementation 應將 IOCP 當成 native completion queue，而非在 Windows 模擬 Linux `eventfd` readable descriptor。Application-owned completion 可使用 `PostQueuedCompletionStatus`，但必須與 kernel-generated overlapped-I/O completion 分清 operation type、identity、ownership、cancellation 與 terminal outcome。
 
-UCRT64 build tools/MSYS2 shell 不得成為產品 runtime dependencies；release PE 必須 audit import/delay-import，並在無 MSYS2 installation/PATH 的 Windows environment 啟動測試。JDK/JVM dependency 與 MinGW support DLL 必須分別記錄。Build profile、JNI loader、DLL dependency 與 clean-runtime acceptance 見 \`docs/BUILD_SYSTEM.md\`。
+UCRT64 build tools/MSYS2 shell 不得成為產品 runtime dependencies；release PE 必須 audit import/delay-import，並在無 MSYS2 installation/PATH 的 Windows environment 啟動測試。JDK/JVM dependency 與 MinGW support DLL 必須分別記錄。Build profile、JNI loader、DLL dependency 與 clean-runtime acceptance 見 `docs/BUILD_SYSTEM.md`。

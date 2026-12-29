@@ -57,9 +57,9 @@ Nginx 與 Apache Tomcat 不直接複製進 Ckarta repository，而是以 Git sub
 
 ## Build entry point
 
-目標 build entry point 與 profile contract 為 \`scripts/build.sh debug|release|clean\`，詳細規格見 [\`docs/BUILD_SYSTEM.md\`](docs/BUILD_SYSTEM.md)。
+目標 build entry point 與 profile contract 為 `scripts/build.sh debug|release|clean`，詳細規格見 [`docs/BUILD_SYSTEM.md`](docs/BUILD_SYSTEM.md)。
 
-**目前尚未實作：** repository 尚無 \`scripts/build.sh\`；root \`Makefile\` 是現有 Linux-oriented build path，不代表 UCRT64 build 已可執行。MSYS2 UCRT64 目前是 Windows target toolchain 選擇；MSYS2 runtime 不得成為產品 runtime dependency。Debug metrics/test code 必須在 C preprocessing 與 Java source-generation/source-selection 階段從 release compile input 排除；release 不編譯 test sources/classes。
+**目前尚未實作：** repository 尚無 `scripts/build.sh`；root `Makefile` 是現有 Linux-oriented build path，不代表 UCRT64 build 已可執行。MSYS2 UCRT64 目前是 Windows target toolchain 選擇；MSYS2 runtime 不得成為產品 runtime dependency。Debug metrics/test code 必須在 C preprocessing 與 Java source-generation/source-selection 階段從 release compile input 排除；release 不編譯 test sources/classes。
 
 ## 參考原始碼版本
 

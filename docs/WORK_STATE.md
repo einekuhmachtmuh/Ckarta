@@ -49,7 +49,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 
 - WSAStartup/WSACleanup、SOCKET owner、listener、AcceptEx。
 - WSARecv/WSASend、socket-attached IOCP、OVERLAPPED/buffer lifetime、partial transfer。
-- CancelIoEx-vs-completion race、late completion、final operation retirement、shutdown drain。
+- closesocket-vs-completion race、late completion、final operation retirement、shutdown drain。
 - Production connection owner、HTTP network input/output integration。
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
 - 本次新增的 static PE import-closure audit 尚未在 UCRT64 執行；isolated-PATH PowerShell smoke 與獨立 clean Windows machine launch 仍待驗證。
@@ -65,10 +65,20 @@ GitHub Actions 對該 baseline 的 run `52551936399` 在 `Verify UCRT64 environm
 
 本地唯一實際檢查為 PE audit Bash script 的 `bash -n`；本環境沒有 MSYS2 UCRT64、Windows `objdump`、PowerShell 或 Windows loader，因此沒有宣稱新 audit、workflow 修復、build 或 runtime probe 已通過。
 
-## 8. Next gates
+## 8. Winsock/IOCP audit outcome
 
-1. 確認修正後的 exact-HEAD Windows Actions run 完整通過 UCRT64 environment、debug tests、PE import audit、release build 及 clean steps。
-2. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`，確認使用者端新 HEAD 結果。
-3. 在 64-bit Windows PowerShell 執行 `scripts/verify-windows-runtime.ps1`，確認 System32-only PATH 下的 release JNI/JVM smoke。
-4. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package。
-5. 前置 deployment gates 完成後，實作 Winsock/IOCP network operation/lifetime model，再完成 HTTP transport integration、TLS、Servlet routing/TCK。
+- The user reports that all smoke tests requested in the preceding session passed. The exact tested HEAD, commands, and raw outputs were not included in this handoff; preserve this as user-reported verification rather than independently reproduced evidence.
+- The current software/JNI completion queue is a bounded single-consumer notification channel. It is not socket-attached and its destroy routine requires external producer/consumer quiescence.
+- Current runtime shutdown stops Java admission/executor work, closes the software completion queue, then destroys the JVM. There is no network worker pool, socket owner, pending-operation counter, or network completion drain yet.
+- The future network backend will use a separate socket-associated IOCP unless a later architecture decision explicitly merges software and network completion routing.
+- Corrected the cancellation premise: Microsoft Winsock overlapped-I/O guidance recommends closing the socket rather than directly canceling socket I/O. closesocket initiates cancellation but does not wait for completion; OVERLAPPED records and buffers remain live until each completion is dequeued. Do not make CancelIoEx the default Winsock socket-cancellation path.
+- AcceptEx requires a fresh unbound/unconnected accept socket, a stable output buffer, and runtime retrieval of its extension function pointer through WSAIoctl. The initial design uses zero initial receive bytes and applies SO_UPDATE_ACCEPT_CONTEXT before publishing an accepted socket.
+- The source tree still has no Winsock implementation. This audit is a design/contract result, not an implementation or runtime verification.
+
+## 9. Next gates
+
+1. Implement the first bounded network slice: WSAStartup/WSACleanup ownership, a socket-associated IOCP, listener/socket ownership, AcceptEx submission, and exact-once accept-operation retirement.
+2. Add Windows loopback tests for startup/cleanup, listener bind/listen, accepted-socket context update, success, peer-aborted accept, listener close with pending accepts, and shutdown drain.
+3. Only after the accept lifecycle passes, add WSARecv/WSASend operation records, partial transfer continuation, per-connection send serialization, and closesocket cancellation races.
+4. Integrate completed receive spans with the existing HTTP parser/input state and response output cursor; then add HTTP transport tests.
+5. TLS, production server lifecycle, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.

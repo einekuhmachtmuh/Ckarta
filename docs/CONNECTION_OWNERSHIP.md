@@ -2,7 +2,7 @@
 
 ## Current boundary
 
-The current UCRT64 build contains no production connection object, socket registry, listener or HTTP socket reader/writer. The POSIX connection/registry sources and synchronous reader/output writer have been removed from the product source tree; they were not wrapped in a Windows compatibility API.
+The current UCRT64 product still has no production connection object, socket registry, integrated server listener, or HTTP socket reader/writer. A standalone IPv4 Winsock listener/AcceptEx lifecycle module now exists under c/net and is compiled/tested as an isolated slice; it is not yet wired into the process runtime or a production connection owner. The POSIX connection/registry sources and synchronous reader/output writer remain removed; they were not wrapped in a Windows compatibility API.
 
 The remaining C request object (`ck_request_t`) is a process-local request descriptor and atomic request lifecycle. It is not a connection or SOCKET owner.
 
@@ -55,3 +55,8 @@ A connection owner serializes all calls that can race with closesocket. No threa
 Do not free a connection, listener, operation, WSABUF array, or I/O buffer until all operations that reference it have been dequeued and retired. Generation validation prevents stale completions from mutating a reused logical connection; it does not make stale OVERLAPPED memory safe to free.
 
 The first network slice should introduce the native Winsock runtime, listener ownership, socket-associated IOCP, and AcceptEx posting/retirement. WSARecv/WSASend and HTTP byte-stream integration remain subsequent slices.
+
+
+## Implemented listener boundary
+
+The standalone listener module owns the listening SOCKET and each pending AcceptEx operation until completion retirement. A successful accept is context-updated and associated with the network IOCP before its SOCKET is transferred to the caller. The caller then owns that accepted SOCKET and must close it through the runtime accounting API. Listener close is serialized with accept submission and completion-side context update; operations remain live until their completion is dequeued.

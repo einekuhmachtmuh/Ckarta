@@ -1,42 +1,49 @@
-# Last Work Report — 2026-12-29
+# Last Work Report — UCRT64-only Platform Direction
 
-## Scope and baseline
+Date: 2026-12-29
+Branch: UCRT64-dev
+Baseline HEAD: f710c3ff70c696b532e62d21ca197189ac916bf0
 
-Final UCRT64 documentation and source-boundary review on `UCRT64-dev`.
+## User-approved scope
 
-- Task-start branch HEAD: `7f93e26529ac945af0234e588dc0f0b01aa9aedb`.
-- Latest `main` HEAD rechecked: `8baa3701c76631bea92504cc826f2a102bc7af6f`.
-- Latest-main `build-smoke` run: `52505953062`, still `queued` at final review.
-- No open PR was found; no UCRT64 CI run exists for this branch.
+Ckarta on UCRT64-dev is an independent Windows x64/UCRT product. Linux/main requirements, Linux CI, Linux runtime parity, and cross-platform preservation are no longer product requirements or implementation gates. The required implementation direction is aggressive, evidence-based optimization using documented native Win32/Winsock APIs.
 
-## Work completed
+## Changes committed
 
-1. Re-read the authoritative main `WORKING_RULES` and the branch startup/routing/state documents; rechecked the live Git and Actions state.
-2. Completed the final cross-check of `BUILD_SYSTEM.md`, `WIN32_LINUX_PLATFORM_RESEARCH.md`, `EVENT_BACKEND.md`, `THREAD_MODEL.md`, `PTHREAD_COMPATIBILITY_RESEARCH.md`, `PROJECT_CONTRACTS.md`, `RUNTIME_ENGINEERING.md`, and the historical Win32 source audit.
-3. Corrected the pthread inventory in `PTHREAD_COMPATIBILITY_RESEARCH.md`. Current source uses pthread APIs in:
-   - `c/connection/ck_connection_registry.[ch]`;
-   - `c/completion/ck_completion_queue.[ch]`;
-   - `c/jni/ck_jni_runtime.[ch]`;
-   - concurrency/race tests for connection, errors, completion queue, and HTTP reader;
-   - `bench/jni/jni_thread_benchmark.c` and its Makefile.
-4. Moved the UCRT64 synchronization decision subsection into the correct position under section 6 of the pthread research document.
-5. Updated `THREAD_MODEL.md` to identify the actual pthread-dependent shared modules.
-6. Reordered `WORK_STATE.md`: introduce the Ckarta-owned mutex/condition/thread boundary before implementing the Windows IOCP backend. The Windows code cannot be treated as buildable while shared runtime modules still directly expose pthread types/functions.
-7. Recorded this review and its verification limits in `WORK_LOG.md`.
+- Root WORKING_RULES and docs/WORK_PROMPT.txt now define the UCRT64-only product mandate.
+- docs/rules/PROJECT_CONTRACTS.md now makes documented Win32/Winsock the primary platform contract, prohibits POSIX compatibility layers solely for source similarity, and requires Windows-native completion/lifetime design.
+- docs/WORK_STATE.md resets the implementation gates around UCRT64 build, native threading, Winsock ownership, IOCP, Windows CI, PE dependency closure, and Windows product tests.
+- docs/DOCUMENT_MAP.md routes platform work to Windows-native contracts.
+- docs/EVENT_BACKEND.md now defines IOCP completion semantics, OVERLAPPED lifetime, cancellation races, batching, error domains, and shutdown.
+- docs/COMPLETION_NOTIFICATION_RESEARCH.md now defines IOCP-based internal completion delivery.
+- docs/BUILD_SYSTEM.md removes Linux build parity as a target and states the Windows-only build contract.
+- docs/THREAD_MODEL.md and docs/WORKING_TREE.md now describe native Windows direction.
+- Linux platform comparison, pthread, and io_uring research documents are explicitly marked historical/non-normative.
 
-## Source-boundary findings
+## Verified repository facts
 
-- The current native socket boundary still exposes POSIX `int` handles and `ssize_t`; the HTTP reader/writer still interpret `errno`. Winsock uses a distinct `SOCKET`/error/close contract; no WinSock/IOCP implementation symbols were found in the current C source search.
-- The current event loop is concretely Linux epoll (`epoll_fd`); completion notification is Linux eventfd. They are not IOCP abstractions.
-- The Windows IOCP, OVERLAPPED operation ownership, Windows synchronization/thread backend, Windows JDK/JNI link/load path, UCRT64 build, PE dependency audit, and clean-Windows runtime verification remain unimplemented/unverified.
-- Linux source files remain useful and were retained: `ck_socket.c`, `ck_event_loop.c`, `ck_completion_notification.c`, `ck_io_uring_probe.c`, and the Linux socket/epoll/eventfd integration tests are the current Linux backend and regression reference. No source deletion is justified.
+- Current source is still Linux/POSIX, not Windows-native.
+- Root Makefile uses Linux JNI paths, ELF rpath, and -pthread.
+- c/platform/ck_socket.c uses POSIX int descriptors and errno.
+- c/event/ck_event_loop.c uses epoll; c/event/ck_completion_notification.c uses eventfd.
+- Connection registry, completion queue, and JNI runtime contain pthread dependencies.
+- No Windows IOCP/Winsock implementation, UCRT64 build script, or UCRT64 CI workflow exists in the inspected tree.
+- The current branch had no Actions runs and no open PR at the time of inspection. Linux/main CI was intentionally not treated as a gate.
 
-## Readiness gate and verification limits
+## Not done / not verified
 
-The existing branch `WORK_STATE` explicitly requires the latest `main` HEAD GitHub Actions `build-smoke` / `make test` to pass before source/build implementation begins. The exact run for the current main HEAD was still `queued`; the gate is therefore still blocked. I did not bypass it or start source/build implementation.
+- No C/Java source implementation was changed in this slice.
+- No Linux-only source or tests were deleted; their UCRT64 value has not yet been evaluated against a complete Windows replacement.
+- No UCRT64 compile, native tests, Windows runtime, JNI bootstrap, PE import/dependency audit, or performance benchmark was run.
+- The local container could not clone the repository in the previous attempt because DNS resolution for github.com failed. GitHub repository file APIs were used for this documentation update.
 
-No C/Java source, tests, Makefile, build script, or CI workflow changed. No Linux build/test, UCRT64 compile, Windows runtime test, PE import audit, or clean-Windows deployment test was performed. A local Git clone was unavailable because the container could not resolve `github.com`; static review used the GitHub connector's current tree/source data. Targeted source searches were completed, but the exhaustive post-gate source-level socket rescan remains pending.
+## Next implementation order
 
-## Next step
+1. Create deterministic MSYS2 UCRT64 build entry point and Windows CI; replace Linux-only Makefile flags and JNI paths.
+2. Replace pthread use with measured native Win32 synchronization and CRT-compatible worker lifecycle.
+3. Replace POSIX socket fd/result/error assumptions with Winsock SOCKET ownership.
+4. Replace epoll/eventfd with overlapped Winsock + IOCP, including operation/buffer/OVERLAPPED lifetime, cancellation, completion batching, and shutdown.
+5. Port/rewrite tests for Windows semantics; remove obsolete Linux-only source/tests after dependency and reference review.
+6. Verify JDK 21 JNI loading, clean-machine dependency closure, and reproducible Windows benchmarks.
 
-Recheck the exact latest `main` HEAD and its `build-smoke` result. Once the gate passes, first implement the shared Ckarta-owned thread/synchronization boundary (and its Linux regression implementation), then the complete socket-handle/result/error contract, then the Windows overlapped socket/IOCP and completion-notification backend. Keep the Linux backend and its tests unless a later dependency review proves an individual source has no remaining value.
+Detailed current state and gates are in docs/WORK_STATE.md.

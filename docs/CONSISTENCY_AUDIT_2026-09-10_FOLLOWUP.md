@@ -1,12 +1,12 @@
 # Ckarta 2026-09-10 文件／原始碼一致性稽核後續
 
-本文件記錄在 `docs/CONSISTENCY_AUDIT_2026-09-10.md` 之後，對目前 `main` 再次進行的 cold-start 一致性稽核。它不是架構權威；規則與 authority 仍依 `WORKING_RULES.md` 及各領域 canonical document。
+本文件記錄在 `docs/CONSISTENCY_AUDIT_2026-09-10.md` 之後，對目前 `main` 再次進行的 cold-start 一致性稽核。它不是架構權威；規則與 authority 仍依 `WORKING_RULES` 及各領域 canonical document。
 
 ## 1. 稽核範圍
 
 本次重新核對：
 
-- `WORKING_RULES.md`
+- `WORKING_RULES`
 - `docs/WORK_STATE.md`
 - `docs/ARCHITECTURE.md`
 - `docs/HOT_PATH_REVIEW.md`

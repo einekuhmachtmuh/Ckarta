@@ -1,6 +1,7 @@
 # Ckarta 程式碼精簡與效能工程政策
 
-本文件是 WORKING_RULES.md 下的 canonical engineering policy，規範「如何讓 Codex 產生較精簡、較容易驗證、且較可能保留效能的程式碼」。它不是 benchmark 結果，也不取代 C/Java/JNI/HTTP/Servlet 的 normative authority。
+本文件是 WORKING_RULES 下的 canonical engineering policy，規範「如何讓 Codex 產生較精簡、較容易驗證、且較可能保留效能的程式碼」。它不是 benchmark 結果，也不取代 C/Java/JNI/HTTP/Servlet 的 normative authority。
+C and Java source naming and C formatting are defined by `docs/NAMING_CONVENTIONS.txt`.
 
 ## 1. 核心原則
 

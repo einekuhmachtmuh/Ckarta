@@ -196,7 +196,7 @@ Initial direct system-call surface:
 - `io_uring_enter`
 - `io_uring_register`
 
-Required implementation constraints are defined by `WORKING_RULES.md` and `docs/IO_URING_BACKEND_RESEARCH.md`: no hard-coded syscall numbers, no liburing dependency, runtime feature/opcode probing, and epoll fallback whenever io_uring is unavailable or blocked.
+Required implementation constraints are defined by `WORKING_RULES` and `docs/IO_URING_BACKEND_RESEARCH.md`: no hard-coded syscall numbers, no liburing dependency, runtime feature/opcode probing, and epoll fallback whenever io_uring is unavailable or blocked.
 
 The first prototype must not require SQPOLL, IOPOLL, or ZCRX. Basic ACCEPT/RECV/SEND should be sufficient for the initial completion backend.
 

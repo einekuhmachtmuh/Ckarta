@@ -2,42 +2,42 @@
 
 ## Scope and baseline
 
-Restructured Ckarta's work-document architecture only. No C/Java source, tests, build scripts, Makefile, CI workflow, or runtime implementation was changed.
+Renamed the repository-root work entry point and added two plain-text documentation standards. The task-start Ckarta main HEAD was `1e18585e6f59408b71e83adfa268d2c79eb18f9e`.
 
-Task-start Ckarta main HEAD: `32f68992ef8eddefb7913453a52bb5bc0f915753`.
-Reference workflow checked:
-- Numanoit main: `einekuhmachtmuh/Numanoit`, including WORKING_RULES.txt, WORK_PROMPT.txt, DOCUMENT_MAP.md, WORK_STATUS.md, and LAST_WORK_REPORT.md.
-- Silk Android branch: `einekuhmachtmuh/silk@native-armv8-dev`, branch HEAD `ddb238d3ae8a5d551f9efb585e422c0ffed51e72`; README, WORK_PROMPT.txt, WORK_STATUS.md, and docs layout were inspected.
+Reference sources inspected:
+- Numanoit startup and document-index model.
+- Silk `native-armv8-dev` branch at `ddb238d3ae8a5d551f9efb585e422c0ffed51e72`.
+- Silk `docs/GITHUB_MARKDOWN_LATEX_RULES.txt`.
+- Silk `docs/android/NAMING_CONVENTIONS.md`. The root `docs/NAMING_CONVENTIONS.md` is only a migration notice, not the canonical rule body.
 
-## Document architecture changes
+## Changes prepared
 
-1. Replaced root WORKING_RULES.md with a short plain-text startup and engineering-rules entry point. It explicitly includes the two requested principles: English may be used to save translation compute; every document edit/addition must be concise, non-duplicative, logically clear, and optimized.
-2. Preserved all 25 original major rule sections, with their section numbers, in four detailed files:
-   - docs/rules/DOCUMENT_CONTROL.md — sections 1–4, 23–25.
-   - docs/rules/PROJECT_CONTRACTS.md — sections 5–7, 18–19.
-   - docs/rules/RUNTIME_ENGINEERING.md — sections 8–17.
-   - docs/rules/EVIDENCE_AND_VERIFICATION.md — sections 20–22.
-3. Added docs/WORK_PROMPT.txt for fixed startup order, session recovery, task execution, evidence reuse, verification, and handoff.
-4. Added docs/DOCUMENT_MAP.md as the unique document-owner, authority, and task-routing index.
-5. Added docs/WORK_LOG.md as append-only history and docs/LAST_WORK_REPORT.md as the latest full handoff.
-6. Updated README.md to use the new startup sequence instead of duplicating a large document catalog.
-7. Updated docs/WORK_STATE.md, docs/WORKING_TREE.md, and docs/CODEX_PROMPT.md to align with the new entry and routing model. WORK_STATE remains the single current-state owner; CODEX_PROMPT is now a compatibility pointer to WORK_PROMPT.
+1. Rename `WORKING_RULES.md` to extensionless `WORKING_RULES`. The replacement is English-only plain text with no Markdown structure and remains the mandatory quick startup/index file.
+2. Add `docs/MARKDOWN_LATEX_RULES.txt`, a concise plain-text rule for GitHub Markdown, parser-safe LaTeX, MathJax delimiters, source review, and authoritative references.
+3. Add `docs/NAMING_CONVENTIONS.txt`, a Ckarta-specific plain-text rule for C, Java, JNI, tests, directories, and documentation names. It follows existing `ck_`, `CK_`, `CKARTA_`, `ck_*_t`, Java package/type, Tab, and Allman conventions rather than importing Silk's `silk_` namespace.
+4. Update README, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, WORKING_TREE, CODEX_PROMPT, REFERENCE_SOURCES, and detailed rule ownership. PROJECT_CONTRACTS delegates naming and C formatting to the new naming standard.
+5. Update all repository search hits for the old root path, including historical audit documents, without changing their technical conclusions. Repair the malformed WORK_STATE/WORK_LOG row in DOCUMENT_MAP.
+6. Update WORK_LOG and replace this LAST_WORK_REPORT.
 
-## Verification
+## Repository impact review
 
-- Checked all 25 previous WORKING_RULES major sections against the four new rule files; all were preserved and accounted for.
-- Enumerated the current docs directory and docs/rules directory; DOCUMENT_MAP references every current document path.
-- Verified the new root WORKING_RULES is plain text and short relative to the former long-form rules file.
-- Checked the live main ref, branch list, and open PR list. No open PRs were returned; the 17 existing codex/* branches match WORK_STATE's historical/provenance registry. No branch was created or switched.
-- Compared task-start main with the restructured HEAD: the changed paths are documentation-only (README, WORKING_RULES, prompt/map/state/index files, and the four rules files). No source, tests, build, or CI paths changed.
-- No build or executable tests were run because this task changed documentation and workflow files only; this is not a test-pass claim.
+The recursive tree at task start contained 227 entries and 165 blobs. The docs subtree contained 54 files plus the rules directory. All docs files were fetched and scanned for the old root filename, existing naming/style references, and LaTeX delimiter patterns. Repository search returned 21 files containing the old root filename; those references were included in the change set. No source, test, build, or CI file contained a required WORKING_RULES path update.
+
+Existing C/Java source examples were inspected to ensure the new naming rule reflects Ckarta rather than copying Silk's conventions. Existing identifiers were not renamed. The current docs contain no broad body of LaTeX expressions requiring migration; no blanket rewrite of existing Markdown content was made. The malformed document-map table row found during inspection was corrected.
+
+## Verification limits
+
+- Prepared changes are documentation/path/index changes only.
+- No C/Java source, tests, Makefile, build scripts, CI workflows, or runtime files were modified.
+- No build or executable test was run. This is not a build/test pass claim.
+- The final tree/ref update and post-commit path/index checks must be completed before treating the rename as committed.
 
 ## Next-session entry
 
-Read in this exact order:
-1. `WORKING_RULES.md`
+Read in this order:
+1. `WORKING_RULES`
 2. `docs/WORK_PROMPT.txt`
 3. `docs/DOCUMENT_MAP.md`
-4. `docs/WORK_STATE.md)
+4. `docs/WORK_STATE.md`
 
-Then use DOCUMENT_MAP to select only the relevant canonical owner documents. Recheck live Git state and CI before relying on saved status. Existing engineering gates and next engineering steps in WORK_STATE are unchanged.
+Then follow the relevant canonical owner in DOCUMENT_MAP. Apply MARKDOWN_LATEX_RULES.txt when editing Markdown and NAMING_CONVENTIONS.txt when changing project-owned identifiers or file names.

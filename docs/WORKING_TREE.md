@@ -5,7 +5,7 @@
 目前根目錄只保留直接影響工程操作的少量檔案：
 
 .
-├── WORKING_RULES.md
+├── WORKING_RULES
 ├── README.md
 ├── .gitmodules
 ├── conf/
@@ -160,7 +160,7 @@ docs/THREAD_MODEL.md 是 Ckarta thread model（執行緒模型）的權威研究
 
 ## 11. 跨對話工作狀態
 
-docs/WORK_STATE.md 保存重要的跨對話工程現況、已驗證事項、目前決策與下一個工程閘門。它不是專題規格的第二權威來源；新工作階段仍應先閱讀 `WORKING_RULES.md`，再依當前任務讀取相關權威文件與工作現況。
+docs/WORK_STATE.md 保存重要的跨對話工程現況、已驗證事項、目前決策與下一個工程閘門。它不是專題規格的第二權威來源；新工作階段仍應先閱讀 `WORKING_RULES`，再依當前任務讀取相關權威文件與工作現況。
 
 新工作階段不得假設上一個對話中、但未進 repository 的決策或研究結果仍然存在。
 
@@ -170,4 +170,8 @@ c/config/ 保存啟動配置 parser（解析器）與其驗證邊界；conf/ 保
 
 ## 13. 工作文件與文件治理結構
 
-每次工作依序使用 `WORKING_RULES.md`、`docs/WORK_PROMPT.txt`、`docs/DOCUMENT_MAP.md`、`docs/WORK_STATE.md`。根目錄準則只保存快速入口；完整跨專題規則位於 `docs/rules/`。所有專題文件的唯一職責與任務路由由 DOCUMENT_MAP 維護；WORK_STATE 保存目前狀態，WORK_LOG 保存 append-only 歷史，LAST_WORK_REPORT 保存最新交接。Git tree 和 live source 是 repository 結構及實作狀態的最終依據，本文件只提供導覽，不取代 live tree。
+每次工作依序使用 `WORKING_RULES`、`docs/WORK_PROMPT.txt`、`docs/DOCUMENT_MAP.md`、`docs/WORK_STATE.md`。根目錄準則只保存快速入口；完整跨專題規則位於 `docs/rules/`。所有專題文件的唯一職責與任務路由由 DOCUMENT_MAP 維護；WORK_STATE 保存目前狀態，WORK_LOG 保存 append-only 歷史，LAST_WORK_REPORT 保存最新交接。Git tree 和 live source 是 repository 結構及實作狀態的最終依據，本文件只提供導覽，不取代 live tree。
+
+## 14. 文件撰寫與命名標準
+
+`docs/MARKDOWN_LATEX_RULES.txt` 是 GitHub-rendered Markdown 與 LaTeX 的唯一撰寫規範；`docs/NAMING_CONVENTIONS.txt` 是 Ckarta C／Java／JNI、測試、目錄與文件命名規範。新增或修改文件前依 WORKING_RULES 的啟動索引讀取相應標準。本文只作工作樹導覽，實際路徑以 live Git tree 為準。

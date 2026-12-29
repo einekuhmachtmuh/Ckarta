@@ -1,6 +1,6 @@
 DOCUMENT CONTROL
 
-Purpose: Detailed mandatory rules split from the former WORKING_RULES.md. This file is subordinate to the quick entry at repository root; it preserves the complete topic rules. The section numbers are retained for traceability.
+Purpose: Detailed mandatory rules split from the former WORKING_RULES. This file is subordinate to the quick entry at repository root; it preserves the complete topic rules. The section numbers are retained for traceability.
 
 ## 1. 規範性用語與規則層級
 
@@ -24,7 +24,9 @@ Purpose: Detailed mandatory rules split from the former WORKING_RULES.md. This f
 
 | 領域 | Canonical authority |
 | --- | --- |
-| 工作程序與規則 | `WORKING_RULES.md` |
+| 工作程序與規則 | `WORKING_RULES`、`docs/rules/` |
+| Markdown／LaTeX authoring | `docs/MARKDOWN_LATEX_RULES.txt` |
+| C／Java naming and C formatting | `docs/NAMING_CONVENTIONS.txt` |
 | 目前工程狀態 | `docs/WORK_STATE.md` |
 | overall architecture | `docs/ARCHITECTURE.md` |
 | connection／memory ownership | `docs/CONNECTION_OWNERSHIP.md` |
@@ -80,7 +82,7 @@ Purpose: Detailed mandatory rules split from the former WORKING_RULES.md. This f
 
 若必須建立 branch，建立前必須盤點 active branch/PR，檢查其 WORK_STATE、程式碼、研究、測試、CI、設定與其他相關 repository 內容，並以此作為 diff、精簡與整併 baseline。
 
-`main/WORKING_RULES.md` 是唯一有效的工作守則來源。非 main branch 若存在 WORKING_RULES.md，不得視為該 branch 的執行準則；應移除，若需歷史比對只能讀取並抽取有效規則。
+`main/WORKING_RULES` 是唯一有效的工作守則來源。非 main branch 若存在 WORKING_RULES，不得視為該 branch 的執行準則；應移除，若需歷史比對只能讀取並抽取有效規則。
 
 非 main branch 的 WORK_STATE 只代表該 branch 自身狀態，不得覆蓋 main canonical state。branch 整併時只能抽取仍有效且尚未存在於 main canonical docs 的事實、決策與限制。
 
@@ -106,7 +108,7 @@ branch 結束、merged、superseded 或不再需要時，應刪除／關閉；�
 
 任何規則例外必須是 explicit、bounded、traceable 的 temporary deviation；至少記錄理由、範圍、owner、有效條件、補償性驗證、移除條件與追蹤位置。例外不得偷偷變成新的永久 authority。
 
-若工作本身正是修訂 `WORKING_RULES.md`，仍必須先遵守修訂前版本的保留後整合、衝突處理、最新內容同步、來源核對與寫後一致性檢查；新版本只有在正式 commit 後才成為後續工作準則。
+若工作本身正是修訂 `WORKING_RULES`，仍必須先遵守修訂前版本的保留後整合、衝突處理、最新內容同步、來源核對與寫後一致性檢查；新版本只有在正式 commit 後才成為後續工作準則。
 
 ## 25. 文件索引與 canonical routing
 
@@ -128,6 +130,8 @@ branch 結束、merged、superseded 或不再需要時，應刪除／關閉；�
 - `docs/HTTP_FRAMING_POLICY.md`
 - `docs/SECURITY_BASELINE.md`
 - `docs/REFERENCE_SOURCES.md`
+- `docs/MARKDOWN_LATEX_RULES.txt`
+- `docs/NAMING_CONVENTIONS.txt`
 - `docs/WORK_STATE.md`
 
 修改本文件後，必須再次檢查 README、architecture、hot path、JNI、lifecycle、HTTP、concurrency、security、test、reference source 與 WORK_STATE 文件的一致性，並確認沒有因精簡而刪掉仍有效的規範、證據或限制。

@@ -1,0 +1,65 @@
+CKARTA MARKDOWN AND LATEX RULES
+Plain-text authoring standard for repository Markdown documents.
+
+PURPOSE AND SCOPE
+This file governs the authoring and review of repository files ending in .md. GitHub renders these files using GitHub Flavored Markdown with GitHub-specific extensions, including mathematical expressions. This file is itself plain text; its syntax examples are literal examples, not formatting for this file.
+
+MARKDOWN STRUCTURE
+01) Use UTF-8 text and LF line endings. Remove trailing whitespace. Separate paragraphs and block elements with blank lines.
+02) Use ATX headings with one leading # through six leading # characters. Give each document one clear top-level heading. Do not skip heading levels.
+03) Keep headings short and descriptive. Use a heading hierarchy that reflects the document structure, not visual size preferences.
+04) Use ordered lists for sequences and unordered lists for unordered items. Keep indentation consistent. Do not simulate lists with manually aligned spaces.
+05) Use Markdown tables only for genuinely tabular comparisons or compact structured data. Include a header row and separator row. Keep cells short and single-line where possible. Do not place an unescaped pipe character inside a table cell.
+06) Use inline code spans for source identifiers, file paths, commands, API names, enum values, literal text, and short examples.
+07) Use fenced code blocks for multi-line source or command examples. Specify the language when known, such as c, java, bash, make, text, json, or yaml. Close every fence. Use a fence longer than any fence contained in the example.
+08) Use emphasis sparingly. Place punctuation outside bold spans when parser rules could make the closing delimiter ambiguous. Prefer a bold label followed by punctuation outside the emphasized text.
+09) Prefer repository-relative links for files in this repository. Match path case exactly and verify every target after moving or renaming files. Use descriptive link text for external sources.
+10) Avoid raw HTML unless a required rendering feature has no clear Markdown equivalent. Do not use HTML as a substitute for a correct heading, list, table, or code block.
+11) Avoid unnecessary hard line breaks, nested emphasis, deeply nested lists, and large tables that are difficult to review. Prefer concise paragraphs and focused sections.
+12) Do not put Markdown formatting into plain-text policy files ending in .txt. Such files may show Markdown tokens as literal examples, but their own headings and structure must remain plain text.
+
+MARKDOWN PARSER SAFETY
+01) Remember that block parsing occurs before inline parsing. A line that looks like a heading, list item, table row, link, or code fence may be parsed as structure even when it appears inside prose.
+02) Avoid placing raw Markdown delimiter sequences inside mathematical source. In particular, a formula containing the characters square-bracket-close followed by parenthesis-open can be interpreted as an inline link, and a raw pipe can split a table cell.
+03) In a formula, prefer LaTeX commands such as \mid, \vert, \lVert, and \rVert instead of a raw table pipe or ambiguous delimiter. When a closing square bracket is followed by a function argument, use clear grouping or spacing so that the source does not contain the parser-sensitive sequence.
+04) Keep raw backticks, emphasis markers, HTML-like tags, and Markdown link syntax out of formula source. Use the correct math delimiter and a LaTeX expression instead.
+05) Do not assume that a visual preview proves the source is unambiguous. Inspect the raw Markdown around every unusual table, link, code fence, or formula.
+
+GITHUB MATHEMATICAL EXPRESSIONS
+01) GitHub currently documents inline math using either a dollar sign before and after the expression, or a dollar sign followed by a backtick at the opening and a backtick followed by a dollar sign at the closing.
+02) For consistency and parser safety, prefer the dollar-backtick inline delimiter form. Example source: dollar sign, backtick, the expression \sqrt{3x-1}+(1+x)^2, backtick, dollar sign.
+03) GitHub documents display math using double-dollar delimiters. Ckarta's default is to place the complete display expression on one physical line, with a blank line before and after it.
+04) Display example source: $$E=mc^2$$
+05) For a genuinely multi-line derivation or alignment, GitHub also supports a fenced math block. Use it only when one-line display expressions would materially reduce readability. Do not wrap a math fenced block in additional double-dollar delimiters.
+06) Do not mix multiple inline delimiter styles in the same document without a clear reason. Keep each formula wholly inside its delimiters.
+07) GitHub's renderer uses MathJax and supports a wide range of LaTeX macros, but this does not guarantee support for every LaTeX package, custom command, or complete LaTeX document feature. Do not assume a package can be loaded from Markdown.
+08) Prefer standard mathematical commands. Use a named custom operator only when its mathematical meaning is necessary and define it in nearby prose. Do not present a project-specific notation preference as a GitHub renderer limitation.
+09) Define symbols, index domains, units, assumptions, and degenerate cases before relying on them. Keep equations consistent with the surrounding explanation.
+10) If a formula contains a literal dollar sign, escape that character inside math. Outside math, avoid placing an unescaped dollar sign on the same line as a math expression; follow GitHub's documented span example when required.
+11) Prefer named LaTeX commands over backslash-plus-punctuation shorthand when Markdown escaping may be ambiguous. Examples include \lbrace and \rbrace for braces and \lVert and \rVert for double vertical delimiters. Verify less common commands in GitHub's renderer.
+12) Use \cdot or \times for multiplication where needed. Do not use a raw asterisk as a mathematical multiplication symbol.
+13) Do not use decorative Unicode angle brackets as math delimiters. When angle brackets have mathematical meaning, use the appropriate LaTeX command, such as \langle and \rangle.
+14) Do not claim that GitHub forbids a command merely because it is not listed in the documentation. Separate documented GitHub support from Ckarta's local style preferences.
+
+REVIEW CHECKLIST
+01) Are headings sequential and descriptive?
+02) Are blank lines, list indentation, tables, code fences, and links structurally valid?
+03) Do repository-relative links still point to existing paths with exact case?
+04) Are tables compact, with no accidental pipe delimiters?
+05) Are formula delimiters balanced and used consistently?
+06) Is each default display expression on one physical line?
+07) Are parser-sensitive sequences such as link-like square-bracket syntax, raw pipes, backticks, and emphasis markers absent from formula source?
+08) Are symbols and assumptions defined, and are LaTeX commands within the supported MathJax subset?
+09) Has the raw Markdown and GitHub-rendered preview been checked for nontrivial formatting changes?
+
+AUTHORITATIVE REFERENCES
+GitHub Docs, Writing mathematical expressions:
+https://docs.github.com/en/get-started/writing-on-github/working-with-advanced-formatting/writing-mathematical-expressions
+
+GitHub Flavored Markdown specification:
+https://github.github.com/gfm/
+
+CommonMark specification:
+https://spec.commonmark.org/spec/
+
+Reference pages checked on 2026-12-29. GitHub's documented syntax is the platform baseline. The single-physical-line default for display expressions and the other consistency choices above are Ckarta repository style rules.

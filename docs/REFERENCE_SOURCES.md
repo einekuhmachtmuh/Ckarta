@@ -1,12 +1,14 @@
 # Ckarta 參考原始碼與規範基線
 
-本文件保存 Ckarta 需要固定版本、正式規格、官方 API、reference implementation 與研究來源的位置。它不是工作守則，也不是目前工程狀態；工作程序由 `WORKING_RULES.md` 定義，目前狀態由 `docs/WORK_STATE.md` 定義。
+本文件保存 Ckarta 需要固定版本、正式規格、官方 API、reference implementation 與研究來源的位置。它不是工作守則，也不是目前工程狀態；工作程序由 `WORKING_RULES` 定義，目前狀態由 `docs/WORK_STATE.md` 定義。
 
 ## 1. Repository-local authority routing
 
 | 領域 | 權威／用途 |
 | --- | --- |
-| 工作程序與工程政策 | `WORKING_RULES.md` |
+| 工作程序與工程政策 | `WORKING_RULES` |
+| Markdown／LaTeX document authoring | `docs/MARKDOWN_LATEX_RULES.txt` |
+| C／Java naming and C formatting | `docs/NAMING_CONVENTIONS.txt` |
 | 目前工程狀態與 gate | `docs/WORK_STATE.md` |
 | Overall architecture | `docs/ARCHITECTURE.md` |
 | Ownership / lifetime | `docs/CONNECTION_OWNERSHIP.md` |

@@ -254,7 +254,7 @@ codex/win32-research-notification
 
 ## 9. 權威文件入口
 
-- 新工作啟動與交接順序：repository root `WORKING_RULES.md` → `docs/WORK_PROMPT.txt` → `docs/DOCUMENT_MAP.md` → 本文件。
+- 新工作啟動與交接順序：repository root `WORKING_RULES` → `docs/WORK_PROMPT.txt` → `docs/DOCUMENT_MAP.md` → 本文件。
 - 全部專題文件的唯一 owner、權威邊界與任務路由：`docs/DOCUMENT_MAP.md`。
 - 跨專題工程細則：`docs/rules/DOCUMENT_CONTROL.md`、`PROJECT_CONTRACTS.md`、`RUNTIME_ENGINEERING.md`、`EVIDENCE_AND_VERIFICATION.md`。
 - overall architecture：`docs/ARCHITECTURE.md`；Ckarta 自有 function flow：`docs/CKARTA_FUNCTION_FLOW.md`；各 subsystem contract 依 DOCUMENT_MAP 選讀。
@@ -279,7 +279,8 @@ codex/win32-research-notification
 
 ## 12. 工作文件架構
 
-- `WORKING_RULES.md` 是短篇純文字入口；原有 25 節完整規則保留於 `docs/rules/` 四份專責文件。
+- `WORKING_RULES` 是短篇純文字入口；原有 25 節完整規則保留於 `docs/rules/` 四份專責文件。
 - 固定啟動程序在 `docs/WORK_PROMPT.txt`；文件 owner 與路由只由 `docs/DOCUMENT_MAP.md` 維護。
 - 本狀態文件仍是唯一 current-state owner；`WORK_LOG.md` append-only，`LAST_WORK_REPORT.md` 每輪完整覆寫。
 - 本次只重構工作文件，未修改 C/Java source、tests、build、CI 或 runtime implementation；既有工程 gate 與驗證狀態不因文件整理而改變。
+- GitHub Markdown／LaTeX 的撰寫規則由 `docs/MARKDOWN_LATEX_RULES.txt` 唯一維護；C／Java／JNI、測試及文件命名由 `docs/NAMING_CONVENTIONS.txt` 唯一維護。

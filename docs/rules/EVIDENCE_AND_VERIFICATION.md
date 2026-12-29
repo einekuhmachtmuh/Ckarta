@@ -1,6 +1,6 @@
 RESEARCH, EVIDENCE AND VERIFICATION
 
-Purpose: Detailed mandatory rules split from the former WORKING_RULES.md. This file is subordinate to the quick entry at repository root; it preserves the complete topic rules. The section numbers are retained for traceability.
+Purpose: Detailed mandatory rules split from the former WORKING_RULES. This file is subordinate to the quick entry at repository root; it preserves the complete topic rules. The section numbers are retained for traceability.
 
 ## 20. Research、evidence 與學術來源
 

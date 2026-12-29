@@ -294,5 +294,5 @@ https://www.usenix.org/conference/2001-usenix-annual-technical-conference/high-p
 4. MinGW/winpthreads 只可視為 toolchain compatibility option；不得因 `-pthread` 能在某一 Windows toolchain 工作，就把 pthread ABI 變成 Ckarta 的 Windows architecture invariant。
 5. Ckarta 上層只依賴自己的 platform-neutral contract；不得暴露 `int fd`、`SOCKET`、`HANDLE` 或 pthread-specific object 到 HTTP／Servlet layer。
 6. `-pthread` 僅是目前 Linux/GCC CI build contract；Windows future build contract 應依實際 toolchain 分開定義，不得假設 MSVC 存在同義編譯選項。
-7. 不修改 `WORKING_RULES.md` 建立大量 POSIX-specific rules。現有守則已要求 OS API 集中於 platform layer、portable core 與 platform contract 分離、documented API／UAPI、ownership／lifecycle／error 檢查及 benchmark 驗證；新增大批 pthread 規則會過度具體化。研究結論由本文件與 `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` 保存。
+7. 不修改 `WORKING_RULES` 建立大量 POSIX-specific rules。現有守則已要求 OS API 集中於 platform layer、portable core 與 platform contract 分離、documented API／UAPI、ownership／lifecycle／error 檢查及 benchmark 驗證；新增大批 pthread 規則會過度具體化。研究結論由本文件與 `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` 保存。
 8. Windows IOCP backend 仍未實作；本研究不構成 Windows CI 或 Windows runtime verified gate。

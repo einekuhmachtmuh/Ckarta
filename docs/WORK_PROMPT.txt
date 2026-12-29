@@ -2,7 +2,7 @@ CKARTA WORK PROMPT
 Startup, task execution, recovery, and handoff procedure.
 
 STARTUP — ALWAYS FOLLOW THIS ORDER
-1. Read repository-root WORKING_RULES.md.
+1. Read repository-root WORKING_RULES.
 2. Read this file.
 3. Read docs/DOCUMENT_MAP.md.
 4. Read docs/WORK_STATE.md.
@@ -23,6 +23,7 @@ DOCUMENT MAINTENANCE
 3. Any new or moved document requires updates to DOCUMENT_MAP and every affected index/cross-reference.
 4. Separate stable rules/design from volatile status and dated history. WORK_STATE contains current verifiable state only; WORK_LOG is append-only; LAST_WORK_REPORT is the latest handoff and is fully replaced each round.
 5. Use English when it reduces translation overhead or improves precision/searchability. Keep identifiers, symbols, API names, official terms, quotations, and source paths unchanged.
+6. Before editing or adding a docs/*.md file, follow docs/MARKDOWN_LATEX_RULES.txt. Before adding or renaming C/Java identifiers, source files, packages, or tests, follow docs/NAMING_CONVENTIONS.txt. These files own the style rules; do not duplicate them here.
 
 EXECUTION AND VERIFICATION
 1. Work in bounded slices with explicit dependencies and completion conditions.

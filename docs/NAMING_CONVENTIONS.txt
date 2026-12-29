@@ -1,0 +1,62 @@
+CKARTA NAMING CONVENTIONS
+Plain-text naming and source-formatting standard for Ckarta-owned code and files.
+
+PURPOSE AND SCOPE
+This file defines naming conventions for Ckarta-owned C, Java, test, and documentation files. It does not rename or redefine identifiers owned by ISO C, POSIX, Linux, Windows, JNI, the JVM, Jakarta Servlet, third-party libraries, or other external interfaces. This file is plain text, not Markdown.
+
+GENERAL RULES
+01) Prefer names that identify the owning module, semantic role, and operation.
+02) Keep one spelling for one concept. Avoid unexplained abbreviations, Hungarian notation, and names that only describe a temporary implementation detail.
+03) Preserve external API names, callback signatures, JNI entry points, protocol fields, and ABI-visible identifiers exactly as their contracts require.
+04) Do not rename existing code merely to make the repository look uniform. Apply this standard to new code and to existing code when a related change makes migration safe and useful.
+05) A naming change must not alter behavior, data layout, ownership, linkage, ABI, serialization, or protocol semantics.
+
+C SOURCE FILES AND HEADERS
+01) Use lowercase snake_case for C source and header file names.
+02) Name Ckarta module files with the ck_ project prefix and a module or role name. Existing patterns include ck_http_parser.c, ck_http_parser.h, ck_connection_registry.c, and ck_jni_runtime.h.
+03) Keep each file name descriptive of its module and responsibility. Do not create file names from a single function name when a module name is more appropriate.
+04) Keep test files in the relevant tests subsystem directory. Follow the existing *_test.c pattern and nearby file naming rather than performing a repository-wide rename.
+
+C FUNCTIONS
+01) Functions declared in shared headers or used as cross-module APIs use the form ck_<module>_<verb>_<object> where practical. Examples include ck_http_parser_feed, ck_config_load_file, and ck_connection_try_terminal.
+02) Use a verb that describes the actual operation. Distinguish init, create, destroy, release, build, update, validate, begin, end, submit, and wait when their meanings differ.
+03) File-local static helpers may use a descriptive lowercase snake_case name without repeating the module prefix when their scope is unambiguous and no external symbol is created. The process entry point main and externally mandated callback names retain their required names.
+04) Public and cross-module names must not use the nginx ngx_ prefix. Ckarta owns the ck_ namespace; resemblance to an upstream implementation must not imply API compatibility.
+
+C TYPES, VARIABLES, AND CONSTANTS
+01) Use lowercase snake_case for local variables, parameters, structure members, and C type tags.
+02) Use ck_<module>_<type>_t for project-defined typedef names, consistent with existing types such as ck_http_parser_t, ck_http_request_t, and ck_http_parse_result_t.
+03) Use descriptive structure and enum tags, such as ck_http_parser and ck_http_body_mode.
+04) Use uppercase CK_<MODULE>_<NAME> for module-specific macros and enum constants. Use CKARTA_<NAME> for project-wide constants, such as CKARTA_DEFAULT_CONFIG_PATH.
+05) Name header guards as CKARTA_<MODULE>_<HEADER>_H, for example CKARTA_HTTP_PARSER_H.
+06) Do not add g_, s_, b_, p_, or other type/storage prefixes to ordinary variables. Use clear semantic suffixes when useful, such as _count, _index, _id, _offset, _size_bytes, _seconds, and _milliseconds.
+07) Boolean names should describe the state or question clearly. Prefixes such as is_, has_, or can_ may be used where they improve readability, but are not mandatory for every boolean.
+08) C code uses Tab indentation and Allman brace placement. Keep this existing project rule; do not add a conflicting formatter configuration.
+
+JAVA PACKAGES AND IDENTIFIERS
+01) Use lowercase package names. The existing root package is org.ckarta, with responsibility-based subpackages such as bootstrap, connector, and servlet.
+02) Use UpperCamelCase for classes, interfaces, enums, records, and annotation types. The source file name must match the public top-level type.
+03) Use lowerCamelCase for methods, parameters, local variables, and instance fields.
+04) Use UPPER_SNAKE_CASE for constants, including static final constants whose values are immutable configuration or protocol constants. Do not capitalize ordinary variables merely because they are final.
+05) Use clear, descriptive names for generic type parameters. Single-letter type parameters are acceptable only for conventional roles and small scopes.
+06) Keep test class names descriptive and follow the existing *Test.java pattern.
+07) Preserve exact Java and Servlet API names, override signatures, annotations, and framework callback contracts.
+
+JNI AND CROSS-LANGUAGE BOUNDARIES
+01) C and Java identifiers may follow different language conventions while representing the same semantic operation. Do not force identical spelling when it reduces clarity.
+02) Any JNI-bound rename requires inspection of native declarations, Java declarations, registration tables, method descriptors, callers, and tests.
+03) Preserve JNI calling conventions, exported symbol spelling when name-based lookup is used, method descriptors, ABI layouts, and lifecycle contracts unless an explicit compatibility decision approves a migration.
+04) A naming-only change must not be used to conceal an ABI or data-layout change.
+
+DOCUMENT AND DIRECTORY NAMES
+01) Use lowercase snake_case for C and Java source directories, following the existing repository structure.
+02) Use descriptive UPPER_SNAKE_CASE names for topical documents under docs. Use .md for GitHub-rendered Markdown documents and .txt for plain-text rules and work prompts.
+03) The repository-root WORKING_RULES file is an intentional extensionless entry-point exception.
+04) Keep rule and index file names stable. Update DOCUMENT_MAP and all references whenever a document is added, removed, or renamed.
+
+RENAME REVIEW
+01) Search the complete repository for declarations, definitions, calls, includes, imports, callbacks, method references, string-based lookups, JNI registration, build inputs, tests, and generated references.
+02) Inspect all direct and indirect callers and consumers. Do not rely on a name-only search when reflection, dynamic lookup, generated code, or string-based registration is possible.
+03) Update the canonical owner, public headers, implementations, callers, tests, build files, and relevant documents together.
+04) Recheck external API names and ABI contracts to ensure a project-owned rename did not alter them.
+05) Review the complete diff and execute the verification required by the affected contract. A successful text search alone is not proof that a rename is safe.

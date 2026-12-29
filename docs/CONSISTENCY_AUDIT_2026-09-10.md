@@ -1,12 +1,12 @@
 # Ckarta 2026-09-10 文件／原始碼一致性稽核
 
-本文件記錄 2026-09-10 對 `main` HEAD 的第二次 cold-start 一致性稽核結果。它不是新的架構權威；`WORKING_RULES.md`、`docs/WORK_STATE.md` 與各領域 canonical document 的 authority 仍依既有規則。
+本文件記錄 2026-09-10 對 `main` HEAD 的第二次 cold-start 一致性稽核結果。它不是新的架構權威；`WORKING_RULES`、`docs/WORK_STATE.md` 與各領域 canonical document 的 authority 仍依既有規則。
 
 ## 1. 稽核基準
 
 本次重新核對：
 
-- `WORKING_RULES.md`
+- `WORKING_RULES`
 - `docs/WORK_STATE.md`
 - `docs/ARCHITECTURE.md`
 - `docs/HOT_PATH_REVIEW.md`

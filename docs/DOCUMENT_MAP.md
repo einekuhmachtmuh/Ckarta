@@ -5,7 +5,7 @@ This index does not duplicate technical specifications. Each row names one prima
 
 ## 1. Mandatory startup order
 
-1. Repository root: `WORKING_RULES.md` — quick, plain-text global rules.
+1. Repository root: `WORKING_RULES` — quick, plain-text global rules.
 2. `docs/WORK_PROMPT.txt` — session recovery, task procedure, and handoff.
 3. This file — canonical owners and task routing.
 4. `docs/WORK_STATE.md` — current verifiable state and active gates.
@@ -19,14 +19,15 @@ At every session start, query the live branch, HEAD, tree, relevant PRs/branches
 |---|---|
 | `docs/WORK_PROMPT.txt` | Mandatory startup, task slicing, evidence reuse, impact review, verification, and handoff procedure. |
 | `docs/DOCUMENT_MAP.md` | Canonical owner registry, authority boundaries, and task routing. |
-| `docs/WORK_STATE.md` | Current state, verified implementation slices, active branches, blockers, gates, and next work. Never use it as a changelog. || `docs/WORK_LOG.md` | Append-only dated record of completed work, decisions, and verification limits. |
+| `docs/WORK_STATE.md` | Current state, verified implementation slices, active branches, blockers, gates, and next work. Never use it as a changelog. |
+| `docs/WORK_LOG.md` | Append-only dated record of completed work, decisions, and verification limits. |
 | `docs/LAST_WORK_REPORT.md` | Latest complete session handoff; overwrite each session. |
 | `docs/WORKING_TREE.md` | Repository directory/function guide; live Git tree remains authoritative. |
 | `docs/CODEX_PROMPT.md` | Compatibility pointer to WORK_PROMPT; contains no independent workflow rules. |
 
 ## 3. Detailed cross-cutting rules
 
-The root `WORKING_RULES.md` is the quick entry. Detailed normative rules are split by responsibility:
+The root `WORKING_RULES` is the quick entry. Detailed normative rules are split by responsibility:
 
 | Document | Sole responsibility |
 |---|---|
@@ -34,6 +35,8 @@ The root `WORKING_RULES.md` is the quick entry. Detailed normative rules are spl
 | `docs/rules/PROJECT_CONTRACTS.md` | C/Java project boundary, normative sources, language/compiler baseline, platform, upstream reference, and licensing constraints. |
 | `docs/rules/RUNTIME_ENGINEERING.md` | C memory/ownership, concurrency, ABI, JNI, nonblocking boundaries, HTTP/Servlet, errors, cancellation, threads, and runtime safety invariants. |
 | `docs/rules/EVIDENCE_AND_VERIFICATION.md` | Research/source evidence, test gates, reproducibility, CI, and strength of claims. |
+| `docs/MARKDOWN_LATEX_RULES.txt` | Canonical plain-text standard for GitHub Markdown structure, LaTeX delimiters, and parser-safe mathematical source. |
+| `docs/NAMING_CONVENTIONS.txt` | Canonical plain-text naming and C formatting standard for Ckarta C, Java, JNI boundaries, tests, and documents. |
 
 ## 4. Architecture and product design
 
@@ -104,7 +107,7 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 
 | Task | Read first |
 |---|---|
-| Any new session / lost context | WORKING_RULES.md → WORK_PROMPT.txt → DOCUMENT_MAP.md → WORK_STATE.md |
+| Any new session / lost context | WORKING_RULES → WORK_PROMPT.txt → DOCUMENT_MAP.md → WORK_STATE.md |
 | Overall architecture or responsibility changes | ARCHITECTURE, DESIGN_DECISIONS, affected runtime contracts |
 | Startup, JVM bootstrap, module/configuration work | ENTRYPOINT_DESIGN, STARTUP_STATE_MACHINE, STARTUP_CONFIGURATION_RESEARCH, MODULE_ARCHITECTURE_RESEARCH, CORE_CONFIGURATION_CANDIDATES |
 | C/Java/JNI ABI or request handoff | JNI_ABI, REQUEST_HANDOFF, CONNECTION_OWNERSHIP, THREAD_MODEL, affected source/tests |
@@ -117,13 +120,15 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 | Source comparison/upstream implementation | REFERENCE_SOURCES, FUNCTION_TRACE, HOT_PATH_REVIEW, relevant upstream source pinned to its actual commit |
 | JNI/thread performance | JNI_COST_MODEL, OPENJDK_21U_SOURCE_AUDIT, THREAD_BENCHMARK_PLAN |
 | Security change | SECURITY_BASELINE, HTTP_FRAMING_POLICY, relevant parser/connection contracts, security tests |
-| Code/document simplification | WORKING_RULES.md, docs/rules/DOCUMENT_CONTROL.md, CODE_SIMPLICITY_AND_PERFORMANCE.md |
+| Markdown documents, tables, code fences, links, or LaTeX expressions | MARKDOWN_LATEX_RULES.txt and the affected canonical owner |
+| C/Java identifiers, source/test file names, packages, or JNI-bound names | NAMING_CONVENTIONS.txt, JNI_ABI.md, and all affected declarations/callers |
+| Code/document simplification | WORKING_RULES, docs/rules/DOCUMENT_CONTROL.md, CODE_SIMPLICITY_AND_PERFORMANCE.md |
 | Current status / next task / previous handoff | WORK_STATE, LAST_WORK_REPORT; WORK_LOG only when historical context is needed |
 
 ## 9. Authority and conflict resolution
 
 - User-approved scope and task boundaries govern what work is requested; a plan does not authorize implementation outside that scope.
-- WORKING_RULES.md and the four docs/rules files govern cross-cutting engineering/work policy.
+- WORKING_RULES and the detailed docs/rules files govern cross-cutting engineering/work policy. MARKDOWN_LATEX_RULES.txt owns Markdown/LaTeX authoring style; NAMING_CONVENTIONS.txt owns project naming and C formatting.
 - The canonical owner in sections 4–7 governs its own domain contract, design, research, plan, or audit purpose.
 - Applicable external specifications and official APIs govern normative language/protocol/platform behavior. Reference implementations and research are evidence, not normative specifications.
 - WORK_STATE reports current repository status; current source, tests, Git state, and CI must be checked before accepting it.

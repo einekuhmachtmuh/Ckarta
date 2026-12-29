@@ -1,0 +1,44 @@
+CKARTA WORKING RULES
+PLAIN-TEXT PROJECT ENTRY POINT
+
+PURPOSE
+This file is the mandatory, concise entry point for every human or automated work session. It identifies the startup sequence and the canonical owners of project-wide rules. It is plain text, not Markdown.
+
+MANDATORY STARTUP
+01) Read WORKING_RULES.
+02) Read docs/WORK_PROMPT.txt.
+03) Read docs/DOCUMENT_MAP.md.
+04) Read docs/WORK_STATE.md.
+05) Check the live branch, HEAD, repository tree, relevant branches and pull requests, and CI.
+06) Use DOCUMENT_MAP to select only the canonical documents required by the task.
+
+WORK SAFELY
+01) Current source, tests, Git state, and reproducible evidence outrank conversation history, assumptions, and old reports.
+02) Before changing a file, inspect its current content and version. Trace relevant callers, dependencies, ownership, lifetimes, error paths, and tests.
+03) Preserve approved C, Java, JNI, HTTP, Servlet, platform, security, and ABI contracts. Respect every applicable readiness gate.
+04) Never invent sources, quotations, authors, versions, implementation status, test results, or performance claims. Mark unresolved facts UNKNOWN, PENDING, or BLOCKED.
+05) Keep one canonical owner for each lasting rule, design, research conclusion, and current status. Cross-reference instead of duplicating content.
+06) Read back changes and verify the actual diff, links, indexes, and affected documents.
+
+DOCUMENT STANDARDS
+01) Before editing or adding a Markdown document, follow docs/MARKDOWN_LATEX_RULES.txt.
+02) Before adding or changing C or Java names, source file names, packages, or tests, follow docs/NAMING_CONVENTIONS.txt.
+03) Every document edit or addition must be concise, non-duplicative, logically clear, and optimally organized for long-term maintenance.
+04) Answers and written documents may use English to reduce translation-related compute. Preserve official terminology, identifiers, symbols, and source names.
+05) Update DOCUMENT_MAP when document ownership, structure, or task routing changes. Keep WORK_STATE current, append to WORK_LOG, and replace LAST_WORK_REPORT at each handoff.
+
+DETAILED RULE OWNERS
+docs/rules/DOCUMENT_CONTROL.md
+docs/rules/PROJECT_CONTRACTS.md
+docs/rules/RUNTIME_ENGINEERING.md
+docs/rules/EVIDENCE_AND_VERIFICATION.md
+
+WORKFLOW AND STATE
+docs/WORK_PROMPT.txt owns startup, task execution, verification, and handoff procedure.
+docs/DOCUMENT_MAP.md owns document responsibilities, authority boundaries, and task routing.
+docs/WORK_STATE.md owns current verifiable engineering state and active gates.
+docs/WORK_LOG.md is append-only history.
+docs/LAST_WORK_REPORT.md is the latest complete handoff and is replaced each session.
+
+CONFLICTS
+Identify the scope, authority, and evidence behind conflicting requirements. Inspect the applicable specification or source and update the true owner and dependent indexes. Never silently discard an unresolved requirement.

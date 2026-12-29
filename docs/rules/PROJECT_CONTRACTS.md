@@ -1,6 +1,6 @@
 PROJECT AND EXTERNAL CONTRACTS
 
-Purpose: Detailed mandatory rules split from the former WORKING_RULES.md. This file is subordinate to the quick entry at repository root; it preserves the complete topic rules. The section numbers are retained for traceability.
+Purpose: Detailed mandatory rules split from the former WORKING_RULES. This file is subordinate to the quick entry at repository root; it preserves the complete topic rules. The section numbers are retained for traceability.
 
 ## 5. C/Java 邊界與專案目標
 
@@ -54,30 +54,7 @@ implementation-defined 或 unspecified behavior 若被使用，必須知道其�
 
 ### 7.1. C/Java formatting and naming policy
 
-C 沿用 Nginx 命名精神，將 `ngx_` 改為 `ck_`；這不是 Nginx API。C identifier 必須保持 Ckarta 自有 namespace，不得讓命名暗示未使用的 upstream API 相容性。
-
-C 縮排只能使用 Tab，禁止使用空格作為縮排；大括弧採 Allman style。不得在 C 程式碼中引入與此規則衝突的自動格式化設定。
-
-C 函式與控制結構保持既有 Allman 形式，例如：
-
-```c
-static void
-ck_example(void)
-{
-	...
-}
-
-if (condition)
-{
-	...
-}
-else
-{
-	...
-}
-```
-
-Java 遵循既定 Java naming convention：Class `UpperCamelCase`、method/variable `lowerCamelCase`、constant `UPPER_CASE_WITH_UNDERSCORES`。style convention 僅為一致性與可讀性規則，不得取代 JLS/JVMS/API semantics。
+Ckarta source naming and formatting conventions are owned by `docs/NAMING_CONVENTIONS.txt`. Follow that file for C/Java identifiers, module prefixes, typedefs, macros, include guards, source/test file names, packages, and C formatting. This document continues to own the language/compiler and external API contracts; a naming convention never overrides ISO C, JLS, JVMS, JNI, Servlet, or platform requirements.
 
 ### 7.2. 自動產生碼與產物驗證
 

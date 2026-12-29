@@ -16,7 +16,7 @@ JVM／Java Servlet 容器
 
 ```
 .
-├── WORKING_RULES.md
+├── WORKING_RULES
 ├── README.md
 ├── .gitmodules
 ├── conf/
@@ -38,7 +38,7 @@ Nginx 與 Apache Tomcat 不直接複製進 Ckarta repository，而是以 Git sub
 
 所有新工作階段依序閱讀：
 
-1. `WORKING_RULES.md` — 純文字全域工作準則。
+1. `WORKING_RULES` — 純文字全域工作準則。
 2. `docs/WORK_PROMPT.txt` — 工作狀態回復、執行與交接程序。
 3. `docs/DOCUMENT_MAP.md` — 全部文件的唯一職責、權威邊界與任務路由。
 4. `docs/WORK_STATE.md` — 目前可核實的工程狀態、驗證閘門與下一步。
@@ -48,6 +48,8 @@ Nginx 與 Apache Tomcat 不直接複製進 Ckarta repository，而是以 Git sub
 ## 文件架構
 
 - `docs/rules/`：從 WORKING_RULES 拆出的完整專題規則，依文件治理、專案契約、runtime engineering、evidence/verification 分冊。
+- `docs/MARKDOWN_LATEX_RULES.txt`：GitHub Markdown／LaTeX 文件撰寫與 parser safety 規範。
+- `docs/NAMING_CONVENTIONS.txt`：Ckarta C／Java／JNI、測試與文件命名規範。
 - `docs/*`：架構、C/Java/JNI/HTTP/Servlet contracts、upstream research、platform research 與驗證計畫；每份文件的唯一 owner 和用途見 DOCUMENT_MAP。
 - `docs/WORK_LOG.md`：append-only 工作歷史。
 - `docs/LAST_WORK_REPORT.md`：最近一輪完整交接，每輪覆寫。

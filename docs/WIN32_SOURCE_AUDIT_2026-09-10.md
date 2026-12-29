@@ -4,7 +4,7 @@
 
 ## 1. 稽核範圍
 
-本次以 `WORKING_RULES.md`、`docs/WORK_STATE.md`、`docs/EVENT_BACKEND.md`、`docs/WIN32_LINUX_PLATFORM_RESEARCH.md`、`docs/HOT_PATH_REVIEW.md`、`docs/JNI_COST_MODEL.md` 為基礎，檢查 native C 的 platform／socket／event／connection／HTTP input/output／completion notification 邊界，並交叉核對固定 Nginx 1.30.4、Tomcat 11.0.25、Linux epoll／socket 語意、Microsoft UCRT/Winsock 與 libuv 的現行 source/documentation。
+本次以 `WORKING_RULES`、`docs/WORK_STATE.md`、`docs/EVENT_BACKEND.md`、`docs/WIN32_LINUX_PLATFORM_RESEARCH.md`、`docs/HOT_PATH_REVIEW.md`、`docs/JNI_COST_MODEL.md` 為基礎，檢查 native C 的 platform／socket／event／connection／HTTP input/output／completion notification 邊界，並交叉核對固定 Nginx 1.30.4、Tomcat 11.0.25、Linux epoll／socket 語意、Microsoft UCRT/Winsock 與 libuv 的現行 source/documentation。
 
 ## 2. 已確認的不一致與修正
 

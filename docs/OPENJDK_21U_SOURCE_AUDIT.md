@@ -189,4 +189,4 @@ https://doi.org/10.1016/S0140-3664(02)00221-9
 - p50、p95、p99。
 - cancellation／client disconnect／shutdown case。
 
-這樣可以把「architecture evidence（架構證據）」與「performance evidence（效能證據）」完全分離，符合 Ckarta 的 WORKING_RULES.md 證據層級要求。 
+這樣可以把「architecture evidence（架構證據）」與「performance evidence（效能證據）」完全分離，符合 Ckarta 的 WORKING_RULES 證據層級要求。 

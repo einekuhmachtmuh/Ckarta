@@ -37,3 +37,8 @@ HANDOFF
 2. Append concise dated facts and verification limits to WORK_LOG; do not copy full specialist analysis.
 3. Replace LAST_WORK_REPORT with the current scope, baseline, actual changes, checks performed/not performed, and next actionable step.
 4. Ensure the next session can recover from repository files and live Git state alone. Never rely on unpersisted conversation context.
+
+
+USER-FACING RESPONSE
+1. Keep conversation replies concise: report the outcome, verified checks, blockers, and any action required from the user. Put detailed analysis, design rationale, audit evidence, and handoff information in their canonical repository documents instead of repeating them in chat.
+2. On UCRT64-dev, the user performs local MSYS2 UCRT64/Windows verification. Whenever a change needs that verification, give a short plain-language description of what to run or check and identify only the external files/versions actually required (for example, the Jakarta Servlet 6.1 API JAR if the build does not fetch it). Never imply that a user-side test has passed before its result is supplied.

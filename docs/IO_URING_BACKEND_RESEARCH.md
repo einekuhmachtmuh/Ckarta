@@ -1,4 +1,6 @@
-# Ckarta Linux io_uring Backend Research
+# Historical Research: Linux io_uring Backend
+
+> Linux-only historical research. io_uring is not a UCRT64 product requirement, fallback, or acceptance criterion. UCRT64 uses native Winsock overlapped I/O and IOCP.
 
 ## 1. Research scope
 

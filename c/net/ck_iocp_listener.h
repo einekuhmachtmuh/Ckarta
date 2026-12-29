@@ -49,6 +49,9 @@ int ck_net_listener_open(ck_net_runtime_t *runtime,
 		int backlog);
 int ck_net_listener_get_local_address(ck_net_listener_t *listener,
 		SOCKADDR_IN *address);
+/* unclosed_accept_socket must be non-NULL; on synchronous submission failure,
+ * it receives an accept SOCKET only if the cleanup closesocket itself fails.
+ * The caller must then retry cleanup with ck_net_socket_close(). */
 int ck_net_listener_post_accept(ck_net_listener_t *listener,
 		SOCKET *unclosed_accept_socket);
 int ck_net_listener_close(ck_net_listener_t *listener);

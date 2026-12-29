@@ -50,6 +50,9 @@ typedef struct ck_net_iocp_completion
  * Winsock calls return WSAGetLastError() values; Win32 calls return
  * GetLastError() values. The caller must preserve that error domain.
  */
+/* Runtime init/destroy must be externally serialized against every other
+ * runtime/listener call. Destroy also requires all non-AcceptEx I/O initiated
+ * by the caller to have completed; this slice tracks AcceptEx operations only. */
 int ck_net_runtime_init(ck_net_runtime_t *runtime);
 int ck_net_runtime_destroy(ck_net_runtime_t *runtime);
 
@@ -66,6 +69,8 @@ int ck_net_listener_get_local_address(ck_net_listener_t *listener,
 int ck_net_listener_post_accept(ck_net_listener_t *listener,
 		SOCKET *unclosed_accept_socket);
 int ck_net_listener_close(ck_net_listener_t *listener);
+/* Destroy only after close, zero pending accepts, and external API-call
+ * quiescence; close itself is serialized with post/retire by the listener lock. */
 int ck_net_listener_destroy(ck_net_listener_t *listener);
 
 /*
@@ -86,7 +91,9 @@ int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
 int ck_net_accept_retire(ck_net_accept_operation_t *operation,
 		DWORD completion_error, SOCKET *accepted_socket);
 
-/* Close a successfully accepted socket and update runtime ownership. */
+/* Close an accepted socket and update runtime ownership. The caller must
+ * serialize this against all other calls on that SOCKET and retire any
+ * non-AcceptEx I/O first; this slice does not count WSARecv/WSASend operations. */
 int ck_net_socket_close(ck_net_runtime_t *runtime, SOCKET *socket_value);
 
 #endif

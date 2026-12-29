@@ -49,7 +49,8 @@ int ck_net_listener_open(ck_net_runtime_t *runtime,
 		int backlog);
 int ck_net_listener_get_local_address(ck_net_listener_t *listener,
 		SOCKADDR_IN *address);
-int ck_net_listener_post_accept(ck_net_listener_t *listener);
+int ck_net_listener_post_accept(ck_net_listener_t *listener,
+		SOCKET *unclosed_accept_socket);
 int ck_net_listener_close(ck_net_listener_t *listener);
 int ck_net_listener_destroy(ck_net_listener_t *listener);
 

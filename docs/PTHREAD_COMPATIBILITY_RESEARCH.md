@@ -160,7 +160,7 @@ https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/j
 
 ### 6.1 保留 pthread 為可替換的 platform facility；current tree 確實有使用
 
-截至本次檢查的 main HEAD `af29b873c567456f500481c6bcd5c8109178d232`，不能再說 Ckarta main tree 沒有 `pthread_*` API 使用：
+截至 UCRT64-dev 的 source baseline（該 source snapshot 的 main ancestor 為 `af29b873c567456f500481c6bcd5c8109178d232`），Ckarta tree 確實有 `pthread_*` API 使用，不能再採用「main tree 沒有 pthread API」的舊結論：
 
 - `c/connection/ck_connection_registry.h` include `<pthread.h>`，並在 registry 結構中嵌入 `pthread_mutex_t`。
 - `c/connection/ck_connection_registry.c` 使用 `pthread_mutex_init`、`pthread_mutex_lock`、`pthread_mutex_unlock` 與 `pthread_mutex_destroy` 保護 registry entry lifetime。
@@ -169,7 +169,7 @@ https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/j
 
 以上是 source/build configuration fact，不足以證明任何特定 Windows executable 最後一定動態依賴 `libwinpthread-1.dll`。實際 runtime dependency 必須在目標 UCRT64 toolchain 建置後，針對每個要交付的 PE binary 檢查 import table；test-only executable 與產品 runtime executable 必須分開記錄。本次尚未執行 UCRT64 build、link map 或 PE import audit。
 
-因此不能機械式移除 `-pthread`，也不能把它當成所有 C source 都必須直接呼叫 pthread API 的證據。若 UCRT64 runtime dependency audit 證實需要避免動態載入 winpthreads，應先依 `docs/THREAD_MODEL.md` 保留 mutex/thread lifecycle semantics，再比較窄化的 Ckarta-owned synchronization boundary 與 Win32 native synchronization implementation；不得在未核對 ownership、publication、shutdown 與 race tests 前直接替換 primitive。pthread/winpthreads 仍是可替換的 platform/toolchain facility，不是 Ckarta worker architecture invariant。
+因此不能機械式移除 Linux build 的 `-pthread`，也不能把它當成所有 C source 都必須直接呼叫 pthread API 的證據。Windows UCRT64 不預設沿用 Linux `-pthread` flags；目前 tree 的 pthread mutex use 必須在 Windows port 中收斂到 Ckarta-owned synchronization API，再由 Linux backend 使用 pthread primitive、Windows backend 使用經核對的 Win32 primitive。只有在語意或移植成本有充分理由且 PE dependency audit 可接受時，才核准 winpthreads compatibility runtime。不得在未核對 ownership、publication、shutdown 與 race tests 前直接替換 primitive。pthread/winpthreads 仍是可替換的 platform/toolchain facility，不是 Ckarta worker architecture invariant。
 
 ### 6.2 應禁止的是「未經模型化的 pthread 使用」
 
@@ -215,3 +215,17 @@ mutex 不是錯誤，也不是禁止使用；但 connection hot path 應先採 w
 前一輪審查發現的明確工程問題仍然優先：HTTP/connection/output 層直接使用 POSIX socket API，尚未完全收斂到 platform socket backend。完成 socket abstraction 後，才進入 `ServletInputStream.BodySource` 與 production native request-body owner 的正式整合。
 
 本文件不把上述下一步視為已完成狀態；驗證狀態仍由 `docs/WORK_STATE.md` 與 Git/CI 決定。
+
+
+### 6.5 UCRT64 的 native synchronization 決策方向
+
+Windows UCRT64 目標優先使用 Win32 synchronization APIs，而不是為了讓現有 \`pthread_mutex_t\` 原樣編譯就把 winpthreads 引入產品 runtime。此為 target design policy，尚不是已完成的 source migration 或 runtime dependency result。
+
+- 先將 Ckarta 使用的 mutex/thread lifecycle 封裝成狹窄的 Ckarta-owned API；portable callers 不應直接持有 pthread 或 Windows native object。
+- Linux backend 保留 pthread/NPTL implementation；Windows backend 依實際 lock semantics 選擇 \`SRWLOCK\`、\`CRITICAL_SECTION\` 或其他 documented Win32 primitive。
+- SRW lock 不可遞迴；選擇前必須檢查所有 lock/unlock call paths、nested acquisition、destruction 與 wait assumptions。不能證明語意可接受時不得直接使用。
+- 若 worker thread routine 使用 CRT，應依 Microsoft guidance 評估 \`_beginthreadex\`；完整保留 start argument lifetime、thread handle ownership、wait/join、CRT teardown 與 shutdown ordering。
+- Race tests 必須在 Linux backend 與 native Windows backend 分別驗證同一 Ckarta synchronization contract。
+- Release PE 是否仍需 \`libwinpthread-1.dll\`，只能由實際 product executable 的 import/delay-import 與 clean Windows runtime test 決定；GCC package 依賴 winpthreads 不等於每個產品 executable 都動態載入該 DLL。
+
+Windows native implementation 不得使用 undocumented NT thread/synchronization API。官方 references 與 build acceptance 由 \`docs/WIN32_LINUX_PLATFORM_RESEARCH.md\`、\`docs/BUILD_SYSTEM.md\` 維護。

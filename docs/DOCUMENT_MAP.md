@@ -115,6 +115,7 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 | HTTP parser, request input/body, output | HTTP_FRAMING_POLICY, HTTP_CONNECTION_READER, SERVLET_INPUT_STREAM_MODEL, HTTP_RESPONSE_STATE, HTTP_OUTPUT_WRITER |
 | Linux event backend/io_uring | EVENT_BACKEND, IO_URING_BACKEND_RESEARCH, WORK_STATE |
 | Win32/Linux portability | WIN32_LINUX_PLATFORM_RESEARCH, WIN32_SOURCE_AUDIT_2026-09-10, EVENT_BACKEND, platform source |
+| Build script, profiles, release compile-out, UCRT64 toolchain/JNI/runtime dependencies | BUILD_SYSTEM, PROJECT_CONTRACTS, WIN32_LINUX_PLATFORM_RESEARCH, THREAD_MODEL, PTHREAD_COMPATIBILITY_RESEARCH |
 | Servlet behavior/compatibility | Servlet 6.1 specification/API first; SERVLET_INPUT_STREAM_MODEL, SERVLET_6_1_CRITIQUE, TOMCAT_SERVLET_USER_COMPATIBILITY, TCK_INTEGRATION_PLAN |
 | CGI/FastCGI/external gateway | CGI_FASTCGI_RESEARCH, GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH, MODULE_ARCHITECTURE_RESEARCH |
 | Source comparison/upstream implementation | REFERENCE_SOURCES, FUNCTION_TRACE, HOT_PATH_REVIEW, relevant upstream source pinned to its actual commit |
@@ -139,3 +140,10 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 
 Before adding or moving any document, identify the existing owner and check for duplicate content. Update this map and all affected cross-references in the same change. Prefer editing an existing owner over adding a new file. Do not create date-based duplicate specialist documents; date-based reports belong in WORK_LOG or historical audit files.
 
+
+
+## 11. Build system and toolchain
+
+| Document | Sole responsibility |
+|---|---|
+| \`docs/BUILD_SYSTEM.md\` | Public build entry point, \`debug/release/clean\` profiles, C/Java compile-time instrumentation/test exclusion, MSYS2 UCRT64 toolchain, JDK/JNI link/load, runtime dependency isolation, packaging and build verification. |

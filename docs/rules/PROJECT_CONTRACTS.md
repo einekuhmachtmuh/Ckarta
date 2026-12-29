@@ -44,6 +44,8 @@ JNI 語意以對應 JDK/JNI Specification 為準。任何 `JNIEnv*`、reference�
 
 GCC 版本升級時不得因此自動升級 C language baseline。C23（ISO/IEC 9899:2024）可以另行研究與評估，但在有明確 architecture／portability decision、相應 compiler/CI coverage 與 migration evidence 前，不得把 C23 作為現行 baseline。
 
+Windows target 的 primary compiler contract 是 MSYS2 UCRT64 MinGW-w64 GCC（x86_64 Windows target + UCRT），仍採 ISO C11 language baseline。Linux 的 `-pthread`、JNI `include/linux`、ELF rpath 與 Linux library search path 不得無條件套用至 Windows。Windows target、CRT、JNI header/library layout 與 linker arguments 由 `docs/BUILD_SYSTEM.md` 定義及驗證；不得由 shell name 或人工 `-D` 猜測。
+
 任何 GCC extension、POSIX、Linux UAPI、Windows API、JNI 或其他非 ISO C facility，必須視為額外 platform/API contract；portable core 不得假裝它們屬於 ISO C11。
 
 C code MUST NOT rely on undefined behavior。特別必須檢查 signed overflow、invalid shift、out-of-bounds access/pointer arithmetic、invalid dereference、misalignment、uninitialized value、invalid function pointer call、object lifetime violation 與 data race。
@@ -68,6 +70,8 @@ Ckarta source naming and formatting conventions are owned by `docs/NAMING_CONVEN
 
 平台特定 documented API 必須集中在明確 platform backend；portable core 不得散落 platform-specific conditionals。
 
+Windows native backend 預設優先 documented Win32/Winsock API；UCRT64 僅指定 GCC/MinGW-w64 與 UCRT toolchain，不授權以 MSYS/POSIX compatibility runtime 取代 Windows native contract。Winsock `SOCKET`、generic `HANDLE`、Win32 error、Winsock error 與 C runtime errno 必須維持各自型別/namespace，並在 platform boundary 轉成 Ckarta-owned outcome。
+
 新增/修改 platform API 呼叫時，必須核對對應版本官方文件、標頭/UAPI、完整參數與回傳契約、錯誤語意、descriptor/handle/OVERLAPPED ownership、lifetime、cancel、timeout 與 shutdown。
 
 Linux 優先使用 libc 或正式 system-call wrapper；Windows 優先使用 documented Win32/Winsock API。不得以 hard-coded raw syscall number、未文件化 NT Native API 或不穩定 internal kernel interface 作一般 runtime ABI。
@@ -87,3 +91,10 @@ Nginx/Tomcat 是 reference implementations，不是 Servlet/HTTP/C language auth
 `third_party` submodule 預設唯讀。若 upstream source 確實需要 patch，必須保存原因、upstream revision、可重現 patch、license/copyright impact 與驗證測試。
 
 研究不得以「某行看起來相似」直接推導 semantic equivalence；必須檢查上下游資料流、state transition、ownership、error semantics 與 observable behavior。
+
+
+## 20. Build profiles 與產物邊界
+
+\`docs/BUILD_SYSTEM.md\` 是 \`scripts/build.sh\`、\`debug/release/clean\` profiles、C/Java compile-time instrumentation/test exclusion、UCRT64 toolchain、JDK/JNI link/load、runtime dependency isolation 與 build verification 的唯一規格 owner。
+
+任何 build change 都必須維持 ISO C11/JLS/JVMS/JNI contract；debug/metrics/test code 的 release exclusion 必須在 C preprocessing 或 Java source-generation/source-selection 階段完成，不能只靠 runtime flag 或 optimizer dead-code elimination。MSYS2 build tools 不得成為產品 runtime dependencies。

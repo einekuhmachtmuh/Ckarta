@@ -124,13 +124,11 @@ https://www.usenix.org/legacy/publications/library/proceedings/usenix-nt97/usage
 
 ## 14. 編譯配置策略
 
-Linux + GCC／Clang：依 target toolchain 的預定義平台 macro。
-Windows + MSVC：使用 _WIN32。
-Windows + MinGW：依 target compiler 的 Windows predefined macro。
+Linux + GCC／Clang 與 Windows + MinGW-w64 GCC 都依 target compiler predefined platform macros；MSVC 亦以 \`_WIN32\` 判斷 Windows。Windows target architecture、CRT 與 compiler target triple 必須由 build system 驗證，不能只看 shell 名稱。
 
-Ckarta-owned platform macros 只在單一 platform header 正規化。其他 source files 不直接依賴 compiler-specific OS macro。
+Ckarta-owned platform macros 只在單一 platform header 正規化。其他 source files 不直接依賴 compiler-specific OS macro；source 不得要求使用者任意用 \`-DCKARTA_WINDOWS\` 或 \`-DCKARTA_LINUX\` 偽造 platform。
 
-build system 應負責 compiler、SDK、架構、feature probe 與第三方依賴；source code 不應依賴大量使用者手工 -D。
+UCRT64 是本專案選定的 Windows GCC toolchain environment：x86_64 MinGW-w64 GCC + UCRT。Build profile、\`scripts/build.sh\`、debug/release source selection 與 runtime dependency gates 由 \`docs/BUILD_SYSTEM.md\` 唯一維護。
 
 ## 15. 安全與工作準則一致性
 
@@ -296,3 +294,61 @@ https://www.usenix.org/conference/2001-usenix-annual-technical-conference/high-p
 6. `-pthread` 僅是目前 Linux/GCC CI build contract；Windows future build contract 應依實際 toolchain 分開定義，不得假設 MSVC 存在同義編譯選項。
 7. 不修改 `WORKING_RULES` 建立大量 POSIX-specific rules。現有守則已要求 OS API 集中於 platform layer、portable core 與 platform contract 分離、documented API／UAPI、ownership／lifecycle／error 檢查及 benchmark 驗證；新增大批 pthread 規則會過度具體化。研究結論由本文件與 `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` 保存。
 8. Windows IOCP backend 仍未實作；本研究不構成 Windows CI 或 Windows runtime verified gate。
+
+
+## 26. MSYS2 UCRT64：build environment 與 target runtime 必須分離
+
+MSYS2 官方將 UCRT64 定義為 \`/ucrt64\` prefix、GCC、x86_64、UCRT environment；其 shell PATH 同時包含 \`/ucrt64/bin\` 與 \`/usr/bin\`。因此「在 UCRT64 terminal」不代表所有被呼叫工具都是 UCRT64 native tool，也不代表最終 PE 不依賴 MSYS runtime。
+
+Ckarta 的環境分工固定為：
+
+- Build host environment：MSYS2 UCRT64 shell，提供 Bash、path conversion、package manager 與 build utilities。
+- Native compiler/toolchain：\`/ucrt64/bin\` 的 MinGW-w64 GCC/binutils；target 是 x86_64 Windows PE + UCRT。
+- Runtime OS：Windows；產品不得啟動 MSYS2 Bash、依賴 MSYS filesystem semantics 或要求 MSYS2 runtime。
+- JVM runtime：Windows OpenJDK/JDK 21 的 JVM DLL 及其明確部署依賴；這是產品 Java runtime dependency，不屬 MSYS2 dependency。
+
+UCRT64 preflight 必須同時檢查 \`MSYSTEM\`、\`MINGW_PREFIX\`、compiler real path、\`gcc -dumpmachine\` 與 JDK layout。只檢查 shell name、PATH prefix 或 \`MSYSTEM\` 都不足以建立 toolchain proof。
+
+MSYS2 的官方 package/environment 文件會隨時間更新；實際安裝包與版本由 build log/CI manifest 保存，不得把本文寫成永不變動的 package pin。
+
+## 27. Windows API 優先序與 native backend
+
+UCRT64 不改變 Windows runtime backend 的 API 原則：Ckarta 優先使用 documented Win32/Winsock APIs，而非以 POSIX compatibility library 模擬 Unix ABI。呼叫點應位於 Ckarta platform-owned code；portable core 只消費 Ckarta-defined types、status 與 lifecycle contract。
+
+- Winsock socket 是 \`SOCKET\`，無效值是 \`INVALID_SOCKET\`，close 使用 \`closesocket\`；不能當作 \`int fd\` 或 generic \`HANDLE\`。
+- Winsock 初始化由 process-owned \`WSAStartup\`/cleanup lifecycle 管理；Winsock operation error 緊接由該 thread 的 \`WSAGetLastError\` 取得，不能從 \`errno\` 讀取。
+- Generic Win32 object 使用 \`HANDLE\` 與對應 close API；socket 與 file/thread/event/IOCP handle 不得混用 close routine。
+- Overlapped I/O 必須保留 \`OVERLAPPED\`、buffer、operation identity 與 connection owner，直到成功、失敗或 cancellation 的 final completion 已被處理；socket close 不等於 operation memory 可以立即回收。
+- IOCP 使用 \`CreateIoCompletionPort\` 關聯支援 overlapped I/O 的 endpoint，以 \`GetQueuedCompletionStatus(Ex)\` 取 completion；application-owned wake/completion record 可由 \`PostQueuedCompletionStatus\` 發送。這不等於 epoll readiness。
+- C worker 若 thread routine 使用 CRT，應依 Microsoft guidance 評估 \`_beginthreadex\`；thread handle 的 wait/close 與 cooperative shutdown 由 owner 管理，不使用強制終止 thread 作正常流程。
+- Single-process synchronization 應在核對現有 lock semantics 後選 \`SRWLOCK\`、\`CRITICAL_SECTION\`、\`CONDITION_VARIABLE\` 等 documented primitives；不能假設它們與 pthread mutex/condition variable 的 recursion、fairness、wake-up 或 ownership semantics 完全等價。
+- Windows filesystem path backend 將已驗證的 UTF-8 internal path 轉換為 UTF-16，再使用 \`CreateFileW\` 等 W APIs；不以 ANSI A APIs 作 fallback。
+- Win32 error（\`GetLastError\`）、Winsock error（\`WSAGetLastError\`）、C runtime errno 與 Ckarta semantic status 是不同 namespace；platform layer 保存 native diagnostic 並轉成上層 Ckarta-owned outcome。
+
+上述為目標 backend contract，不代表 Windows implementation 已存在。Socket handle migration 與 IOCP/completion backend 仍須依 \`docs/WORK_STATE.md\` gate 完整實作。
+
+## 28. UCRT、MinGW runtime 與 MSYS runtime 的部署差異
+
+1. **UCRT**：Microsoft Windows runtime component。MSYS2 文件說明其支援 Windows 10+ / Windows Server 2016+；舊版 Windows 需依 Microsoft UCRT deployment/update policy。
+2. **MinGW-w64 support runtime**：例如 import audit 實際發現的 GCC runtime 或 winpthreads DLL。是否被產品引用，以 PE import/delay-import 與 runtime-load audit 為準；若為必要 dependency，必須隨產品部署或以明確 installation contract 提供。不得只從 GCC package dependencies 推論每個 executable 的 imports。
+3. **MSYS2 POSIX compatibility runtime**：MSYS shell/core tool 使用的 \`msys-2.0.dll\`。Ckarta product 不得依賴或部署它；Cygwin \`cygwin1.dll\` 同樣不屬產品 runtime。
+
+不得將不同 CRT build 的 object/static library 任意混合；跨 DLL 邊界傳遞或釋放 CRT-owned memory/stream object 必須有明確且可驗證的 allocator/ownership ABI。UCRT 與 MSVCRT 的差異不能由相同 C function name 掩蓋。
+
+Runtime independence 必須在沒有 MSYS2 installation、沒有 MSYS2 path 的 Windows environment 驗證；只在 UCRT64 shell 中成功啟動不能通過此 gate。完整 dependency classification 與 acceptance 由 \`docs/BUILD_SYSTEM.md\` 維護。
+
+## 29. Platform/build references
+
+- MSYS2 Environments：https://www.msys2.org/docs/environments/
+- MSYS2 Filesystem Paths：https://www.msys2.org/docs/filesystem-paths/
+- MSYS2 Supported Windows Versions and Hardware：https://www.msys2.org/docs/windows_support/
+- MSYS2 versus Cygwin：https://www.msys2.org/wiki/How-does-MSYS2-differ-from-Cygwin/
+- Microsoft Universal CRT deployment：https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment
+- Microsoft Winsock \`WSAStartup\`：https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsastartup
+- Microsoft Winsock \`WSAGetLastError\`：https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsagetlasterror
+- Microsoft \`CreateIoCompletionPort\`：https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport
+- Microsoft \`GetQueuedCompletionStatus\`：https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
+- Microsoft Creating Threads：https://learn.microsoft.com/en-us/windows/win32/procthread/creating-threads
+- Microsoft SRW locks：https://learn.microsoft.com/en-us/windows/win32/sync/slim-reader-writer--srw--locks
+- Microsoft Critical Section Objects：https://learn.microsoft.com/en-us/windows/win32/sync/critical-section-objects
+- Microsoft Condition Variables：https://learn.microsoft.com/en-us/windows/win32/sync/condition-variables

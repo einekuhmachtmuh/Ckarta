@@ -34,47 +34,24 @@ JVM／Java Servlet 容器
 
 Nginx 與 Apache Tomcat 不直接複製進 Ckarta repository，而是以 Git submodule 固定 upstream commit。
 
-## 文件
+## 工作入口
 
-- WORKING_RULES.md：工程、命名、驗證、安全、工作成果持久化、自我衝突處理、規則衝突處理與自動化基準。
-- docs/ARCHITECTURE.md：C/Java 邊界、資料流、並行模型、C 化決策與補充需求。
-- docs/HOT_PATH_REVIEW.md：Nginx／Tomcat hot path（熱路徑）與 whole path（完整路徑）基線。
-- docs/FUNCTION_TRACE.md：固定版本的逐函式 hot path 追蹤。
-- docs/EVENT_BACKEND.md：Linux `epoll` 原生事件後端的 ownership、cookie、thread 與驗證契約。
-- docs/CKARTA_FUNCTION_FLOW.md：Ckarta 自有函式呼叫流程、函式契約、ownership、error 與 lifecycle 實作規約。
-- docs/CONNECTION_OWNERSHIP.md：C 連線、Request、AsyncContext 與 JNI 所有權基線。
-- docs/DESIGN_DECISIONS.md：架構決策與證據矩陣。
-- docs/ENTRYPOINT_DESIGN.md：C main 入口與 JVM 啟動模型。
-- docs/STARTUP_CONFIGURATION_RESEARCH.md：Apache HTTP Server、Nginx、Tomcat 與 Ckarta 啟動配置／驗證／reload 架構研究。
-- docs/STARTUP_STATE_MACHINE.md：C main、JVM、Java container、network runtime 的啟動／停止狀態機。
-- docs/HTTP_FRAMING_POLICY.md：HTTP/1.1 framing（訊息框架）權威解析政策與目前 executable parser/decode boundary。
-- docs/HTTP_CONNECTION_READER.md：connection-owned HTTP input buffer、non-blocking read consumer、body sink、pipeline、request recycle、registry pin 與 bounded dispatch 契約。
-- docs/HTTP_RESPONSE_STATE.md：native HTTP response transaction state、ownership、Content-Length completion invariant 與 response lifecycle。
-- docs/HTTP_OUTPUT_WRITER.md：bounded non-blocking response output、partial write、EPOLLOUT continuation、ownership 與 fairness 契約。
-- docs/CONCURRENCY_MODEL.md：C 事件並行與 Java Servlet 執行模型。
-- docs/EXCEPTION_HANDLING_RESEARCH.md：C/Java/JNI 例外、錯誤傳播、恢復、資訊洩漏與 exactly-once terminal outcome 的唯一權威研究。
-- docs/ERROR_STATE_MATRIX.md：error category × request lifecycle × owner × HTTP outcome 的形式化矩陣與 `ck_error_t` 邊界。
-- docs/WIN32_LINUX_PLATFORM_RESEARCH.md：Win32／Linux 平台層與 OS-native backend 研究。
-- docs/COMPLETION_NOTIFICATION_RESEARCH.md：Linux eventfd/epoll 與 Windows IOCP completion notification 候選。
-- docs/THREAD_MODEL.md：C worker、JVM bootstrap、JNI bridge 與 direct-attach 候選的 thread model（執行緒模型）研究基線。
-- docs/THREAD_BENCHMARK_PLAN.md：direct attach／JNI bridge／bridge pool 的可重現比較計畫。
-- docs/GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH.md：CGI／FastCGI／Tomcat Servlet／CGIServlet／OpenJDK HotSpot／Ckarta JNI 邊界研究。
-- docs/OPENJDK_21U_SOURCE_AUDIT.md：固定 JDK 21u tags 的 HotSpot source audit，核對 21.0.8 與 21.0.11 對 JNI 研究結論的實際影響。
-- docs/SERVLET_6_1_CRITIQUE.md：Servlet 6.1、Nginx、Tomcat 與 Web server 理論的中立技術批判及 Ckarta 相容性策略。
-- docs/CGI_FASTCGI_RESEARCH.md：CGI/1.1、FastCGI、PHP-FPM、Tomcat CGIServlet 與外部程式閘道可行性研究。
-- docs/WEB_SERVER_THEORY_SERVLET_NGINX.md：Jakarta Servlet 6.1、Nginx、Tomcat 與 Web server 排隊／並行理論的架構比較。
-- docs/CANCELLATION_MODEL.md：連線、Servlet 非同步與 JNI 取消語意。
-- docs/JNI_ABI.md：JNI 邊界與所有權門檻。
-- docs/REQUEST_HANDOFF.md：canonical HTTP request → JNI → Java NativeRequest handoff 契約。
-- docs/JNI_COST_MODEL.md：OpenJDK 21 JNI 跨語言成本模型與 C struct → Java object 策略。
-- docs/SECURITY_BASELINE.md：安全模型與驗證門檻。
-- docs/TCK_INTEGRATION_PLAN.md：Jakarta Servlet 6.1 TCK 驗證計畫。
-- docs/REFERENCE_SOURCES.md：參考原始碼版本、commit、授權與研究規則。
-- docs/WORKING_TREE.md：實際 repository 工作樹規劃。
-- docs/IO_URING_BACKEND_RESEARCH.md：Linux io_uring backend 可行性、kernel capability ladder、direct syscall/no-liburing 與 fallback 策略。
-- docs/WORK_STATE.md：跨對話可接手的工程現況、已驗證事項與下一個工程閘門。
+所有新工作階段依序閱讀：
 
-`bench/jni/` 是獨立 JNI/thread microbenchmark（微基準測試）資產，不代表正式 Ckarta runtime 已實作。
+1. `WORKING_RULES.md` — 純文字全域工作準則。
+2. `docs/WORK_PROMPT.txt` — 工作狀態回復、執行與交接程序。
+3. `docs/DOCUMENT_MAP.md` — 全部文件的唯一職責、權威邊界與任務路由。
+4. `docs/WORK_STATE.md` — 目前可核實的工程狀態、驗證閘門與下一步。
+
+依 DOCUMENT_MAP 選讀專題文件；不要無差別重讀所有長篇研究。
+
+## 文件架構
+
+- `docs/rules/`：從 WORKING_RULES 拆出的完整專題規則，依文件治理、專案契約、runtime engineering、evidence/verification 分冊。
+- `docs/*`：架構、C/Java/JNI/HTTP/Servlet contracts、upstream research、platform research 與驗證計畫；每份文件的唯一 owner 和用途見 DOCUMENT_MAP。
+- `docs/WORK_LOG.md`：append-only 工作歷史。
+- `docs/LAST_WORK_REPORT.md`：最近一輪完整交接，每輪覆寫。
+- `docs/WORK_STATE.md`：唯一目前狀態來源；不以 WORK_LOG 或 LAST_WORK_REPORT 取代。
 
 ## 參考原始碼版本
 

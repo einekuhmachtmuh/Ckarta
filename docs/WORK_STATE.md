@@ -273,19 +273,22 @@ UCRT64-dev (active)
 
 ## 10. 下一個工程閘門
 
-1. 先以目前最新 `main` HEAD 的 GitHub Actions `make test` 確認既有 Linux baseline；不得因本 branch 的 docs-only commit 改寫 main 的 gate。
-2. 在 UCRT64-dev 內實作 `scripts/build.sh` 三模式與可重現 build/source manifests；保留 Linux CI 可回歸。Release C/Java compile-out 必須由 preprocessor/generated-source/source-list 與 artifact audit 驗證。
-3. 執行完整 source-level socket portability rescan，完成 Ckarta-owned socket handle contract：listener、event registration boundary、connection、registry、HTTP reader、output writer、invalid handle、I/O result/error、close semantics 與 Linux integration tests；不得做半套 migration。
-4. Socket handle migration 後，獨立實作 Windows IOCP/completion notification backend，明確區分 Linux eventfd/epoll readiness 與 Windows IOCP completion packet，並驗證 OVERLAPPED lifetime/cancel/late completion。
-5. 建立 Ckarta-owned thread/synchronization boundary；Windows backend 優先 documented Win32 thread/synchronization APIs，除非有明確 evidence 決定使用 winpthreads。保留現有 race/lifetime/shutdown tests。
-6. 驗證 Windows JDK 21 JNI header/import/link/load contract；`jvm.dll` 及其 runtime dependencies 必須符合安全 DLL search 與 deployment policy。
-7. 建立 UCRT64 Windows CI，檢查 debug/release/clean、loopback socket、IOCP、thread race、JNI bootstrap、shutdown/failure paths；產物做 PE import/delay-import 與 runtime dependency audit。
-8. 在無 MSYS2 安裝、無 MSYS2 PATH 的 clean Windows environment 測試 release product；JDK runtime 依明確部署策略提供。
-9. 完成上述 platform boundary 後，才進 `CkartaServletInputStream.BodySource` → production native request-body owner 整合。
-5. 接合 request body lifetime 與 AsyncContext / connection terminal arbitration，並為 cancellation race、late completion、owner teardown 建立測試。
-6. 建立 Linux io_uring completion backend prototype，第一階段使用 one-shot ACCEPT/RECV/SEND 與 direct syscalls；與 epoll 保持可切換。
-7. 建立 epoll vs io_uring identical-workload benchmark，再決定預設 backend與最低支援 kernel。
-8. 之後才進正式 Servlet container routing、TCK、sanitizer/fuzz、TLS 與 end-to-end benchmark。
+UCRT64-dev is intentionally separate from main: main's commit `06ac80ad9ca6291670c189ecb336faafdbad6e4c` reverted the UCRT64 preflight from main, while this branch preserves that work. Do not merge that rollback into this branch as routine synchronization. Recheck live Git refs and CI at each new session.
+
+1. **Linux baseline — BLOCKED until verified.** The latest `main` HEAD's GitHub Actions `build-smoke` job must complete successfully with `make test` before source/build implementation proceeds. At the latest review it was still queued; this is not a pass. Re-query the exact current `main` HEAD and its run before proceeding.
+2. **Build entry point.** Implement `scripts/build.sh debug|release|clean` and the deterministic Java source-generation/source-selection path in `docs/BUILD_SYSTEM.md`. Preserve Linux `make test` coverage and provide isolated debug/release outputs, manifests, and safe clean behavior.
+3. **Complete socket portability rescan and migration.** Inspect all C source, headers, callers, tests, and build inputs. Then migrate the complete Ckarta-owned socket contract in one coherent slice: handle type/invalid value, I/O result and error normalization, listener, connection, registry, HTTP reader, output writer, event registration lifetime, and Linux integration tests. Do not stop at a typedef-only change.
+4. **Windows I/O backend.** Implement documented Winsock overlapped operations and IOCP completion handling. Preserve operation, `OVERLAPPED`, buffer, connection identity, and owner lifetimes through final completion/cancellation; do not emulate epoll readiness or treat IOCP as eventfd.
+5. **Thread/synchronization boundary.** Introduce the narrow Ckarta-owned synchronization/thread contracts needed by shared code, retain the Linux implementation, and provide documented Win32 implementations. Preserve registry/race semantics, JNI attachment/detachment, and ordered shutdown.
+6. **Windows JDK/JNI.** Verify JDK 21 architecture, JNI headers, GNU linker compatibility or an explicit dynamic-loading design, trusted JVM DLL loading, transitive dependencies, and JVM lifetime with executable tests.
+7. **Windows CI.** Add a UCRT64 Windows CI gate for debug/release/clean, native tests, loopback networking, IOCP, concurrency/lifecycle, and JNI bootstrap/shutdown. Record exact compiler/JDK/OS versions.
+8. **Runtime independence.** Audit PE imports, delay imports, and dynamic loads. Test the release product on clean Windows without MSYS2 installed or on PATH; separately account for UCRT, MinGW support DLLs, and the explicitly declared JVM deployment dependency.
+9. **Production request-body integration.** Only after the platform boundary is stable, connect `CkartaServletInputStream.BodySource` to the production native request-body owner and complete AsyncContext/connection terminal and cancellation lifetime tests.
+10. **Linux io_uring.** Prototype the optional completion backend only after the Windows portability work is no longer blocking shared socket/connection contracts. Keep epoll as the baseline, use documented UAPI/direct syscalls, and compare identical workloads before changing defaults.
+11. **Remaining product gates.** Continue Servlet routing/TCK, sanitizer/fuzz, TLS, security, and end-to-end benchmark work under their canonical owners. Never promote a smoke slice to a compatibility claim.
+
+The Linux socket/event/thread sources remain useful as the executable reference backend and for regression testing. Do not delete them merely because a native Windows implementation is added; remove or replace a Linux source file only after a dependency/caller review proves it has no remaining Linux backend, shared-contract, test, or reference value.
+
 
 ## 11. Provenance policy
 
@@ -298,5 +301,4 @@ UCRT64-dev (active)
 - `WORKING_RULES` 是短篇純文字入口；原有 25 節完整規則保留於 `docs/rules/` 四份專責文件。
 - 固定啟動程序在 `docs/WORK_PROMPT.txt`；文件 owner 與路由只由 `docs/DOCUMENT_MAP.md` 維護。
 - 本狀態文件仍是唯一 current-state owner；`WORK_LOG.md` append-only，`LAST_WORK_REPORT.md` 每輪完整覆寫。
-- 本次只重構工作文件，未修改 C/Java source、tests、build、CI 或 runtime implementation；既有工程 gate 與驗證狀態不因文件整理而改變。
 - GitHub Markdown／LaTeX 的撰寫規則由 `docs/MARKDOWN_LATEX_RULES.txt` 唯一維護；C／Java／JNI、測試及文件命名由 `docs/NAMING_CONVENTIONS.txt` 唯一維護。

@@ -76,6 +76,7 @@ int main(void)
 	assert(ck_net_accept_retire(operation, completion_error,
 			&accepted_socket) != 0);
 	assert(accepted_socket == INVALID_SOCKET);
+	assert(ck_net_runtime_destroy(&runtime) == -ERROR_BUSY);
 	assert(ck_net_listener_destroy(&listener) == 0);
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 	return 0;

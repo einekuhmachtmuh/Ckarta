@@ -220,14 +220,14 @@ UCRT64 branch Windows CI is the relevant CI truth source. Linux/main Actions sta
 本文件只記錄 gate 類別，不保存歷史 run 清單：
 
 - Linux epoll + loopback TCP：legacy Linux evidence only; not UCRT64 product verification.
-- connection-owned reader/output writer：已驗證至先前 executable slice；本次 platform/socket boundary repair 須由最新 HEAD CI 重新驗證。
-- keep-alive/recycle：已驗證至目前 executable slice；本次 platform/socket boundary repair 須由最新 HEAD CI 重新驗證。
-- canonical request ABI v2：已驗證至目前 executable smoke slice；本次 HEAD 仍需完整 CI。
+- connection-owned reader/output writer：legacy Linux implementation evidence only; not UCRT64 verification.
+- keep-alive/recycle：legacy Linux implementation evidence only; Windows lifecycle remains unimplemented.
+- canonical request ABI v2：existing source-level contract; Windows JNI runtime verification remains pending.
 - Linux eventfd completion notification：legacy Linux evidence only; UCRT64 requires native IOCP completion packets.
-- transactional request body：已實作並有 native unit/integration coverage，需最新 HEAD CI 完整通過後才升級為 verified gate。
+- transactional request body：legacy Linux unit/integration evidence only; Windows integration pending.
 - io_uring probe: Linux-only research artifact; no UCRT64 product requirement.
-- ServletInputStream / ReadListener minimum semantic adapter：已實作並加入既有 Java Servlet API test gate，需最新 HEAD CI 完整通過後才升級為 verified gate。
-- UCRT64 socket/IOCP backend：未實作；current socket boundary is POSIX-only and must be replaced, not made source-compatible.
+- ServletInputStream / ReadListener minimum semantic adapter：Java source/test evidence exists; UCRT64 JNI/container integration pending.
+- UCRT64 socket/IOCP backend：未實作；current socket/event/notification boundary is POSIX-only and must be replaced, not made source-compatible.
 - production native body source integration：未完成。
 - production multi-worker completion notification：未完成。
 - AsyncContext ↔ connection cancellation：未完成。

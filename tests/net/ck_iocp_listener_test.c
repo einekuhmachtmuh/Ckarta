@@ -66,7 +66,8 @@ int main(void)
 	assert(ck_net_socket_close(&runtime, &accepted_socket) == 0);
 	close_client(&client_socket);
 
-	assert(ck_net_listener_post_accept(&listener) == 0);
+	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
+	assert(unclosed_accept_socket == INVALID_SOCKET);
 	assert(ck_net_listener_close(&listener) == 0);
 	result = ck_net_iocp_wait(&runtime, 5000, &completion_listener,
 			&operation, &bytes_transferred, &completion_error);

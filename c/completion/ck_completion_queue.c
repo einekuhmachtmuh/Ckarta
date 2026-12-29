@@ -2,42 +2,47 @@
 
 #include <string.h>
 
-static int ck_completion_queue_lock(ck_completion_queue_t *queue)
+static int ck_completion_queue_publish_locked(
+	ck_completion_queue_t *queue,
+	const ck_completion_record_t *record)
 {
-	return pthread_mutex_lock(&queue->lock);
+	DWORD error;
+
+	queue->entries[queue->tail] = *record;
+	queue->tail = (queue->tail + 1U) % CK_COMPLETION_QUEUE_CAPACITY;
+	queue->count++;
+
+	if (PostQueuedCompletionStatus(queue->completion_port, 0,
+			CK_COMPLETION_QUEUE_DATA_KEY, NULL))
+	{
+		return 0;
+	}
+
+	error = GetLastError();
+	queue->tail = (queue->tail + CK_COMPLETION_QUEUE_CAPACITY - 1U)
+			% CK_COMPLETION_QUEUE_CAPACITY;
+	queue->count--;
+	return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 }
 
 int ck_completion_queue_init(ck_completion_queue_t *queue)
 {
-	int result;
-
 	if (queue == NULL)
 	{
-		return -1;
+		return -ERROR_INVALID_PARAMETER;
 	}
 
 	memset(queue, 0, sizeof(*queue));
-	queue->notification.fd = -1;
+	InitializeCriticalSection(&queue->lock);
+	InitializeConditionVariable(&queue->not_full);
 
-	result = pthread_mutex_init(&queue->lock, NULL);
-	if (result != 0)
+	queue->completion_port = CreateIoCompletionPort(
+			INVALID_HANDLE_VALUE, NULL, 0, 0);
+	if (queue->completion_port == NULL)
 	{
-		return result;
-	}
-
-	result = pthread_cond_init(&queue->not_full, NULL);
-	if (result != 0)
-	{
-		(void)pthread_mutex_destroy(&queue->lock);
-		return result;
-	}
-
-	result = ck_completion_notification_init(&queue->notification);
-	if (result != 0)
-	{
-		(void)pthread_cond_destroy(&queue->not_full);
-		(void)pthread_mutex_destroy(&queue->lock);
-		return result;
+		DWORD error = GetLastError();
+		DeleteCriticalSection(&queue->lock);
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
 
 	queue->initialized = 1;
@@ -45,195 +50,178 @@ int ck_completion_queue_init(ck_completion_queue_t *queue)
 }
 
 int ck_completion_queue_push(ck_completion_queue_t *queue,
-		const ck_completion_record_t *record)
+	const ck_completion_record_t *record)
 {
 	int result;
 
 	if (queue == NULL || record == NULL || !queue->initialized)
 	{
-		return -1;
+		return -ERROR_INVALID_PARAMETER;
 	}
 
-	result = ck_completion_queue_lock(queue);
-	if (result != 0)
+	EnterCriticalSection(&queue->lock);
+	if (queue->closed)
 	{
-		return result;
+		LeaveCriticalSection(&queue->lock);
+		return 2;
+	}
+	if (queue->count == CK_COMPLETION_QUEUE_CAPACITY)
+	{
+		LeaveCriticalSection(&queue->lock);
+		return 1;
+	}
+
+	result = ck_completion_queue_publish_locked(queue, record);
+	LeaveCriticalSection(&queue->lock);
+	return result;
+}
+
+int ck_completion_queue_push_wait(ck_completion_queue_t *queue,
+	const ck_completion_record_t *record)
+{
+	if (queue == NULL || record == NULL || !queue->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&queue->lock);
+	while (!queue->closed && queue->count == CK_COMPLETION_QUEUE_CAPACITY)
+	{
+		if (!SleepConditionVariableCS(&queue->not_full,
+				&queue->lock, INFINITE))
+		{
+			DWORD error = GetLastError();
+			LeaveCriticalSection(&queue->lock);
+			return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		}
 	}
 
 	if (queue->closed)
 	{
-		(void)pthread_mutex_unlock(&queue->lock);
+		LeaveCriticalSection(&queue->lock);
 		return 2;
 	}
 
-	if (queue->count == CK_COMPLETION_QUEUE_CAPACITY)
 	{
-		(void)pthread_mutex_unlock(&queue->lock);
-		return 1;
-	}
-
-	queue->entries[queue->tail] = *record;
-	queue->tail = (queue->tail + 1U) % CK_COMPLETION_QUEUE_CAPACITY;
-	queue->count++;
-
-	result = ck_completion_notification_signal(&queue->notification);
-	if (result != 0)
-	{
-		queue->tail = (queue->tail + CK_COMPLETION_QUEUE_CAPACITY - 1U)
-				% CK_COMPLETION_QUEUE_CAPACITY;
-		queue->count--;
-		(void)pthread_mutex_unlock(&queue->lock);
+		int result = ck_completion_queue_publish_locked(queue, record);
+		LeaveCriticalSection(&queue->lock);
 		return result;
 	}
-
-	result = pthread_mutex_unlock(&queue->lock);
-	return result;
 }
 
 int ck_completion_queue_pop(ck_completion_queue_t *queue,
-		ck_completion_record_t *record)
+	ck_completion_record_t *record)
 {
-	int result;
-
 	if (queue == NULL || record == NULL || !queue->initialized)
 	{
-		return -1;
+		return -ERROR_INVALID_PARAMETER;
 	}
 
-	result = ck_completion_queue_lock(queue);
-	if (result != 0)
-	{
-		return result;
-	}
-
+	EnterCriticalSection(&queue->lock);
 	if (queue->count == 0U)
 	{
-		(void)pthread_mutex_unlock(&queue->lock);
+		LeaveCriticalSection(&queue->lock);
 		return 0;
 	}
 
 	*record = queue->entries[queue->head];
 	queue->head = (queue->head + 1U) % CK_COMPLETION_QUEUE_CAPACITY;
 	queue->count--;
-
-	result = pthread_cond_signal(&queue->not_full);
-	if (result != 0)
-	{
-		(void)pthread_mutex_unlock(&queue->lock);
-		return result;
-	}
-
-	result = pthread_mutex_unlock(&queue->lock);
-	return result == 0 ? 1 : result;
+	WakeConditionVariable(&queue->not_full);
+	LeaveCriticalSection(&queue->lock);
+	return 1;
 }
 
-int ck_completion_queue_push_wait(ck_completion_queue_t *queue,
-		const ck_completion_record_t *record)
+int ck_completion_queue_wait(ck_completion_queue_t *queue,
+	uint32_t timeout_ms)
 {
-	int result;
+	OVERLAPPED_ENTRY entries[CK_COMPLETION_QUEUE_CAPACITY];
+	ULONG entry_count = 0;
+	ULONG i;
+	int data_count = 0;
+	int close_seen = 0;
+	DWORD timeout = timeout_ms == UINT32_MAX ? INFINITE : (DWORD)timeout_ms;
 
-	if (queue == NULL || record == NULL || !queue->initialized)
+	if (queue == NULL || !queue->initialized)
 	{
-		return -1;
+		return -ERROR_INVALID_PARAMETER;
 	}
 
-	result = ck_completion_queue_lock(queue);
-	if (result != 0)
+	EnterCriticalSection(&queue->lock);
+	if (queue->closed && queue->count == 0U)
 	{
-		return result;
+		LeaveCriticalSection(&queue->lock);
+		return -ERROR_OPERATION_ABORTED;
 	}
+	LeaveCriticalSection(&queue->lock);
 
-	while (!queue->closed && queue->count == CK_COMPLETION_QUEUE_CAPACITY)
+	if (!GetQueuedCompletionStatusEx(queue->completion_port,
+			entries, CK_COMPLETION_QUEUE_CAPACITY, &entry_count,
+			timeout, FALSE))
 	{
-		result = pthread_cond_wait(&queue->not_full, &queue->lock);
-		if (result != 0)
+		DWORD error = GetLastError();
+		if (error == WAIT_TIMEOUT)
 		{
-			(void)pthread_mutex_unlock(&queue->lock);
-			return result;
+			return 0;
+		}
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
+
+	for (i = 0; i < entry_count; i++)
+	{
+		if (entries[i].lpOverlapped != NULL)
+		{
+			return -ERROR_INVALID_DATA;
+		}
+		if (entries[i].lpCompletionKey == CK_COMPLETION_QUEUE_DATA_KEY)
+		{
+			data_count++;
+		}
+		else if (entries[i].lpCompletionKey == CK_COMPLETION_QUEUE_CLOSE_KEY)
+		{
+			close_seen = 1;
+		}
+		else
+		{
+			return -ERROR_INVALID_DATA;
 		}
 	}
 
-	if (queue->closed)
+	if (data_count != 0)
 	{
-		(void)pthread_mutex_unlock(&queue->lock);
-		return 2;
+		return data_count;
 	}
-
-	queue->entries[queue->tail] = *record;
-	queue->tail = (queue->tail + 1U) % CK_COMPLETION_QUEUE_CAPACITY;
-	queue->count++;
-
-	result = ck_completion_notification_signal(&queue->notification);
-	if (result != 0)
-	{
-		queue->tail = (queue->tail + CK_COMPLETION_QUEUE_CAPACITY - 1U)
-				% CK_COMPLETION_QUEUE_CAPACITY;
-		queue->count--;
-		(void)pthread_mutex_unlock(&queue->lock);
-		return result;
-	}
-
-	result = pthread_mutex_unlock(&queue->lock);
-	return result;
-}
-
-int ck_completion_queue_notify_fd(const ck_completion_queue_t *queue)
-{
-	if (queue == NULL || !queue->initialized)
-	{
-		return -1;
-	}
-
-	return ck_completion_notification_fd(&queue->notification);
-}
-
-int ck_completion_queue_drain_notification(ck_completion_queue_t *queue)
-{
-	if (queue == NULL || !queue->initialized)
-	{
-		return -1;
-	}
-
-	return ck_completion_notification_drain(&queue->notification);
+	return close_seen ? -ERROR_OPERATION_ABORTED : 0;
 }
 
 int ck_completion_queue_close(ck_completion_queue_t *queue)
 {
-	int result;
+	DWORD error;
 
 	if (queue == NULL || !queue->initialized)
 	{
-		return -1;
+		return -ERROR_INVALID_PARAMETER;
 	}
 
-	result = ck_completion_queue_lock(queue);
-	if (result != 0)
-	{
-		return result;
-	}
-
+	EnterCriticalSection(&queue->lock);
 	if (queue->closed)
 	{
-		(void)pthread_mutex_unlock(&queue->lock);
+		LeaveCriticalSection(&queue->lock);
 		return 1;
 	}
 
 	queue->closed = 1;
-	result = pthread_cond_broadcast(&queue->not_full);
-	if (result != 0)
+	WakeAllConditionVariable(&queue->not_full);
+	if (!PostQueuedCompletionStatus(queue->completion_port, 0,
+			CK_COMPLETION_QUEUE_CLOSE_KEY, NULL))
 	{
-		(void)pthread_mutex_unlock(&queue->lock);
-		return result;
+		error = GetLastError();
+		LeaveCriticalSection(&queue->lock);
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
 
-	result = ck_completion_notification_signal(&queue->notification);
-	if (result != 0)
-	{
-		(void)pthread_mutex_unlock(&queue->lock);
-		return result;
-	}
-
-	return pthread_mutex_unlock(&queue->lock);
+	LeaveCriticalSection(&queue->lock);
+	return 0;
 }
 
 void ck_completion_queue_destroy(ck_completion_queue_t *queue)
@@ -244,8 +232,8 @@ void ck_completion_queue_destroy(ck_completion_queue_t *queue)
 	}
 
 	(void)ck_completion_queue_close(queue);
-	ck_completion_notification_destroy(&queue->notification);
-	(void)pthread_cond_destroy(&queue->not_full);
-	(void)pthread_mutex_destroy(&queue->lock);
+	(void)CloseHandle(queue->completion_port);
+	queue->completion_port = NULL;
 	queue->initialized = 0;
+	DeleteCriticalSection(&queue->lock);
 }

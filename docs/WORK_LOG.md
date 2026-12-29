@@ -109,3 +109,19 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Removed POSIX socket/event/readiness transport and tests that only covered the removed Linux path; retained HTTP parser/framing/input/body/response semantics.
 - Windows socket-attached IOCP (AcceptEx/WSARecv/WSASend), operation lifetime/cancellation, full server and Servlet 6.1 TCK remain unimplemented.
 - No Windows compilation/runtime/tests were available in this environment; exact-head Windows Actions execution is mandatory before marking tests passed.
+
+
+## 2026-12-29 — Repair the UCRT64 build path after user-reported compiler errors
+
+- Re-read the live UCRT64-dev WORKING_RULES, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, BUILD_SYSTEM and source/test callers.
+- Diagnosed two independent causes in the old Makefile: it included the Linux JNI platform directory instead of Windows `include/win32`, and it compiled Linux epoll/eventfd/netinet socket sources into the Windows target.
+- Replaced the JNI completion queue with a Win32 bounded ring using CRITICAL_SECTION, CONDITION_VARIABLE and a dedicated IOCP software notification port.
+- Replaced the pthread JNI runtime with _beginthreadex/Win32 synchronization and dynamic loading of Windows JDK 21 `jvm.dll`; corrected the JNI dispatchAsync descriptor for both ByteBuffer parameters.
+- Reworked C main into a software-completion/JNI smoke path without epoll, eventfd or POSIX sockets.
+- Ported the completion queue and request terminal/error race tests to Win32 threads.
+- Added the UCRT64 build script with checks for the Windows JNI headers (`include/win32/jni_md.h`) and `bin/server/jvm.dll`, plus build/test/release/clean profiles.
+- Converted root Makefile to thin aliases; `make test` now delegates to `scripts/build.sh debug` and no longer compiles the Linux source list.
+- Replaced Ubuntu/Linux CI with Windows 2022 + MSYS2 UCRT64 + Windows JDK 21.
+- Removed obsolete POSIX socket/event/readiness/connection source and Linux-only tests; retained transport-independent HTTP parser/framing/input/body/response components.
+- Updated build, architecture, thread, connection, cancellation, event, function-flow, ServletInputStream and work-state documents to distinguish software completion from the still-unimplemented Winsock network IOCP backend.
+- Verification limitation: this editing environment has no MSYS2 UCRT64 compiler or Windows runtime. No build, native/Java test, JVM run, PE audit or Windows CI success is claimed. The exact branch HEAD must be tested on a Windows runner and by the user in their UCRT64 shell.

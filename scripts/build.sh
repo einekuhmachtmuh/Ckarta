@@ -1,0 +1,221 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd -- "$ROOT"
+BUILD_ROOT="$ROOT/build"
+MODE="${1:-}"
+
+fail() {
+  printf 'CKARTA_BUILD_ERROR=%s\n' "$*" >&2
+  exit 1
+}
+
+usage() {
+  printf 'Usage: bash scripts/build.sh {debug|release|clean}\n' >&2
+  exit 2
+}
+
+[[ $# -eq 1 ]] || usage
+case "$MODE" in
+  debug|release) ;;
+  clean)
+    [[ ! -L "$BUILD_ROOT" ]] || fail "refusing to clean a symlinked build directory"
+    if [[ -e "$BUILD_ROOT" ]]; then
+      [[ "$(cd -- "$ROOT" && pwd -P)/build" == "$BUILD_ROOT" ]] ||
+        fail "build directory did not resolve to repository build/"
+      rm -rf -- "$BUILD_ROOT"
+    fi
+    exit 0
+    ;;
+  *) usage ;;
+esac
+
+[[ ! -L "$BUILD_ROOT" ]] || fail "build directory must not be a symlink"
+[[ "${MSYSTEM:-}" == "UCRT64" ]] ||
+  fail "run from the MSYS2 UCRT64 shell (MSYSTEM=UCRT64); this is not a POSIX/Linux build"
+[[ "${MINGW_PREFIX:-}" == "/ucrt64" ]] ||
+  fail "MINGW_PREFIX must be /ucrt64"
+
+GCC="$(command -v gcc || true)"
+[[ -n "$GCC" ]] || fail "UCRT64 GCC is missing; install mingw-w64-ucrt-x86_64-gcc"
+GCC_UNIX="$(cygpath -au "$GCC")"
+case "$GCC_UNIX" in
+  /ucrt64/bin/gcc|/ucrt64/bin/gcc.exe) ;;
+  *) fail "gcc must come from /ucrt64/bin, found $GCC_UNIX" ;;
+esac
+[[ "$("$GCC" -dumpmachine)" == "x86_64-w64-mingw32" ]] ||
+  fail "GCC target must be x86_64-w64-mingw32"
+
+OBJDUMP="$(command -v objdump || true)"
+CURL="$(command -v curl || true)"
+SHA256SUM="$(command -v sha256sum || true)"
+[[ -n "$OBJDUMP" ]] || fail "UCRT64 objdump is required"
+[[ -n "$CURL" && -n "$SHA256SUM" ]] || fail "curl and sha256sum are required"
+
+JAVA_HOME_INPUT="${JAVA_HOME:-}"
+[[ -n "$JAVA_HOME_INPUT" ]] || fail "JAVA_HOME must identify a Windows x64 JDK 21"
+JAVA_HOME_UNIX="$(cygpath -au "$JAVA_HOME_INPUT")"
+JAVAC="$JAVA_HOME_UNIX/bin/javac.exe"
+JAVA="$JAVA_HOME_UNIX/bin/java.exe"
+[[ -f "$JAVA_HOME_UNIX/include/jni.h" ]] ||
+  fail "missing $JAVA_HOME_UNIX/include/jni.h"
+[[ -f "$JAVA_HOME_UNIX/include/win32/jni_md.h" ]] ||
+  fail "missing $JAVA_HOME_UNIX/include/win32/jni_md.h; JAVA_HOME must point to a Windows JDK, not a Linux JDK"
+[[ -f "$JAVA_HOME_UNIX/bin/server/jvm.dll" ]] ||
+  fail "missing $JAVA_HOME_UNIX/bin/server/jvm.dll"
+[[ -f "$JAVA_HOME_UNIX/bin/javac.exe" && -f "$JAVA_HOME_UNIX/bin/java.exe" ]] ||
+  fail "JAVA_HOME does not contain Windows javac.exe and java.exe"
+JAVAC_VERSION="$("$JAVAC" -version 2>&1)"
+[[ "$JAVAC_VERSION" == "javac 21"* ]] ||
+  fail "expected Windows JDK 21, found: $JAVAC_VERSION"
+export JAVA_HOME="$(cygpath -aw "$JAVA_HOME_UNIX")"
+
+SERVLET_API_VERSION="6.1.0"
+SERVLET_API_SHA256="8a31f465f3593bf2351531a5c952014eb839da96a605b5825b93dd54714c48c4"
+DEPS_DIR="$BUILD_ROOT/deps"
+SERVLET_API_JAR="$DEPS_DIR/jakarta.servlet-api-$SERVLET_API_VERSION.jar"
+mkdir -p "$DEPS_DIR"
+if [[ ! -f "$SERVLET_API_JAR" ]]; then
+  TMP_JAR="$SERVLET_API_JAR.tmp"
+  trap 'rm -f -- "$TMP_JAR"' EXIT
+  "$CURL" --fail --location --silent --show-error \
+    "https://repo1.maven.org/maven2/jakarta/servlet/jakarta.servlet-api/$SERVLET_API_VERSION/jakarta.servlet-api-$SERVLET_API_VERSION.jar" \
+    -o "$TMP_JAR"
+  printf '%s  %s\n' "$SERVLET_API_SHA256" "$TMP_JAR" |
+    "$SHA256SUM" --check --status - || fail "Jakarta Servlet API checksum mismatch"
+  mv -- "$TMP_JAR" "$SERVLET_API_JAR"
+  trap - EXIT
+fi
+printf '%s  %s\n' "$SERVLET_API_SHA256" "$SERVLET_API_JAR" |
+  "$SHA256SUM" --check --status - || fail "cached Jakarta Servlet API checksum mismatch"
+
+MODE_DIR="$BUILD_ROOT/$MODE"
+BIN_DIR="$MODE_DIR/bin"
+CLASS_DIR="$MODE_DIR/classes"
+mkdir -p "$BIN_DIR" "$CLASS_DIR"
+CLASS_DIR_WIN="$(cygpath -am "$CLASS_DIR")"
+SERVLET_API_WIN="$(cygpath -am "$SERVLET_API_JAR")"
+
+if [[ "$MODE" == "debug" ]]; then
+  OPT_FLAGS=(-O0 -g3 -DCKARTA_DEBUG)
+else
+  OPT_FLAGS=(-O2 -DNDEBUG)
+fi
+
+COMMON_FLAGS=(
+  -std=c11
+  -Wall -Wextra -Wpedantic -Werror
+  -D_WIN32_WINNT=0x0602
+  -DWIN32_LEAN_AND_MEAN
+  -DUNICODE -D_UNICODE
+  -I"$JAVA_HOME_UNIX/include"
+  -I"$JAVA_HOME_UNIX/include/win32"
+  "${OPT_FLAGS[@]}"
+)
+LINK_FLAGS=(-static-libgcc)
+
+PRODUCT_SOURCES=(
+  c/core/main.c
+  c/config/ck_config.c
+  c/error/ck_error.c
+  c/jni/ck_request.c
+  c/jni/ck_jni_runtime.c
+  c/completion/ck_completion_queue.c
+  c/http/ck_http_parser.c
+  c/http/ck_http_chunked.c
+)
+PRODUCT_EXE="$BIN_DIR/ckarta.exe"
+"$GCC" "${COMMON_FLAGS[@]}" "${PRODUCT_SOURCES[@]}" \
+  "${LINK_FLAGS[@]}" -o "$PRODUCT_EXE"
+
+JAVA_SOURCES_WIN=()
+while IFS= read -r -d '' source; do
+  JAVA_SOURCES_WIN+=("$(cygpath -aw "$source")")
+done < <(find "$ROOT/java" -type f -name '*.java' -print0)
+(("${#JAVA_SOURCES_WIN[@]}" > 0)) || fail "no Java product sources found"
+MSYS2_ARG_CONV_EXCL='*' "$JAVAC_WIN" --release 21 -cp "$SERVLET_API_WIN" \
+  -d "$CLASS_DIR_WIN" "${JAVA_SOURCES_WIN[@]}"
+
+CONFIG_FILE="$MODE_DIR/ckarta.conf"
+CONFIG_FILE_WIN="$(cygpath -am "$CONFIG_FILE")"
+printf 'class_path "%s;%s";\n' "$CLASS_DIR_WIN" "$SERVLET_API_WIN" > "$CONFIG_FILE"
+
+IMPORTS="$("$OBJDUMP" -p "$PRODUCT_EXE")"
+if printf '%s\n' "$IMPORTS" |
+    grep -Eiq 'msys-2\.0\.dll|cygwin1\.dll|libwinpthread'; then
+  fail "product PE imports an MSYS/Cygwin/pthread compatibility runtime"
+fi
+
+if [[ "$MODE" == "debug" ]]; then
+  TEST_DIR="$MODE_DIR/tests"
+  JAVA_TEST_DIR="$MODE_DIR/java-test-classes"
+  mkdir -p "$TEST_DIR" "$JAVA_TEST_DIR"
+  JAVA_TEST_DIR_WIN="$(cygpath -am "$JAVA_TEST_DIR")"
+
+  compile_test() {
+    local name="$1"
+    shift
+    "$GCC" "${COMMON_FLAGS[@]}" -DCKARTA_TEST_BUILD "$@" \
+      "${LINK_FLAGS[@]}" -o "$TEST_DIR/$name.exe"
+  }
+
+  compile_test config-load tests/config_load_test.c c/config/ck_config.c
+  compile_test error tests/error/ck_error_test.c c/error/ck_error.c
+  compile_test request-lifecycle tests/request_lifecycle_test.c \
+    c/jni/ck_request.c c/error/ck_error.c c/http/ck_http_parser.c
+  compile_test request-error-race tests/error/request_error_race_test.c \
+    c/jni/ck_request.c c/error/ck_error.c
+  compile_test request-terminal-race tests/error/request_terminal_race_test.c \
+    c/jni/ck_request.c c/error/ck_error.c
+  compile_test completion-queue tests/completion/ck_completion_queue_test.c \
+    c/completion/ck_completion_queue.c
+  compile_test http-parser tests/http/ck_http_parser_test.c c/http/ck_http_parser.c
+  compile_test http-chunked tests/http/ck_http_chunked_test.c c/http/ck_http_chunked.c
+  compile_test http-input tests/http/ck_http_input_test.c c/http/ck_http_input.c \
+    c/http/ck_http_parser.c c/http/ck_http_chunked.c
+  compile_test http-request-body tests/http/ck_http_request_body_test.c \
+    c/http/ck_http_request_body.c
+  compile_test http-response tests/output/ck_http_response_test.c \
+    c/output/ck_http_response.c
+
+  JAVA_TEST_SOURCES_WIN=()
+  for source in \
+    "$ROOT/tests/java/CkartaAsyncContextTest.java" \
+    "$ROOT/tests/java/CkartaServletAsyncContextTest.java" \
+    "$ROOT/tests/java/CkartaServletRequestAsyncTest.java"; do
+    [[ -f "$source" ]] || fail "missing Java test source: $source"
+    JAVA_TEST_SOURCES_WIN+=("$(cygpath -aw "$source")")
+  done
+  JAVA_TEST_CP="$CLASS_DIR_WIN;$SERVLET_API_WIN"
+  MSYS2_ARG_CONV_EXCL='*' "$JAVAC_WIN" --release 21 -cp "$JAVA_TEST_CP" \
+    -d "$JAVA_TEST_DIR_WIN" "${JAVA_TEST_SOURCES_WIN[@]}"
+
+  "$TEST_DIR/config-load.exe" tests/config/valid.conf
+  if "$TEST_DIR/config-load.exe" tests/config/invalid.conf; then
+    fail "invalid configuration was unexpectedly accepted"
+  fi
+  "$TEST_DIR/error.exe"
+  "$TEST_DIR/request-lifecycle.exe"
+  "$TEST_DIR/request-error-race.exe"
+  "$TEST_DIR/request-terminal-race.exe"
+  "$TEST_DIR/completion-queue.exe"
+  "$TEST_DIR/http-parser.exe"
+  "$TEST_DIR/http-chunked.exe"
+  "$TEST_DIR/http-input.exe"
+  "$TEST_DIR/http-request-body.exe"
+  "$TEST_DIR/http-response.exe"
+
+  JAVA_TEST_CP_WIN="$JAVA_TEST_DIR_WIN;$CLASS_DIR_WIN;$SERVLET_API_WIN"
+  MSYS2_ARG_CONV_EXCL='*' "$JAVA" -ea -cp "$JAVA_TEST_CP_WIN" \
+    org.ckarta.servlet.CkartaAsyncContextTest
+  MSYS2_ARG_CONV_EXCL='*' "$JAVA_WIN" -ea -cp "$JAVA_TEST_CP_WIN" \
+    org.ckarta.servlet.CkartaServletAsyncContextTest
+  MSYS2_ARG_CONV_EXCL='*' "$JAVA_WIN" -ea -cp "$JAVA_TEST_CP_WIN" \
+    org.ckarta.servlet.CkartaServletRequestAsyncTest
+
+  MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$CONFIG_FILE_WIN"
+fi
+
+printf 'CKARTA_BUILD_OK mode=%s target=x86_64-w64-mingw32 jdk=21\n' "$MODE"
+printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke; network IOCP pending\n'

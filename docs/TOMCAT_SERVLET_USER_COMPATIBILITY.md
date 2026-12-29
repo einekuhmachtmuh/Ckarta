@@ -121,7 +121,7 @@ Tomcat user 不應需要知道 request 由 C event loop 還是 Java NIO 接收�
 
 ### B. Ckarta 的 bounded handoff 是內部實作，不應變成 Servlet-visible queue semantics
 
-目前 native completion queue、Java executor queue、eventfd 都是實作層。Servlet user 不應看到 queue depth、eventfd、owner token 等 native implementation detail。
+目前 native completion queue、Java executor queue、IOCP 與 OVERLAPPED 都是實作層。Servlet user 不應看到 queue depth、completion key、owner token 等 native implementation detail。
 
 ### C. `service()` 返回不是 network completion
 
@@ -210,7 +210,7 @@ Ckarta 可以有 C event worker + Java executor；但 Servlet code 必須繼續�
 
 ### 8.2 把差異集中在 container boundary，不要分散到 application code
 
-Ckarta 的學習成本最理想的形狀是：Tomcat developer 可以繼續寫熟悉的 Servlet code，而只需要知道少數 Ckarta-specific operational differences，例如 native listener、resource limits、performance tuning、diagnostics。application 不應需要知道 eventfd、epoll、owner token、native connection state 或 JNI queue。
+Ckarta 的學習成本最理想的形狀是：Tomcat developer 可以繼續寫熟悉的 Servlet code，而只需要知道少數 Ckarta-specific operational differences，例如 native listener、resource limits、performance tuning、diagnostics。application 不應需要知道 IOCP、OVERLAPPED、owner token、native connection state 或 JNI queue。
 
 因此應採「熟悉 API + 明確差異」模式，而不是讓每一個 Ckarta feature 都新增一套 application-side primitive。
 

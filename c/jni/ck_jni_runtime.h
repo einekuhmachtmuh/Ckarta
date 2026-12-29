@@ -1,21 +1,22 @@
 #ifndef CKARTA_JNI_RUNTIME_H
 #define CKARTA_JNI_RUNTIME_H
 
+#include <windows.h>
 #include <jni.h>
-#include <pthread.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #include "ck_request.h"
 #include "../completion/ck_completion_queue.h"
-#include <stddef.h>
-#include <stdint.h>
 
 struct ck_runtime
 {
 	JavaVM *vm;
-	pthread_t bootstrap_thread;
-	pthread_t worker_thread;
-	pthread_mutex_t lock;
-	pthread_cond_t condition;
+	HMODULE jvm_module;
+	DLL_DIRECTORY_COOKIE java_bin_cookie;
+	HANDLE bootstrap_thread;
+	CRITICAL_SECTION lock;
+	CONDITION_VARIABLE condition;
 	/* Borrowed; must remain valid until ck_runtime_shutdown() completes. */
 	const char *class_path;
 	int bootstrap_done;
@@ -36,8 +37,8 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime, ck_request_t *request
 		size_t request_count);
 int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
 		size_t request_count);
-int ck_runtime_completion_fd(const ck_runtime_t *runtime);
-int ck_runtime_drain_completion_notification(ck_runtime_t *runtime);
+int ck_runtime_wait_for_completions(ck_runtime_t *runtime,
+		uint32_t timeout_ms);
 int ck_runtime_shutdown(ck_runtime_t *runtime);
 void ck_runtime_destroy(ck_runtime_t *runtime);
 

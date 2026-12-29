@@ -1,14 +1,19 @@
 #include "../../c/jni/ck_request.h"
 
 #include <assert.h>
-#include <pthread.h>
+#include <process.h>
 #include <string.h>
+#include <windows.h>
 
-typedef struct { ck_request_t *request; int result; } race_args_t;
-
-static void *fail_thread(void *arg)
+typedef struct race_args
 {
-	race_args_t *args = arg;
+	ck_request_t *request;
+	int result;
+} race_args_t;
+
+static unsigned __stdcall fail_thread(void *argument)
+{
+	race_args_t *args = (race_args_t *)argument;
 	ck_error_t error;
 	ck_error_init(&error);
 	assert(ck_error_set(&error, CK_ERROR_CATEGORY_APPLICATION,
@@ -16,38 +21,50 @@ static void *fail_thread(void *arg)
 			CK_ERROR_FLAG_CLIENT_VISIBLE, 4,
 			args->request->descriptor.request_id) == 0);
 	args->result = ck_request_fail(args->request, &error);
-	return NULL;
+	return 0;
 }
 
-static void *cancel_thread(void *arg)
+static unsigned __stdcall cancel_thread(void *argument)
 {
-	race_args_t *args = arg;
+	race_args_t *args = (race_args_t *)argument;
 	args->result = ck_request_cancel(args->request);
-	return NULL;
+	return 0;
 }
 
-static void *finish_thread(void *arg)
+static unsigned __stdcall finish_thread(void *argument)
 {
-	race_args_t *args = arg;
+	race_args_t *args = (race_args_t *)argument;
 	args->result = ck_request_finish(args->request);
-	return NULL;
+	return 0;
 }
 
-static int init_request(ck_request_t *request, ck_request_descriptor_t *d,
+static int init_request(ck_request_t *request, ck_request_descriptor_t *descriptor,
 		unsigned char *body, uint64_t request_id)
 {
-	memset(d, 0, sizeof(*d));
-	d->abi_version = CK_JNI_ABI_VERSION;
-	d->struct_size = sizeof(*d);
-	d->feature_flags = CK_REQUEST_FEATURE_DIRECT_BUFFER;
-	d->ownership_flags = CK_REQUEST_OWNS_NATIVE_STORAGE |
+	memset(descriptor, 0, sizeof(*descriptor));
+	descriptor->abi_version = CK_JNI_ABI_VERSION;
+	descriptor->struct_size = sizeof(*descriptor);
+	descriptor->feature_flags = CK_REQUEST_FEATURE_DIRECT_BUFFER;
+	descriptor->ownership_flags = CK_REQUEST_OWNS_NATIVE_STORAGE |
 			CK_REQUEST_JAVA_BORROWS_BUFFER;
-	d->owner_token = request_id + 1;
-	d->lifetime_token = request_id + 2;
-	d->request_id = request_id;
-	d->body = body;
-	d->body_length = 1;
-	return ck_request_init(request, d);
+	descriptor->owner_token = request_id + 1;
+	descriptor->lifetime_token = request_id + 2;
+	descriptor->request_id = request_id;
+	descriptor->body = body;
+	descriptor->body_length = 1;
+	return ck_request_init(request, descriptor);
+}
+
+static void join_pair(uintptr_t first, uintptr_t second)
+{
+	HANDLE threads[2];
+
+	assert(first != 0 && second != 0);
+	threads[0] = (HANDLE)first;
+	threads[1] = (HANDLE)second;
+	assert(WaitForMultipleObjects(2, threads, TRUE, 5000) == WAIT_OBJECT_0);
+	assert(CloseHandle(threads[0]));
+	assert(CloseHandle(threads[1]));
 }
 
 int main(void)
@@ -57,18 +74,19 @@ int main(void)
 	ck_request_t request;
 	race_args_t cancel = { 0 };
 	race_args_t finish = { 0 };
-	pthread_t cancel_tid;
-	pthread_t finish_tid;
+	uintptr_t cancel_thread_id;
+	uintptr_t finish_thread_id;
 	int winners;
 
 	assert(init_request(&request, &descriptor, body, 101) == 0);
 	assert(ck_request_begin(&request) == 0);
 	cancel.request = &request;
 	finish.request = &request;
-	assert(pthread_create(&cancel_tid, NULL, cancel_thread, &cancel) == 0);
-	assert(pthread_create(&finish_tid, NULL, finish_thread, &finish) == 0);
-	assert(pthread_join(cancel_tid, NULL) == 0);
-	assert(pthread_join(finish_tid, NULL) == 0);
+	cancel_thread_id = _beginthreadex(NULL, 0, cancel_thread,
+			&cancel, 0, NULL);
+	finish_thread_id = _beginthreadex(NULL, 0, finish_thread,
+			&finish, 0, NULL);
+	join_pair(cancel_thread_id, finish_thread_id);
 	winners = (cancel.result == 0) + (finish.result == 0);
 	assert(winners == 1);
 	assert(ck_request_state(&request) == CK_REQUEST_CANCELLING
@@ -80,8 +98,6 @@ int main(void)
 
 	assert(init_request(&request, &descriptor, body, 202) == 0);
 	assert(ck_request_begin(&request) == 0);
-	cancel.request = &request;
-	finish.request = &request;
 	assert(ck_request_finish(&request) == 0);
 	assert(ck_request_cancel(&request) == 1);
 	assert(ck_request_state(&request) == CK_REQUEST_COMPLETED);
@@ -90,11 +106,12 @@ int main(void)
 	assert(ck_request_begin(&request) == 0);
 	cancel.request = &request;
 	finish.request = &request;
-	assert(pthread_create(&cancel_tid, NULL, fail_thread, &finish) == 0);
-	assert(pthread_create(&finish_tid, NULL, finish_thread, &cancel) == 0);
-	assert(pthread_join(cancel_tid, NULL) == 0);
-	assert(pthread_join(finish_tid, NULL) == 0);
-	winners = (cancel.result == 0) + (finish.result == 0);
+	cancel_thread_id = _beginthreadex(NULL, 0, fail_thread,
+			&finish, 0, NULL);
+	finish_thread_id = _beginthreadex(NULL, 0, finish_thread,
+			&cancel, 0, NULL);
+	join_pair(cancel_thread_id, finish_thread_id);
+	winners = (finish.result == 0) + (cancel.result == 0);
 	assert(winners == 1);
 	assert(ck_request_state(&request) == CK_REQUEST_FAILED
 			|| ck_request_state(&request) == CK_REQUEST_COMPLETED);
@@ -104,6 +121,5 @@ int main(void)
 		assert(ck_request_error(&request)->code == CK_ERROR_CODE_APPLICATION_EXCEPTION);
 		assert(ck_request_finish(&request) == 1);
 	}
-
 	return 0;
 }

@@ -1,131 +1,45 @@
 # Ckarta
 
-Ckarta 是以 Jakarta Servlet 6.1 為相容性目標的 Servlet container（伺服端小程式容器）與高效能 Web server（網頁伺服器）。
-
-核心架構：
-
-C 資料平面
-+
-JVM／Java Servlet 容器
-+
-嚴格定義的 JNI（Java 原生介面）邊界。
-
-## 工作樹
-
-目前 repository（儲存庫）採以下基準：
-
-```
-.
-├── WORKING_RULES
-├── README.md
-├── .gitmodules
-├── conf/
-│   └── ckarta.conf
-├── docs/
-├── third_party/
-│   ├── nginx/        # Git submodule，固定 upstream commit
-│   └── tomcat/       # Git submodule，固定 upstream commit
-├── c/
-├── java/
-├── tests/
-├── bench/
-└── tools/
-```
-
-Nginx 與 Apache Tomcat 不直接複製進 Ckarta repository，而是以 Git submodule 固定 upstream commit。
+Ckarta 的目標是以 Jakarta Servlet 6.1 為相容性目標的 Windows Web server／Servlet container。**UCRT64-dev 是獨立產品分支，唯一產品平台為 Windows x64 + MSYS2 UCRT64（MinGW-w64 GCC + UCRT）**。Linux/POSIX backend、pthread、epoll、eventfd、io_uring 不是本產品的 build 或 acceptance requirement。
 
 ## 工作入口
 
-所有新工作階段依序閱讀：
+依序閱讀：
 
-1. `WORKING_RULES` — 純文字全域工作準則。
-2. `docs/WORK_PROMPT.txt` — 工作狀態回復、執行與交接程序。
-3. `docs/DOCUMENT_MAP.md` — 全部文件的唯一職責、權威邊界與任務路由。
-4. `docs/WORK_STATE.md` — 目前可核實的工程狀態、驗證閘門與下一步。
+1. `WORKING_RULES`
+2. `docs/WORK_PROMPT.txt`
+3. `docs/DOCUMENT_MAP.md`
+4. `docs/WORK_STATE.md`
 
-依 DOCUMENT_MAP 選讀專題文件；不要無差別重讀所有長篇研究。
+## Build
 
-## 文件架構
+在 **MSYS2 UCRT64 shell** 執行：
 
-- `docs/rules/`：從 WORKING_RULES 拆出的完整專題規則，依文件治理、專案契約、runtime engineering、evidence/verification 分冊。
-- `docs/MARKDOWN_LATEX_RULES.txt`：GitHub Markdown／LaTeX 文件撰寫與 parser safety 規範。
-- `docs/NAMING_CONVENTIONS.txt`：Ckarta C／Java／JNI、測試與文件命名規範。
-- `docs/*`：架構、C/Java/JNI/HTTP/Servlet contracts、upstream research、platform research 與驗證計畫；每份文件的唯一 owner 和用途見 DOCUMENT_MAP。
-- `docs/WORK_LOG.md`：append-only 工作歷史。
-- `docs/LAST_WORK_REPORT.md`：最近一輪完整交接，每輪覆寫。
-- `docs/WORK_STATE.md`：唯一目前狀態來源；不以 WORK_LOG 或 LAST_WORK_REPORT 取代。
+```bash
+bash scripts/build.sh debug
+bash scripts/build.sh release
+bash scripts/build.sh clean
+```
 
-## Build entry point
+`make test` 保留為相容 alias，等價於 `bash scripts/build.sh debug`；Makefile 不含第二套 compiler/source recipe。
 
-目標 build entry point 與 profile contract 為 `scripts/build.sh debug|release|clean`，詳細規格見 [`docs/BUILD_SYSTEM.md`](docs/BUILD_SYSTEM.md)。
+Build script 會驗證 UCRT64 GCC、Windows JDK 21 與 JNI headers。Windows JDK 的平台 header 從 `%JAVA_HOME%/include/win32/jni_md.h` 提供；不得使用 `include/linux`。
 
-**目前尚未實作：** repository 尚無 `scripts/build.sh`；root `Makefile` 是現有 Linux-oriented build path，不代表 UCRT64 build 已可執行。MSYS2 UCRT64 目前是 Windows target toolchain 選擇；MSYS2 runtime 不得成為產品 runtime dependency。Debug metrics/test code 必須在 C preprocessing 與 Java source-generation/source-selection 階段從 release compile input 排除；release 不編譯 test sources/classes。
+## Current implementation boundary
 
-## 參考原始碼版本
+目前 executable 是 UCRT64 JNI/software-completion smoke target，不是完整網路伺服器：
 
-Nginx：stable 1.30.4，commit `017cf98dcce217946572a896f0992370475e189f`。
+- Win32 thread/synchronization：`_beginthreadex`、HANDLE、CRITICAL_SECTION、CONDITION_VARIABLE。
+- Bounded native completion ring，以獨立 IOCP 送出 software completion packets。
+- Windows JDK 21 `jvm.dll` 透過 `LoadLibraryExW`／`GetProcAddress` 載入。
+- HTTP parser、chunked framing、request input/body FIFO 與 response transaction 保留為 transport-independent components。
 
-Apache Tomcat：11.0.25，commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`。
+尚未實作 Winsock SOCKET ownership、WSAStartup、listener、AcceptEx、WSARecv、WSASend、socket-attached IOCP、TLS、production HTTP network pipeline 或完整 Servlet container/TCK。**目前的 IOCP 只用於 JNI/software completion，不代表 network IOCP 已完成。**
 
-OpenJDK 21 JNI 研究基線：`jdk-21.0.8-ga`；另以 `jdk-21.0.11-ga` 做 fixed-tag implementation audit。完整結果見 `docs/OPENJDK_21U_SOURCE_AUDIT.md`。
+## Reference versions
 
-## 入口與 thread 原則
+- Nginx 1.30.4：`017cf98dcce217946572a896f0992370475e189f`
+- Apache Tomcat 11.0.25：`cbe6e15ee81e2fc6232954292a80cca5d1e84009`
+- OpenJDK 21 source audits：見 `docs/OPENJDK_21U_SOURCE_AUDIT.md`
 
-正式 Ckarta server 入口為 C `main()`；由受控的專用 bootstrap thread（啟動執行緒）透過 JNI Invocation API 建立 JVM，而不是直接在 primordial process thread（原始程序執行緒）上載入 JVM。
-
-第一階段 thread topology 維持可實測候選：C worker attached submission、worker-group JNI bridge、central JNI bridge pool；attached worker 僅能做 JNI control／submission，不得執行 Servlet application。不能在沒有相同 workload benchmark 前宣稱其中任何一者較快。完整理由與研究見 `docs/THREAD_MODEL.md` 與 `docs/GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH.md`。
-
-JNI request hot path 不採 C struct 逐欄映射為 Java object。Servlet 6.1 的 application semantics 保持，但不作為 C data plane 的內部表示。初步採：
-
-C canonical request
-→ opaque request handle
-→ 一個 Java request facade
-→ 批次初始化
-→ DirectByteBuffer data view
-
-OpenJDK 21 的 JNI 成本研究見 docs/JNI_COST_MODEL.md；固定 21u HotSpot implementation audit 見 docs/OPENJDK_21U_SOURCE_AUDIT.md。任何效能結論仍須由可重現 benchmark 證明。
-
-## 架構原則
-
-C：non-blocking I/O（非阻塞輸入輸出）、event loop（事件迴圈）、HTTP parsing（HTTP 解析）、TLS、static file、reverse proxy、load balancing、rate／connection limiting、buffering（緩衝）、compression（壓縮）、network access control（網路存取控制）、logging（日誌）與 metrics transport（指標傳輸）。
-
-Java：Jakarta Servlet 6.1、Servlet lifecycle、Filter、Listener、Session、ServletContext、RequestDispatcher、AsyncContext、web application lifecycle、class loading、deployment（部署）與 application execution（應用程式執行）。
-
-C 不得直接執行 Servlet application code（Servlet 應用程式程式碼）；Servlet application code 不得在 C event-loop thread 上執行。
-
-## 重要聲明
-
-目前文件是架構與驗證基線，不代表 Ckarta 已完成 Servlet 6.1 相容性、已通過 TCK、已達到 Nginx 安全程度或已證明效能優越。
-
-所有「已實作」「已通過」「更快」「更安全」宣稱，都必須有 repository 測試或可重現測量證據。
-
-目前已驗證的 executable native completion path：C worker submission → Java bounded executor → registered JNI publisher → runtime-owned native completion queue → Linux eventfd notification → C epoll wake → native terminal publication。
-
-Java application-facing API 已開始使用固定 `jakarta.servlet:jakarta.servlet-api:6.1.0` compile/test dependency，並有 AsyncContext binding prototype；這仍不是 Servlet 6.1 完整實作或 TCK compatibility claim。
-
-CGI/FastCGI 定位：未來可掛接 application gateway module，不屬核心 request execution；PHP 優先透過 FastCGI/PHP-FPM。完整效能與架構分析見 `docs/CGI_FASTCGI_RESEARCH.md`。
-
-啟動配置：正式程序先由 C main 讀取 conf/ckarta.conf，再建立已驗證的 native configuration snapshot；JVM 與後續 runtime 不應讀取未驗證的外部設定值。
-
-## Native connection / async ownership status
-
-目前已完成可執行的 native connection registry／opaque handle／JNI async terminal arbitration slice：
-
-`ServletRequest.startAsync()
-→ CkartaAsyncCycleBinding
-→ package-private native bridge
-→ native connection registry
-→ terminal arbitration
-→ Java AsyncContext semantic state`
-
-`ck_connection_t` 現已直接擁有 Linux/POSIX socket descriptor，並以 heap-backed reader owner 與 heap-backed output writer owner 持有 bounded HTTP input/output consumers；兩者均在 `ck_connection_init()` 建立並於 connection terminal close 時釋放。C-driven JVM integration test 以 `socketpair()` 驗證 Java 不接觸 descriptor，terminal winner 之後由 native owner close socket，peer 收到 EOF，registry 再允許 retire。
-
-Linux `ck_event_loop` 已有獨立 executable baseline，並已完成 loopback TCP listener／accept integration smoke：event loop 擁有 epoll instance、connection owner 擁有 socket descriptor；notification 只攜帶 opaque `uint64_t` cookie，accepted socket 由 `accept4()` 以 nonblocking／close-on-exec 屬性建立。
-
-目前 HTTP path 已增加 bounded executable framing components：header parser 能處理 incremental request line/header block、Content-Length normalization、Transfer-Encoding framing decision；獨立 chunked decoder 能處理 chunk size、chunk data、chunk CRLF、last chunk 與 trailer syntax。reader 可將 Content-Length／chunked body 以同步 sink 分段消費，並在 request completion 後保留下一則 pipelined request；loopback TCP integration 現已透過 registry-safe reader pin 將 epoll readiness 對接到 connection-owned reader，並測試 body consumption、pipelined request、EOF 與 stale-handle lifecycle。reader 每次 dispatch 現受 32 KiB socket read budget 與 32 KiB input processing budget 約束，以避免單一 busy connection 長時間壟斷 level-triggered event-loop iteration。
-
-Native response transaction 現已加入第一個可執行 response transaction slice：`NEW → COMMITTED → FINISHED`，並有不可恢復的 `FAILED` 狀態；第一次 body write 觸發 implicit commit，固定大小 body staging buffer 與 Content-Length completion invariant 已有獨立 regression test。response header serialization 已有受限 final-response wire slice；另已加入 bounded non-blocking output writer，以 32 KiB writable work budget 處理 partial write、`EAGAIN` continuation 與 peer-close/error mapping；其 EPOLLOUT continuation、connection-owned writer 與 registry output pin 已有 regression test。這些仍不是完整 HTTP/1.1 response implementation 或 Servlet response facade。
-
-目前尚未完成：正式多 worker listener/accept ownership、完整 HTTP/1.1 request/response state machine、完整 response header field collection/validation、response filter pipeline、response ownership 與 Servlet facade、async dispatch、real timeout source、完整 client-disconnect policy、shutdown drain、TCK、sanitizer/fuzz、Windows IOCP 與其他平台 event backend。
-
-目前 request handoff 已具備第一個 executable canonical boundary：HTTP parser → ck_request_init_http() → versioned request descriptor → JNI 一次傳遞 compact metadata/body DirectByteBuffer views → Java NativeRequest。此 slice 目前只驗證 GET／HTTP/1.1 的薄 handoff，尚不是完整 HttpServletRequest。詳細契約見 docs/REQUEST_HANDOFF.md。
+所有「已實作」「已通過」「更快」或「更安全」的宣稱都必須由 UCRT64/Windows 可重現的 source review、tests 或 measurement 支持。

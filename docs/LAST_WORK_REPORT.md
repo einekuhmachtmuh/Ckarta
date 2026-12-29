@@ -1,49 +1,29 @@
-# Last Work Report — UCRT64-only Platform Direction
+# Last Work Report — UCRT64 build-path repair
 
 Date: 2026-12-29
 Branch: UCRT64-dev
-Baseline HEAD: f710c3ff70c696b532e62d21ca197189ac916bf0
 
-## User-approved scope
+## User-reported failure and diagnosis
 
-Ckarta on UCRT64-dev is an independent Windows x64/UCRT product. Linux/main requirements, Linux CI, Linux runtime parity, and cross-platform preservation are no longer product requirements or implementation gates. The required implementation direction is aggressive, evidence-based optimization using documented native Win32/Winsock APIs.
+The reported compiler errors contain two independent causes:
 
-## Changes committed
+1. JNI platform header: the current Makefile included `$JAVA_HOME/include` and `$JAVA_HOME/include/linux`. A Windows JDK uses `$JAVA_HOME/include/win32/jni_md.h`; the missing file is therefore caused by an incorrect platform include directory, not by the mere presence of `jni.h`.
+2. Linux-only implementation: the same Makefile directly compiled epoll/eventfd/POSIX socket sources. `sys/epoll.h`, `sys/eventfd.h` and `netinet/in.h` are not Windows UCRT64 headers. Adding the JNI include directory cannot fix those errors.
 
-- Root WORKING_RULES and docs/WORK_PROMPT.txt now define the UCRT64-only product mandate.
-- docs/rules/PROJECT_CONTRACTS.md now makes documented Win32/Winsock the primary platform contract, prohibits POSIX compatibility layers solely for source similarity, and requires Windows-native completion/lifetime design.
-- docs/WORK_STATE.md resets the implementation gates around UCRT64 build, native threading, Winsock ownership, IOCP, Windows CI, PE dependency closure, and Windows product tests.
-- docs/DOCUMENT_MAP.md routes platform work to Windows-native contracts.
-- docs/EVENT_BACKEND.md now defines IOCP completion semantics, OVERLAPPED lifetime, cancellation races, batching, error domains, and shutdown.
-- docs/COMPLETION_NOTIFICATION_RESEARCH.md now defines IOCP-based internal completion delivery.
-- docs/BUILD_SYSTEM.md removes Linux build parity as a target and states the Windows-only build contract.
-- docs/THREAD_MODEL.md and docs/WORKING_TREE.md now describe native Windows direction.
-- Linux platform comparison, pthread, and io_uring research documents are explicitly marked historical/non-normative.
+## Changes
 
-## Verified repository facts
+- Replaced the completion queue with a Win32 bounded ring, critical section, condition variable and dedicated software IOCP notification port.
+- Replaced pthread JNI runtime synchronization/thread creation with Win32 synchronization and `_beginthreadex`.
+- Changed JVM loading to Windows `jvm.dll` via `LoadLibraryExW` / `GetProcAddress`; fixed the JNI `dispatchAsync` descriptor to match Java's two ByteBuffer arguments.
+- Changed C main smoke orchestration to wait for IOCP software-completion notifications, not epoll/eventfd.
+- Ported completion queue and request-race tests to Win32 threads.
+- Added UCRT64-only `scripts/build.sh`, thin Makefile aliases, and Windows Actions workflow.
+- Removed POSIX socket/event/readiness transport and its Linux-only tests from the product tree; retained transport-independent HTTP parser/framing/body/response components.
 
-- Current source is still Linux/POSIX, not Windows-native.
-- Root Makefile uses Linux JNI paths, ELF rpath, and -pthread.
-- c/platform/ck_socket.c uses POSIX int descriptors and errno.
-- c/event/ck_event_loop.c uses epoll; c/event/ck_completion_notification.c uses eventfd.
-- Connection registry, completion queue, and JNI runtime contain pthread dependencies.
-- No Windows IOCP/Winsock implementation, UCRT64 build script, or UCRT64 CI workflow exists in the inspected tree.
-- The current branch had no Actions runs and no open PR at the time of inspection. Linux/main CI was intentionally not treated as a gate.
+## Important scope limit
 
-## Not done / not verified
+This repairs the UCRT64 JNI/software-completion smoke build path. It does not implement Winsock listener/AcceptEx/WSARecv/WSASend, a socket-attached network IOCP backend, TLS, a production HTTP server or complete Servlet 6.1 compatibility.
 
-- No C/Java source implementation was changed in this slice.
-- No Linux-only source or tests were deleted; their UCRT64 value has not yet been evaluated against a complete Windows replacement.
-- No UCRT64 compile, native tests, Windows runtime, JNI bootstrap, PE import/dependency audit, or performance benchmark was run.
-- The local container could not clone the repository in the previous attempt because DNS resolution for github.com failed. GitHub repository file APIs were used for this documentation update.
+## Verification
 
-## Next implementation order
-
-1. Create deterministic MSYS2 UCRT64 build entry point and Windows CI; replace Linux-only Makefile flags and JNI paths.
-2. Replace pthread use with measured native Win32 synchronization and CRT-compatible worker lifecycle.
-3. Replace POSIX socket fd/result/error assumptions with Winsock SOCKET ownership.
-4. Replace epoll/eventfd with overlapped Winsock + IOCP, including operation/buffer/OVERLAPPED lifetime, cancellation, completion batching, and shutdown.
-5. Port/rewrite tests for Windows semantics; remove obsolete Linux-only source/tests after dependency and reference review.
-6. Verify JDK 21 JNI loading, clean-machine dependency closure, and reproducible Windows benchmarks.
-
-Detailed current state and gates are in docs/WORK_STATE.md.
+The editing environment did not provide an MSYS2 UCRT64 compiler or Windows runtime. No Windows compile, native/Java test, JVM launch, PE import audit or network integration test is claimed as passed. The Windows Actions result for the exact committed HEAD must be checked.

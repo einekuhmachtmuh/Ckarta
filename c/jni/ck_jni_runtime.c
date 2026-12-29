@@ -1,21 +1,21 @@
 #include "ck_jni_runtime.h"
 
-#include "ck_request.h"
 #include "../error/ck_error.h"
 
+#include <errno.h>
+#include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <stdint.h>
+#include <wchar.h>
 
-static void ck_runtime_sync_fatal(const char *operation, int result)
+struct ck_worker_args
 {
-	if (result != 0)
-	{
-		fprintf(stderr, "CKARTA_SYNC_ERROR=%s:%d\n", operation, result);
-		abort();
-	}
-}
+	ck_runtime_t *runtime;
+	ck_request_t *requests;
+	size_t request_count;
+	int result;
+};
 
 static int ck_check_java_exception(JNIEnv *env, const char *operation)
 {
@@ -25,13 +25,105 @@ static int ck_check_java_exception(JNIEnv *env, const char *operation)
 	}
 
 	fprintf(stderr, "CKARTA_JAVA_EXCEPTION=%s\n", operation);
+	(*env)->ExceptionDescribe(env);
+	(*env)->ExceptionClear(env);
 	return -1;
 }
 
+static void ck_runtime_publish_bootstrap(ck_runtime_t *runtime, int status)
+{
+	EnterCriticalSection(&runtime->lock);
+	runtime->bootstrap_status = status;
+	runtime->bootstrap_done = 1;
+	WakeConditionVariable(&runtime->condition);
+	LeaveCriticalSection(&runtime->lock);
+}
+
+static int ck_runtime_load_jvm(ck_runtime_t *runtime)
+{
+	wchar_t java_home[32768];
+	wchar_t java_bin[32768];
+	wchar_t jvm_path[32768];
+	DWORD length;
+	int written;
+	FARPROC entry;
+
+	length = GetEnvironmentVariableW(L"JAVA_HOME", java_home,
+			(DWORD)(sizeof(java_home) / sizeof(java_home[0])));
+	if (length == 0 || length >= (DWORD)(sizeof(java_home) / sizeof(java_home[0])))
+	{
+		DWORD error = length == 0 ? GetLastError() : ERROR_BUFFER_OVERFLOW;
+		return -(int)(error == ERROR_SUCCESS ? ERROR_ENVVAR_NOT_FOUND : error);
+	}
+
+	written = swprintf(java_bin,
+			sizeof(java_bin) / sizeof(java_bin[0]), L"%ls\\bin", java_home);
+	if (written < 0 || (size_t)written >= sizeof(java_bin) / sizeof(java_bin[0]))
+	{
+		return -ERROR_INSUFFICIENT_BUFFER;
+	}
+	written = swprintf(jvm_path,
+			sizeof(jvm_path) / sizeof(jvm_path[0]),
+			L"%ls\\server\\jvm.dll", java_bin);
+	if (written < 0 || (size_t)written >= sizeof(jvm_path) / sizeof(jvm_path[0]))
+	{
+		return -ERROR_INSUFFICIENT_BUFFER;
+	}
+
+	runtime->java_bin_cookie = AddDllDirectory(java_bin);
+	if (runtime->java_bin_cookie == NULL)
+	{
+		DWORD error = GetLastError();
+		return -(int)(error == ERROR_SUCCESS ? ERROR_PATH_NOT_FOUND : error);
+	}
+
+	runtime->jvm_module = LoadLibraryExW(jvm_path, NULL,
+			LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+			| LOAD_LIBRARY_SEARCH_USER_DIRS
+			| LOAD_LIBRARY_SEARCH_SYSTEM32);
+	if (runtime->jvm_module == NULL)
+	{
+		DWORD error = GetLastError();
+		(void)RemoveDllDirectory(runtime->java_bin_cookie);
+		runtime->java_bin_cookie = NULL;
+		return -(int)(error == ERROR_SUCCESS ? ERROR_MOD_NOT_FOUND : error);
+	}
+
+	entry = GetProcAddress(runtime->jvm_module, "JNI_CreateJavaVM");
+	if (entry == NULL)
+	{
+		DWORD error = GetLastError();
+		(void)FreeLibrary(runtime->jvm_module);
+		runtime->jvm_module = NULL;
+		(void)RemoveDllDirectory(runtime->java_bin_cookie);
+		runtime->java_bin_cookie = NULL;
+		return -(int)(error == ERROR_SUCCESS ? ERROR_PROC_NOT_FOUND : error);
+	}
+
+	_Static_assert(sizeof(entry) == sizeof(runtime->create_java_vm),
+			"GetProcAddress and JNI function pointer sizes must match");
+	memcpy(&runtime->create_java_vm, &entry, sizeof(entry));
+	return 0;
+}
+
+static void ck_runtime_unload_jvm(ck_runtime_t *runtime)
+{
+	if (runtime->jvm_module != NULL)
+	{
+		(void)FreeLibrary(runtime->jvm_module);
+		runtime->jvm_module = NULL;
+	}
+	if (runtime->java_bin_cookie != NULL)
+	{
+		(void)RemoveDllDirectory(runtime->java_bin_cookie);
+		runtime->java_bin_cookie = NULL;
+	}
+	runtime->create_java_vm = NULL;
+}
 
 static jint ck_native_publish_completion(JNIEnv *env, jclass clazz,
-		jlong queue_handle, jlong request_id, jlong owner_token,
-		jlong lifetime_token, jlong cycle_id, jlong result, jint status)
+	jlong queue_handle, jlong request_id, jlong owner_token,
+	jlong lifetime_token, jlong cycle_id, jlong result, jint status)
 {
 	ck_completion_record_t record;
 	ck_completion_queue_t *queue;
@@ -57,7 +149,6 @@ static jint ck_native_publish_completion(JNIEnv *env, jclass clazz,
 	record.cycle_id = (uint64_t)cycle_id;
 	record.result = (int64_t)result;
 	record.status = (int32_t)status;
-
 	return (jint)ck_completion_queue_push_wait(queue, &record);
 }
 
@@ -85,7 +176,6 @@ static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
 
 	_Static_assert(sizeof(uintptr_t) <= sizeof(jlong),
 			"runtime queue pointer must fit in jlong");
-
 	queue_handle = (jlong)(uintptr_t)(void *)queue;
 	if (queue_handle <= 0)
 	{
@@ -101,13 +191,14 @@ static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
 	if ((*env)->RegisterNatives(env, runtime_class, methods,
 			(jint)(sizeof(methods) / sizeof(methods[0]))) != JNI_OK)
 	{
-		ck_check_java_exception(env, "RegisterNatives");
+		(void)ck_check_java_exception(env, "RegisterNatives");
 		(*env)->DeleteLocalRef(env, runtime_class);
 		return -1;
 	}
 
 	method = (*env)->GetStaticMethodID(env, runtime_class, "start", "(J)V");
-	if (ck_check_java_exception(env, "GetStaticMethodID(start)") != 0 || method == NULL)
+	if (ck_check_java_exception(env, "GetStaticMethodID(start)") != 0
+			|| method == NULL)
 	{
 		(*env)->DeleteLocalRef(env, runtime_class);
 		return -1;
@@ -123,6 +214,7 @@ static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
 	(*env)->DeleteLocalRef(env, runtime_class);
 	return 0;
 }
+
 static int ck_call_stop(JNIEnv *env)
 {
 	jclass runtime_class;
@@ -152,31 +244,35 @@ static int ck_call_stop(JNIEnv *env)
 	return 0;
 }
 
-static void *ck_bootstrap_main(void *arg)
+static unsigned __stdcall ck_bootstrap_main(void *argument)
 {
-	ck_runtime_t *runtime = arg;
+	ck_runtime_t *runtime = (ck_runtime_t *)argument;
 	JNIEnv *env = NULL;
-	JavaVMOption option;
 	JavaVMInitArgs args;
+	JavaVMOption option;
 	JavaVM *vm = NULL;
 	char option_string[4096];
 	jint create_result;
 	int start_status;
 	int option_length;
-	int result;
 	int stop_status;
 
+	start_status = ck_runtime_load_jvm(runtime);
+	if (start_status != 0)
+	{
+		runtime->shutdown_status = start_status;
+		ck_runtime_publish_bootstrap(runtime, start_status);
+		return 1;
+	}
 
 	option_length = snprintf(option_string, sizeof(option_string),
 			"-Djava.class.path=%s", runtime->class_path);
 	if (option_length < 0 || (size_t)option_length >= sizeof(option_string))
 	{
-		ck_runtime_sync_fatal("bootstrap.mutex_lock", pthread_mutex_lock(&runtime->lock));
-		runtime->bootstrap_status = JNI_EINVAL;
-		runtime->bootstrap_done = 1;
-		ck_runtime_sync_fatal("bootstrap.cond_broadcast", pthread_cond_broadcast(&runtime->condition));
-		ck_runtime_sync_fatal("bootstrap.mutex_unlock", pthread_mutex_unlock(&runtime->lock));
-		return NULL;
+		runtime->shutdown_status = JNI_EINVAL;
+		ck_runtime_publish_bootstrap(runtime, JNI_EINVAL);
+		ck_runtime_unload_jvm(runtime);
+		return 1;
 	}
 
 	option.optionString = option_string;
@@ -187,98 +283,97 @@ static void *ck_bootstrap_main(void *arg)
 	args.options = &option;
 	args.ignoreUnrecognized = JNI_TRUE;
 
-	create_result = JNI_CreateJavaVM(&vm, (void **)&env, &args);
-
-	ck_runtime_sync_fatal("bootstrap.mutex_lock", pthread_mutex_lock(&runtime->lock));
-	if (create_result != JNI_OK)
+	create_result = runtime->create_java_vm(&vm, (void **)&env, &args);
+	if (create_result != JNI_OK || vm == NULL || env == NULL)
 	{
-		runtime->bootstrap_status = create_result;
-		runtime->bootstrap_done = 1;
-		ck_runtime_sync_fatal("bootstrap.cond_broadcast", pthread_cond_broadcast(&runtime->condition));
-		ck_runtime_sync_fatal("bootstrap.mutex_unlock", pthread_mutex_unlock(&runtime->lock));
-		return NULL;
+		start_status = create_result == JNI_OK ? JNI_ERR : (int)create_result;
+		runtime->shutdown_status = start_status;
+		ck_runtime_publish_bootstrap(runtime, start_status);
+		ck_runtime_unload_jvm(runtime);
+		return 1;
 	}
 
 	runtime->vm = vm;
-	ck_runtime_sync_fatal("bootstrap.mutex_unlock", pthread_mutex_unlock(&runtime->lock));
-
 	start_status = ck_call_start(env, &runtime->completion_queue);
 
-	ck_runtime_sync_fatal("bootstrap.mutex_lock", pthread_mutex_lock(&runtime->lock));
+	EnterCriticalSection(&runtime->lock);
 	runtime->bootstrap_status = start_status;
 	runtime->bootstrap_done = 1;
-	ck_runtime_sync_fatal("bootstrap.cond_broadcast", pthread_cond_broadcast(&runtime->condition));
-
+	WakeConditionVariable(&runtime->condition);
 	while (!runtime->shutdown_requested && start_status == 0)
 	{
-		ck_runtime_sync_fatal("bootstrap.cond_wait", pthread_cond_wait(&runtime->condition, &runtime->lock));
+		if (!SleepConditionVariableCS(&runtime->condition,
+				&runtime->lock, INFINITE))
+		{
+			DWORD error = GetLastError();
+			runtime->shutdown_status = -(int)(error == ERROR_SUCCESS
+					? ERROR_GEN_FAILURE : error);
+			break;
+		}
 	}
-
-	ck_runtime_sync_fatal("bootstrap.mutex_unlock", pthread_mutex_unlock(&runtime->lock));
+	LeaveCriticalSection(&runtime->lock);
 
 	if (start_status == 0)
 	{
-		result = ck_completion_queue_close(&runtime->completion_queue);
-		if (result != 0 && result != 1)
-		{
-			runtime->shutdown_status = result;
-			start_status = result;
-		}
-
+		/* Stop Java admission and executor workers before closing publishers. */
 		stop_status = ck_call_stop(env);
 		if (stop_status != 0 && runtime->shutdown_status == 0)
 		{
-			runtime->shutdown_status = -1;
+			runtime->shutdown_status = stop_status;
 		}
 	}
-	else
+	else if (runtime->shutdown_status == 0)
 	{
 		runtime->shutdown_status = start_status;
 	}
 
-	create_result = (*vm)->DestroyJavaVM(vm);
-	if (create_result != JNI_OK && runtime->shutdown_status == 0)
+	stop_status = ck_completion_queue_close(&runtime->completion_queue);
+	if (stop_status != 0 && stop_status != 1 && runtime->shutdown_status == 0)
 	{
-		runtime->shutdown_status = create_result;
+		runtime->shutdown_status = stop_status;
 	}
 
-	return NULL;
+	create_result = (*vm)->DestroyJavaVM(vm);
+	if (create_result != JNI_OK)
+	{
+		if (runtime->shutdown_status == 0)
+		{
+			runtime->shutdown_status = (int)create_result;
+		}
+		/* Keep jvm.dll loaded if JVM destruction did not complete. */
+	}
+	else
+	{
+		runtime->vm = NULL;
+		ck_runtime_unload_jvm(runtime);
+	}
+	return 0;
 }
 
-struct ck_worker_args
-{
-	ck_runtime_t *runtime;
-	ck_request_t *requests;
-	size_t request_count;
-	int result;
-};
-
 static int ck_call_dispatch_async(JNIEnv *env,
-		const ck_request_descriptor_t *descriptor)
+	const ck_request_descriptor_t *descriptor)
 {
 	jclass runtime_class;
 	jmethodID method;
-	jobject metadata_buffer;
-	jobject body_buffer;
+	jobject metadata_buffer = NULL;
+	jobject body_buffer = NULL;
 
 	runtime_class = (*env)->FindClass(env, "org/ckarta/bootstrap/CkartaRuntime");
-	if (ck_check_java_exception(env, "FindClass(dispatchAsync)") != 0 ||
-			runtime_class == NULL)
+	if (ck_check_java_exception(env, "FindClass(dispatchAsync)") != 0
+			|| runtime_class == NULL)
 	{
 		return -1;
 	}
 
 	method = (*env)->GetStaticMethodID(env, runtime_class, "dispatchAsync",
-			"(JJJLjava/nio/ByteBuffer;)V");
-	if (ck_check_java_exception(env, "GetStaticMethodID(dispatchAsync)") != 0 ||
-			method == NULL)
+			"(JJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)V");
+	if (ck_check_java_exception(env, "GetStaticMethodID(dispatchAsync)") != 0
+			|| method == NULL)
 	{
 		(*env)->DeleteLocalRef(env, runtime_class);
 		return -1;
 	}
 
-	metadata_buffer = NULL;
-	body_buffer = NULL;
 	if (descriptor->metadata_length != 0)
 	{
 		metadata_buffer = (*env)->NewDirectByteBuffer(env,
@@ -340,9 +435,9 @@ static int ck_call_dispatch_async(JNIEnv *env,
 	return 0;
 }
 
-static void *ck_worker_main(void *arg)
+static unsigned __stdcall ck_worker_main(void *argument)
 {
-	struct ck_worker_args *worker = arg;
+	struct ck_worker_args *worker = (struct ck_worker_args *)argument;
 	JNIEnv *env = NULL;
 	jint result;
 	size_t i;
@@ -350,15 +445,15 @@ static void *ck_worker_main(void *arg)
 	if (worker->request_count == 0)
 	{
 		worker->result = -1;
-		return NULL;
+		return 1;
 	}
 
 	result = (*worker->runtime->vm)->AttachCurrentThread(worker->runtime->vm,
 			(void **)&env, NULL);
 	if (result != JNI_OK)
 	{
-		worker->result = result;
-		return NULL;
+		worker->result = (int)result;
+		return 1;
 	}
 
 	worker->result = 0;
@@ -374,7 +469,6 @@ static void *ck_worker_main(void *arg)
 				&worker->requests[i].descriptor) != 0)
 		{
 			ck_error_t error;
-
 			ck_error_init(&error);
 			if (ck_error_set(&error, CK_ERROR_CATEGORY_JNI,
 					CK_ERROR_CODE_JNI_FAILURE, 500,
@@ -385,7 +479,6 @@ static void *ck_worker_main(void *arg)
 				worker->result = -1;
 				continue;
 			}
-
 			worker->result = -1;
 		}
 	}
@@ -395,23 +488,27 @@ static void *ck_worker_main(void *arg)
 	{
 		worker->result = -1;
 	}
-
-	return NULL;
+	return 0;
 }
 
 int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
-		ck_request_t *requests, size_t request_count)
+	ck_request_t *requests, size_t request_count)
 {
 	struct ck_worker_args worker;
-	int result;
+	uintptr_t thread_value;
+	HANDLE thread;
+	DWORD wait_result;
+	int rejected;
 
 	if (runtime == NULL || requests == NULL || request_count == 0)
 	{
 		return -1;
 	}
-
-	if (runtime->vm == NULL || runtime->shutdown_requested
-			|| runtime->shutdown_complete)
+	EnterCriticalSection(&runtime->lock);
+	rejected = runtime->vm == NULL || runtime->shutdown_requested
+			|| runtime->shutdown_complete;
+	LeaveCriticalSection(&runtime->lock);
+	if (rejected)
 	{
 		return -1;
 	}
@@ -421,17 +518,25 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 	worker.requests = requests;
 	worker.request_count = request_count;
 
-	result = pthread_create(&runtime->worker_thread, NULL, ck_worker_main, &worker);
-	if (result != 0)
+	thread_value = _beginthreadex(NULL, 0, ck_worker_main, &worker, 0, NULL);
+	if (thread_value == 0)
 	{
-		return result;
+		return errno == 0 ? -ERROR_NOT_ENOUGH_MEMORY : -errno;
 	}
-
-	return pthread_join(runtime->worker_thread, NULL) == 0 ? 0 : -1;
+	thread = (HANDLE)thread_value;
+	wait_result = WaitForSingleObject(thread, INFINITE);
+	if (wait_result != WAIT_OBJECT_0)
+	{
+		DWORD error = GetLastError();
+		(void)CloseHandle(thread);
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
+	(void)CloseHandle(thread);
+	return worker.result;
 }
 
 int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
-		size_t request_count)
+	size_t request_count)
 {
 	ck_completion_record_t completion;
 	int result;
@@ -456,25 +561,22 @@ int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
 				&& completion.lifetime_token == requests[i].descriptor.lifetime_token
 				&& completion.cycle_id == 1U)
 		{
-			printf("CKARTA_DISPATCH handle=%llu owner=%llu lifetime=%llu result=%lld status=%d\\n",
+			printf("CKARTA_DISPATCH handle=%llu owner=%llu lifetime=%llu result=%lld status=%d\n",
 					(unsigned long long)completion.request_id,
 					(unsigned long long)completion.owner_token,
 					(unsigned long long)completion.lifetime_token,
 					(long long)completion.result,
 					(int)completion.status);
-
 			if (completion.status == 0)
 			{
 				result = ck_request_finish(&requests[i]);
 				return result == 0 ? 1 : (result == 1 ? 2 : -1);
 			}
-
 			{
 				ck_error_t error;
 				ck_error_category_t category;
 				ck_error_code_t code;
 				int32_t http_status;
-
 				if (completion.status == -2)
 				{
 					category = CK_ERROR_CATEGORY_RESOURCE;
@@ -493,7 +595,6 @@ int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
 					code = CK_ERROR_CODE_INTERNAL_INVARIANT;
 					http_status = 500;
 				}
-
 				ck_error_init(&error);
 				if (ck_error_set(&error, category, code, http_status,
 						CK_ERROR_FLAG_CLIENT_VISIBLE, 2,
@@ -501,201 +602,150 @@ int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
 				{
 					return -1;
 				}
-
 				result = ck_request_fail(&requests[i], &error);
 				return result == 0 ? -2 : (result == 1 ? 2 : -1);
 			}
 		}
 	}
-
 	return -3;
 }
 
-int ck_runtime_drain_completion_notification(ck_runtime_t *runtime)
+int ck_runtime_wait_for_completions(ck_runtime_t *runtime, uint32_t timeout_ms)
 {
 	if (runtime == NULL || !runtime->completion_queue_initialized)
-	{
-		return -1;
-	}
-
-	return ck_completion_queue_drain_notification(&runtime->completion_queue);
-}
-int ck_runtime_completion_fd(const ck_runtime_t *runtime)
-{
-	if (runtime == NULL || !runtime->completion_queue_initialized)
-	{
-		return -1;
-	}
-
-	return ck_completion_queue_notify_fd(&runtime->completion_queue);
+		return -ERROR_INVALID_PARAMETER;
+	return ck_completion_queue_wait(&runtime->completion_queue, timeout_ms);
 }
 
 int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 {
-	int result;
+	uintptr_t thread_value;
+	DWORD wait_result;
+	DWORD wait_error;
+	int status;
 
 	if (runtime == NULL || class_path == NULL || class_path[0] == '\0')
-	{
-		return -1;
-	}
+		return -ERROR_INVALID_PARAMETER;
 
 	memset(runtime, 0, sizeof(*runtime));
 	runtime->class_path = class_path;
-	result = ck_completion_queue_init(&runtime->completion_queue);
-	if (result != 0)
+	InitializeCriticalSection(&runtime->lock);
+	InitializeConditionVariable(&runtime->condition);
+	runtime->sync_initialized = 1;
+
+	status = ck_completion_queue_init(&runtime->completion_queue);
+	if (status != 0)
 	{
-		return result;
+		DeleteCriticalSection(&runtime->lock);
+		runtime->sync_initialized = 0;
+		return status;
 	}
 	runtime->completion_queue_initialized = 1;
 
-	result = pthread_mutex_init(&runtime->lock, NULL);
-	if (result != 0)
+	thread_value = _beginthreadex(NULL, 0, ck_bootstrap_main, runtime, 0, NULL);
+	if (thread_value == 0)
 	{
+		status = errno == 0 ? -ERROR_NOT_ENOUGH_MEMORY : -errno;
 		ck_completion_queue_destroy(&runtime->completion_queue);
-		runtime->completion_queue_initialized = 0;
-		return result;
+		DeleteCriticalSection(&runtime->lock);
+		memset(runtime, 0, sizeof(*runtime));
+		return status;
 	}
-
-	result = pthread_cond_init(&runtime->condition, NULL);
-	if (result != 0)
-	{
-		pthread_mutex_destroy(&runtime->lock);
-		ck_completion_queue_destroy(&runtime->completion_queue);
-		runtime->completion_queue_initialized = 0;
-		return result;
-	}
-
-	runtime->sync_initialized = 1;
-
-	result = pthread_create(&runtime->bootstrap_thread, NULL, ck_bootstrap_main, runtime);
-	if (result != 0)
-	{
-		pthread_cond_destroy(&runtime->condition);
-		pthread_mutex_destroy(&runtime->lock);
-		ck_completion_queue_destroy(&runtime->completion_queue);
-		runtime->completion_queue_initialized = 0;
-		runtime->sync_initialized = 0;
-		return result;
-	}
-
+	runtime->bootstrap_thread = (HANDLE)thread_value;
 	runtime->bootstrap_thread_started = 1;
 
-	result = pthread_mutex_lock(&runtime->lock);
-	ck_runtime_sync_fatal("runtime.init.mutex_lock", result);
-
+	EnterCriticalSection(&runtime->lock);
 	while (!runtime->bootstrap_done)
 	{
-		result = pthread_cond_wait(&runtime->condition, &runtime->lock);
-		if (result != 0)
+		if (!SleepConditionVariableCS(&runtime->condition, &runtime->lock, INFINITE))
 		{
-			ck_runtime_sync_fatal("runtime.init.cond_wait", result);
+			DWORD error = GetLastError();
+			runtime->shutdown_requested = 1;
+			runtime->shutdown_status = -(int)(error == ERROR_SUCCESS
+					? ERROR_GEN_FAILURE : error);
+			WakeConditionVariable(&runtime->condition);
+			break;
 		}
 	}
-	result = runtime->bootstrap_status;
-	ck_runtime_sync_fatal("runtime.init.mutex_unlock", pthread_mutex_unlock(&runtime->lock));
+	status = runtime->bootstrap_status;
+	LeaveCriticalSection(&runtime->lock);
 
-	if (result != 0)
+	if (!runtime->bootstrap_done || status != 0)
 	{
-		if (pthread_join(runtime->bootstrap_thread, NULL) != 0)
+		wait_result = WaitForSingleObject(runtime->bootstrap_thread, INFINITE);
+		if (wait_result == WAIT_OBJECT_0)
 		{
-			return -1;
+			(void)CloseHandle(runtime->bootstrap_thread);
 		}
-
-		pthread_cond_destroy(&runtime->condition);
-		pthread_mutex_destroy(&runtime->lock);
+		else if (status == 0)
+		{
+			wait_error = GetLastError();
+			status = -(int)(wait_error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : wait_error);
+		}
+		runtime->bootstrap_thread = NULL;
+		runtime->bootstrap_thread_started = 0;
 		ck_completion_queue_destroy(&runtime->completion_queue);
-		runtime->completion_queue_initialized = 0;
-		runtime->sync_initialized = 0;
+		DeleteCriticalSection(&runtime->lock);
 		memset(runtime, 0, sizeof(*runtime));
-		return -1;
+		return status == 0 ? -1 : status;
 	}
-
 	return 0;
 }
 
 int ck_runtime_shutdown(ck_runtime_t *runtime)
 {
-	int result;
-	int shutdown_status;
+	HANDLE thread;
+	DWORD wait_result;
+	DWORD wait_error;
+	int status;
 
-	if (runtime == NULL || !runtime->sync_initialized
-			|| !runtime->bootstrap_thread_started)
-	{
-		return -1;
-	}
+	if (runtime == NULL || !runtime->sync_initialized)
+		return -ERROR_INVALID_PARAMETER;
 
-	result = pthread_mutex_lock(&runtime->lock);
-	if (result != 0)
-	{
-		return result;
-	}
-
+	EnterCriticalSection(&runtime->lock);
 	if (runtime->shutdown_complete)
 	{
-		shutdown_status = runtime->shutdown_status;
-		(void)pthread_mutex_unlock(&runtime->lock);
-		return shutdown_status;
+		status = runtime->shutdown_status;
+		LeaveCriticalSection(&runtime->lock);
+		return status;
 	}
-
+	if (!runtime->bootstrap_thread_started || runtime->bootstrap_thread == NULL)
+	{
+		LeaveCriticalSection(&runtime->lock);
+		return -1;
+	}
 	runtime->shutdown_requested = 1;
-	result = ck_completion_queue_close(&runtime->completion_queue);
-	if (result != 0 && result != 1)
-	{
-		(void)pthread_mutex_unlock(&runtime->lock);
-		return result;
-	}
+	WakeConditionVariable(&runtime->condition);
+	thread = runtime->bootstrap_thread;
+	LeaveCriticalSection(&runtime->lock);
 
-	result = pthread_cond_broadcast(&runtime->condition);
-	if (result != 0)
+	wait_result = WaitForSingleObject(thread, INFINITE);
+	if (wait_result != WAIT_OBJECT_0)
 	{
-		(void)pthread_mutex_unlock(&runtime->lock);
-		return result;
+		wait_error = GetLastError();
+		return -(int)(wait_error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : wait_error);
 	}
+	(void)CloseHandle(thread);
 
-	result = pthread_mutex_unlock(&runtime->lock);
-	if (result != 0)
-	{
-		return result;
-	}
-
-	result = pthread_join(runtime->bootstrap_thread, NULL);
-	if (result != 0)
-	{
-		return result;
-	}
-
-	result = pthread_mutex_lock(&runtime->lock);
-	if (result != 0)
-	{
-		return result;
-	}
-
+	EnterCriticalSection(&runtime->lock);
+	runtime->bootstrap_thread = NULL;
+	runtime->bootstrap_thread_started = 0;
 	runtime->shutdown_complete = 1;
-	shutdown_status = runtime->shutdown_status;
-	(void)pthread_mutex_unlock(&runtime->lock);
-	return shutdown_status;
+	status = runtime->shutdown_status;
+	LeaveCriticalSection(&runtime->lock);
+	return status;
 }
 
 void ck_runtime_destroy(ck_runtime_t *runtime)
 {
-	int result;
-
 	if (runtime == NULL || !runtime->sync_initialized
 			|| !runtime->shutdown_complete)
-	{
 		return;
-	}
-
-	result = pthread_cond_destroy(&runtime->condition);
-	ck_runtime_sync_fatal("runtime.destroy.cond", result);
-
-	result = pthread_mutex_destroy(&runtime->lock);
-	ck_runtime_sync_fatal("runtime.destroy.mutex", result);
-
 	if (runtime->completion_queue_initialized)
 	{
 		ck_completion_queue_destroy(&runtime->completion_queue);
+		runtime->completion_queue_initialized = 0;
 	}
-
+	DeleteCriticalSection(&runtime->lock);
 	memset(runtime, 0, sizeof(*runtime));
 }

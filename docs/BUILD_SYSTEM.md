@@ -101,7 +101,7 @@ Java tests：
 
 最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock loopback accept lifecycle；這不代表 main executable 已啟動 production network listener。
 
-這是 script 設定的 test inventory，**不是測試已經通過的證據**。只有 UCRT64 Windows runner 對確切 HEAD 的實際結果能證明成功。
+這是 script 設定的 test inventory。GitHub Actions run 959（commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07）已在 Windows UCRT64 完成 environment verification、debug build/tests（含 Winsock loopback）、release build/PE audit 與 clean，全部成功。
 
 ## 8. PE/runtime dependency audit
 
@@ -126,7 +126,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows
 
 使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
 
-本次編輯環境只有 Linux `/usr/bin/gcc`，沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell。已對 `audit_pe_dependencies.sh` 執行本機 `bash -n` syntax check；沒有執行 Windows `objdump` PE resolution、build、PowerShell parsing、JVM launch 或 clean-machine test。新增的 Winsock listener source 與 loopback test 也尚未在 Windows 編譯或執行；新 network slice 及其 PE imports 均為 PENDING。
+本次編輯環境只有 Linux `/usr/bin/gcc`，沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。GitHub Actions run 959（commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07）已由 Windows UCRT64 runner 完成 environment verification、debug build/tests（含 Winsock loopback）、release build/PE import audit 及 clean，全部成功。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
 
 Next gates：
 

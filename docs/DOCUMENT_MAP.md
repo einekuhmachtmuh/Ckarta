@@ -139,4 +139,3 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 
 Before adding or moving any document, identify the existing owner and check for duplicate content. Update this map and all affected cross-references in the same change. Prefer editing an existing owner over adding a new file. Do not create date-based duplicate specialist documents; date-based reports belong in WORK_LOG or historical audit files.
 
-| `docs/LAST_WORK_REPORT.md` | Latest session handoff; full replacement each session, with explicit changes and verification limits. |

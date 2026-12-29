@@ -103,7 +103,14 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 
 Historical audits preserve what was checked at their recorded baseline. They do not override current code, CI, WORK_STATE, or a current specialist contract.
 
-## 8. Task routing
+
+## 8. Build system and toolchain
+
+| Document | Sole responsibility |
+|---|---|
+| \`docs/BUILD_SYSTEM.md\` | Build entry point, \`debug/release/clean\` profiles, C/Java compile-time instrumentation and test exclusion, MSYS2 UCRT64 toolchain, JDK/JNI linking/loading, runtime dependency isolation, packaging, and build verification. |
+
+## 9. Task routing
 
 | Task | Read first |
 |---|---|
@@ -126,7 +133,7 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 | Code/document simplification | WORKING_RULES, docs/rules/DOCUMENT_CONTROL.md, CODE_SIMPLICITY_AND_PERFORMANCE.md |
 | Current status / next task / previous handoff | WORK_STATE, LAST_WORK_REPORT; WORK_LOG only when historical context is needed |
 
-## 9. Authority and conflict resolution
+## 10. Authority and conflict resolution
 
 - User-approved scope and task boundaries govern what work is requested; a plan does not authorize implementation outside that scope.
 - WORKING_RULES and the detailed docs/rules files govern cross-cutting engineering/work policy. MARKDOWN_LATEX_RULES.txt owns Markdown/LaTeX authoring style; NAMING_CONVENTIONS.txt owns project naming and C formatting.
@@ -136,14 +143,6 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 - WORK_LOG and LAST_WORK_REPORT are historical/handoff aids, not sources of current truth.
 - When two documents disagree, inspect their scope, source baseline, and evidence; update the true owner and its dependent indexes. Do not silently choose, duplicate, or merge incompatible requirements.
 
-## 10. Document change rules
+## 11. Document change rules
 
 Before adding or moving any document, identify the existing owner and check for duplicate content. Update this map and all affected cross-references in the same change. Prefer editing an existing owner over adding a new file. Do not create date-based duplicate specialist documents; date-based reports belong in WORK_LOG or historical audit files.
-
-
-
-## 11. Build system and toolchain
-
-| Document | Sole responsibility |
-|---|---|
-| `docs/BUILD_SYSTEM.md` | Public build entry point, `debug/release/clean` profiles, C/Java compile-time instrumentation/test exclusion, MSYS2 UCRT64 toolchain, JDK/JNI link/load, runtime dependency isolation, packaging and build verification. |

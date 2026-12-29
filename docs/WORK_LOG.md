@@ -46,3 +46,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Synchronized project compiler/platform contracts, pthread and thread implementation guidance, event/completion backend routing, WORK_STATE gates, DOCUMENT_MAP and README status.
 - Documentation only: no C/Java source, Makefile, build script, tests or CI workflow changed. No Linux build/test, UCRT64 compile, PE import audit or clean Windows runtime test was performed.
 - UCRT64 runtime independence and Windows build remain unverified; these docs define acceptance criteria rather than report implementation completion.
+
+## 2026-12-29 — Index BUILD_SYSTEM in canonical document map
+
+- Re-read branch \`WORKING_RULES\`, startup/workflow instructions, DOCUMENT_MAP, WORK_STATE, DOCUMENT_CONTROL, Markdown rules, and BUILD_SYSTEM.
+- Found BUILD_SYSTEM was already listed in task routing but its separate ownership section had been appended after the document-change rules as section 11.
+- Moved the Build system and toolchain owner entry before task routing, renumbered subsequent sections, and retained the existing build task route.
+- Added BUILD_SYSTEM to WORK_STATE's authority-entry list; no new procedure or technical contract was duplicated.
+- Documentation/index-only change. No source, build, test, or CI files changed; no build or executable tests were run.

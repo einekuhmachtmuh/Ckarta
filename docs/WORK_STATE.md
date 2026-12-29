@@ -266,6 +266,7 @@ UCRT64-dev (active)
 
 - 新工作啟動與交接順序：repository root `WORKING_RULES` → `docs/WORK_PROMPT.txt` → `docs/DOCUMENT_MAP.md` → 本文件。
 - 全部專題文件的唯一 owner、權威邊界與任務路由：`docs/DOCUMENT_MAP.md`。
+- Build entry point、build profiles、C/Java release compile-out、UCRT64 toolchain 與 runtime dependency policy：`docs/BUILD_SYSTEM.md`。
 - 跨專題工程細則：`docs/rules/DOCUMENT_CONTROL.md`、`PROJECT_CONTRACTS.md`、`RUNTIME_ENGINEERING.md`、`EVIDENCE_AND_VERIFICATION.md`。
 - overall architecture：`docs/ARCHITECTURE.md`；Ckarta 自有 function flow：`docs/CKARTA_FUNCTION_FLOW.md`；各 subsystem contract 依 DOCUMENT_MAP 選讀。
 - 最新工作交接：`docs/LAST_WORK_REPORT.md`；歷史：`docs/WORK_LOG.md`。歷史內容不得覆蓋目前 source/test/CI 證據。

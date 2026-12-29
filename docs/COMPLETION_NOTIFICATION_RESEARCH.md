@@ -24,3 +24,10 @@ Every AcceptEx/WSARecv/WSASend requires a stable operation record containing OVE
 Not implemented: WSAStartup/WSACleanup, SOCKET owner, listener/AcceptEx, WSARecv/WSASend, socket-attached IOCP, network operation records, partial send/receive continuation, closesocket-vs-completion race or final socket-operation retirement. The previous epoll/eventfd/io_uring source and POSIX synchronous socket reader/writer were removed. Transport-independent parser/framing/body/response source remains.
 
 Required tests: concurrent producers, capacity, blocked producer wakeup, close control key, Winsock AcceptEx association, receive/send partial completions, peer disconnect, closesocket-vs-success, close with pending I/O, stale generation, shutdown drain and exact-once release.
+
+
+## First Winsock source slice
+
+A standalone AcceptEx listener module is now present under c/net. It owns WSAStartup/WSACleanup, a dedicated socket-associated IOCP, listener SOCKET lifetime, AcceptEx operation allocation/submission, completion dequeue, SO_UPDATE_ACCEPT_CONTEXT, accepted-socket IOCP association, and exact-once accept-operation retirement. The initial implementation is IPv4-only and uses AcceptEx with zero initial receive bytes.
+
+This does not yet provide a production listener/worker pool, connection owner, WSARecv/WSASend, HTTP transport, or network shutdown integration with the JVM runtime. The loopback test is configured in the debug build but remains unverified until run on Windows UCRT64.

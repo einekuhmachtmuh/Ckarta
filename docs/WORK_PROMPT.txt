@@ -9,6 +9,13 @@ STARTUP — ALWAYS FOLLOW THIS ORDER
 5. Query the live branch, HEAD, tree, working-tree state, relevant branches/PRs, and CI. Treat saved SHAs as historical baselines, not live truth.
 6. Route the task through DOCUMENT_MAP. Read the owning canonical document and only the dependent documents required by the task. Do not indiscriminately reread every specialist document.
 
+PLATFORM MANDATE — UCRT64-ONLY PRODUCT
+1. Treat UCRT64-dev as an independent Windows x64/UCRT product. Do not inherit Linux/main build requirements, CI gates, runtime behavior, portability goals, or acceptance criteria.
+2. Use documented Win32/Winsock APIs as the primary implementation contract. Optimize for native Windows semantics rather than preserving POSIX-shaped APIs for source compatibility. Prefer direct native ownership, completion, synchronization, batching, and lifetime designs where they improve correctness or measured performance.
+3. Existing Linux code is reference material only. Reuse an algorithm or invariant only after checking its applicability to Windows; do not preserve a Linux backend merely to maintain parity. Delete obsolete Linux-only code and tests after dependency/caller/reference review proves they are not needed by the UCRT64 product. Retain useful algorithmic ideas in Windows-native implementations and record the disposition.
+4. Linux/main CI and readiness gates do not block UCRT64 work. The active branch's Windows/UCRT64 compile, tests, runtime, dependency audit, and user-side MSYS2 verification are the relevant gates. Missing UCRT64 CI must be recorded as a verification gap, not replaced by Linux CI.
+5. Do not add a generic portability layer solely to support another OS. Keep the minimum Ckarta-owned boundary needed to isolate Win32 API types/errors and preserve ownership/lifetime invariants.
+
 BEFORE RESEARCH OR EDITING
 1. Define the requested scope, non-goals, affected boundaries, acceptance criteria, and required verification.
 2. Search the canonical owner for the same topic, source path, symbol, caller, field, state, format, decision, or test before creating analysis.

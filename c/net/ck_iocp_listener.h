@@ -1,0 +1,78 @@
+#ifndef CKARTA_NET_IOCP_LISTENER_H
+#define CKARTA_NET_IOCP_LISTENER_H
+
+#include <winsock2.h>
+#include <windows.h>
+#include <mswsock.h>
+#include <stdint.h>
+
+typedef struct ck_net_runtime
+{
+	WSADATA winsock_data;
+	HANDLE completion_port;
+	volatile LONG outstanding_operations;
+	volatile LONG open_sockets;
+	int initialized;
+	int winsock_initialized;
+} ck_net_runtime_t;
+
+typedef struct ck_net_listener
+{
+	ck_net_runtime_t *runtime;
+	CRITICAL_SECTION lock;
+	SOCKET socket;
+	LPFN_ACCEPTEX accept_ex;
+	volatile LONG pending_accepts;
+	int initialized;
+	int closing;
+	int lock_initialized;
+} ck_net_listener_t;
+
+typedef struct ck_net_accept_operation
+{
+	OVERLAPPED overlapped;
+	ck_net_listener_t *listener;
+	SOCKET accept_socket;
+	char address_buffer[2U * (sizeof(SOCKADDR_IN) + 16U)];
+} ck_net_accept_operation_t;
+
+/*
+ * Return zero on success and a negative native error code on failure.
+ * Winsock calls return WSAGetLastError() values; Win32 calls return
+ * GetLastError() values. The caller must preserve that error domain.
+ */
+int ck_net_runtime_init(ck_net_runtime_t *runtime);
+int ck_net_runtime_destroy(ck_net_runtime_t *runtime);
+
+int ck_net_listener_open(ck_net_runtime_t *runtime,
+		ck_net_listener_t *listener, const SOCKADDR_IN *address,
+		int backlog);
+int ck_net_listener_get_local_address(ck_net_listener_t *listener,
+		SOCKADDR_IN *address);
+int ck_net_listener_post_accept(ck_net_listener_t *listener);
+int ck_net_listener_close(ck_net_listener_t *listener);
+int ck_net_listener_destroy(ck_net_listener_t *listener);
+
+/*
+ * Wait returns 1 for one completion, 0 for timeout, or a negative Win32
+ * error. A failed I/O completion is still returned as 1; completion_error
+ * then contains the GetLastError() status for that operation.
+ */
+int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
+		ck_net_listener_t **listener,
+		ck_net_accept_operation_t **operation,
+		DWORD *bytes_transferred, DWORD *completion_error);
+
+/*
+ * Retire exactly one dequeued accept operation. Returns zero and transfers
+ * the accepted SOCKET on success; returns 1 when a successful accept raced
+ * listener shutdown and was intentionally discarded; returns a negative
+ * native error otherwise. The operation record is freed on every valid call.
+ */
+int ck_net_accept_retire(ck_net_accept_operation_t *operation,
+		DWORD completion_error, SOCKET *accepted_socket);
+
+/* Close a successfully accepted socket and update runtime ownership. */
+int ck_net_socket_close(ck_net_runtime_t *runtime, SOCKET *socket_value);
+
+#endif

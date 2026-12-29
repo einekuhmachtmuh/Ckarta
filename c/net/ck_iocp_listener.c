@@ -1,0 +1,437 @@
+#include "ck_iocp_listener.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static int ck_net_close_untracked_socket(SOCKET socket_value)
+{
+	if (socket_value == INVALID_SOCKET)
+	{
+		return 0;
+	}
+	if (closesocket(socket_value) == SOCKET_ERROR)
+	{
+		return -WSAGetLastError();
+	}
+	return 0;
+}
+
+int ck_net_runtime_init(ck_net_runtime_t *runtime)
+{
+	int result;
+
+	if (runtime == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	memset(runtime, 0, sizeof(*runtime));
+	result = WSAStartup(MAKEWORD(2, 2), &runtime->winsock_data);
+	if (result != 0)
+	{
+		return -result;
+	}
+	runtime->winsock_initialized = 1;
+	if (LOBYTE(runtime->winsock_data.wVersion) != 2
+			|| HIBYTE(runtime->winsock_data.wVersion) != 2)
+	{
+		(void)WSACleanup();
+		runtime->winsock_initialized = 0;
+		return -WSAVERNOTSUPPORTED;
+	}
+
+	runtime->completion_port = CreateIoCompletionPort(
+			INVALID_HANDLE_VALUE, NULL, 0, 0);
+	if (runtime->completion_port == NULL)
+	{
+		DWORD error = GetLastError();
+		(void)WSACleanup();
+		runtime->winsock_initialized = 0;
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
+
+	runtime->initialized = 1;
+	return 0;
+}
+
+int ck_net_runtime_destroy(ck_net_runtime_t *runtime)
+{
+	DWORD error;
+
+	if (runtime == NULL || !runtime->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (InterlockedCompareExchange(&runtime->outstanding_operations, 0, 0) != 0
+			|| InterlockedCompareExchange(&runtime->open_sockets, 0, 0) != 0)
+	{
+		return -ERROR_BUSY;
+	}
+
+	if (!CloseHandle(runtime->completion_port))
+	{
+		error = GetLastError();
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
+	runtime->completion_port = NULL;
+
+	if (runtime->winsock_initialized)
+	{
+		if (WSACleanup() == SOCKET_ERROR)
+		{
+			return -WSAGetLastError();
+		}
+		runtime->winsock_initialized = 0;
+	}
+	runtime->initialized = 0;
+	return 0;
+}
+
+static int ck_net_listener_release_socket(ck_net_listener_t *listener)
+{
+	SOCKET socket_value = listener->socket;
+
+	if (socket_value == INVALID_SOCKET)
+	{
+		return 0;
+	}
+	if (closesocket(socket_value) == SOCKET_ERROR)
+	{
+		return -WSAGetLastError();
+	}
+	listener->socket = INVALID_SOCKET;
+	InterlockedDecrement(&listener->runtime->open_sockets);
+	return 0;
+}
+
+int ck_net_listener_open(ck_net_runtime_t *runtime,
+	ck_net_listener_t *listener, const SOCKADDR_IN *address, int backlog)
+{
+	DWORD bytes_returned = 0;
+	GUID accept_ex_guid = WSAID_ACCEPTEX;
+	SOCKET socket_value;
+	int result;
+
+	if (runtime == NULL || !runtime->initialized || listener == NULL
+			|| address == NULL || backlog <= 0)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	memset(listener, 0, sizeof(*listener));
+	listener->socket = INVALID_SOCKET;
+	listener->runtime = runtime;
+	InitializeCriticalSection(&listener->lock);
+	listener->lock_initialized = 1;
+
+	socket_value = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, WSA_FLAG_OVERLAPPED);
+	if (socket_value == INVALID_SOCKET)
+	{
+		result = -WSAGetLastError();
+		goto fail;
+	}
+	listener->socket = socket_value;
+	InterlockedIncrement(&runtime->open_sockets);
+
+	if (CreateIoCompletionPort((HANDLE)socket_value,
+			runtime->completion_port, (ULONG_PTR)listener, 0) == NULL)
+	{
+		DWORD error = GetLastError();
+		result = -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		goto fail;
+	}
+
+	if (WSAIoctl(socket_value, SIO_GET_EXTENSION_FUNCTION_POINTER,
+			&accept_ex_guid, sizeof(accept_ex_guid),
+			&listener->accept_ex, sizeof(listener->accept_ex),
+			&bytes_returned, NULL, NULL) == SOCKET_ERROR)
+	{
+		result = -WSAGetLastError();
+		goto fail;
+	}
+
+	if (bind(socket_value, (const SOCKADDR *)address,
+			(int)sizeof(*address)) == SOCKET_ERROR)
+	{
+		result = -WSAGetLastError();
+		goto fail;
+	}
+	if (listen(socket_value, backlog) == SOCKET_ERROR)
+	{
+		result = -WSAGetLastError();
+		goto fail;
+	}
+
+	listener->initialized = 1;
+	return 0;
+
+fail:
+	(void)ck_net_listener_release_socket(listener);
+	DeleteCriticalSection(&listener->lock);
+	memset(listener, 0, sizeof(*listener));
+	return result;
+}
+
+int ck_net_listener_get_local_address(ck_net_listener_t *listener,
+	SOCKADDR_IN *address)
+{
+	int address_length = (int)sizeof(*address);
+	int result;
+
+	if (listener == NULL || address == NULL || !listener->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&listener->lock);
+	if (listener->closing || listener->socket == INVALID_SOCKET)
+	{
+		LeaveCriticalSection(&listener->lock);
+		return -WSAESHUTDOWN;
+	}
+	result = getsockname(listener->socket, (SOCKADDR *)address,
+			&address_length);
+	if (result == SOCKET_ERROR)
+	{
+		result = -WSAGetLastError();
+	}
+	LeaveCriticalSection(&listener->lock);
+	return result;
+}
+
+int ck_net_listener_post_accept(ck_net_listener_t *listener)
+{
+	ck_net_accept_operation_t *operation;
+	DWORD bytes_received = 0;
+	BOOL accepted;
+	int error;
+
+	if (listener == NULL || !listener->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&listener->lock);
+	if (listener->closing || listener->socket == INVALID_SOCKET)
+	{
+		LeaveCriticalSection(&listener->lock);
+		return -WSAESHUTDOWN;
+	}
+
+	operation = (ck_net_accept_operation_t *)calloc(1, sizeof(*operation));
+	if (operation == NULL)
+	{
+		LeaveCriticalSection(&listener->lock);
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+
+	operation->accept_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, WSA_FLAG_OVERLAPPED);
+	if (operation->accept_socket == INVALID_SOCKET)
+	{
+		error = WSAGetLastError();
+		free(operation);
+		LeaveCriticalSection(&listener->lock);
+		return -error;
+	}
+	operation->listener = listener;
+	InterlockedIncrement(&listener->runtime->open_sockets);
+	InterlockedIncrement(&listener->runtime->outstanding_operations);
+	InterlockedIncrement(&listener->pending_accepts);
+
+	accepted = listener->accept_ex(listener->socket,
+			operation->accept_socket, operation->address_buffer, 0,
+			(DWORD)(sizeof(SOCKADDR_IN) + 16U),
+			(DWORD)(sizeof(SOCKADDR_IN) + 16U),
+			&bytes_received, &operation->overlapped);
+	if (!accepted)
+	{
+		error = WSAGetLastError();
+		if (error != WSA_IO_PENDING)
+		{
+			(void)ck_net_close_untracked_socket(operation->accept_socket);
+			InterlockedDecrement(&listener->runtime->open_sockets);
+			InterlockedDecrement(&listener->runtime->outstanding_operations);
+			InterlockedDecrement(&listener->pending_accepts);
+			free(operation);
+			LeaveCriticalSection(&listener->lock);
+			return -error;
+		}
+	}
+
+	LeaveCriticalSection(&listener->lock);
+	return 0;
+}
+
+int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
+	ck_net_listener_t **listener, ck_net_accept_operation_t **operation,
+	DWORD *bytes_transferred, DWORD *completion_error)
+{
+	DWORD bytes = 0;
+	ULONG_PTR completion_key = 0;
+	LPOVERLAPPED overlapped = NULL;
+	BOOL result;
+	DWORD error;
+
+	if (runtime == NULL || !runtime->initialized || listener == NULL
+			|| operation == NULL || bytes_transferred == NULL
+			|| completion_error == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	result = GetQueuedCompletionStatus(runtime->completion_port, &bytes,
+			&completion_key, &overlapped, timeout_ms);
+	if (overlapped == NULL)
+	{
+		if (!result)
+		{
+			error = GetLastError();
+			if (error == WAIT_TIMEOUT)
+			{
+				return 0;
+			}
+			return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		}
+		return -ERROR_INVALID_DATA;
+	}
+
+	*listener = (ck_net_listener_t *)completion_key;
+	*operation = CONTAINING_RECORD(overlapped,
+			ck_net_accept_operation_t, overlapped);
+	*bytes_transferred = bytes;
+	*completion_error = result ? ERROR_SUCCESS : GetLastError();
+	if (*listener == NULL || (*operation)->listener != *listener)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+	return 1;
+}
+
+int ck_net_accept_retire(ck_net_accept_operation_t *operation,
+	DWORD completion_error, SOCKET *accepted_socket)
+{
+	ck_net_listener_t *listener;
+	SOCKET socket_value;
+	int result = 0;
+	int discard = 0;
+
+	if (operation == NULL || operation->listener == NULL
+			|| accepted_socket == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	*accepted_socket = INVALID_SOCKET;
+	listener = operation->listener;
+	socket_value = operation->accept_socket;
+
+	EnterCriticalSection(&listener->lock);
+	if (completion_error == ERROR_SUCCESS && !listener->closing
+			&& listener->socket != INVALID_SOCKET)
+	{
+		if (setsockopt(socket_value, SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT,
+				(const char *)&listener->socket,
+				(int)sizeof(listener->socket)) == SOCKET_ERROR)
+		{
+			result = -WSAGetLastError();
+		}
+		else if (CreateIoCompletionPort((HANDLE)socket_value,
+				listener->runtime->completion_port,
+				(ULONG_PTR)listener, 0) == NULL)
+		{
+			DWORD error = GetLastError();
+			result = -(int)(error == ERROR_SUCCESS
+					? ERROR_GEN_FAILURE : error);
+		}
+		else
+		{
+			*accepted_socket = socket_value;
+			operation->accept_socket = INVALID_SOCKET;
+		}
+	}
+	else if (completion_error == ERROR_SUCCESS)
+	{
+		discard = 1;
+	}
+	else
+	{
+		result = -(int)completion_error;
+	}
+
+	if (operation->accept_socket != INVALID_SOCKET)
+	{
+		if (closesocket(operation->accept_socket) == SOCKET_ERROR
+				&& result == 0)
+		{
+			result = -WSAGetLastError();
+		}
+		else if (result == 0 || discard)
+		{
+			InterlockedDecrement(&listener->runtime->open_sockets);
+		}
+		operation->accept_socket = INVALID_SOCKET;
+	}
+	InterlockedDecrement(&listener->pending_accepts);
+	InterlockedDecrement(&listener->runtime->outstanding_operations);
+	LeaveCriticalSection(&listener->lock);
+
+	free(operation);
+	if (result != 0)
+	{
+		return result;
+	}
+	return discard ? 1 : 0;
+}
+
+int ck_net_listener_close(ck_net_listener_t *listener)
+{
+	int result;
+
+	if (listener == NULL || !listener->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&listener->lock);
+	listener->closing = 1;
+	result = ck_net_listener_release_socket(listener);
+	LeaveCriticalSection(&listener->lock);
+	return result;
+}
+
+int ck_net_listener_destroy(ck_net_listener_t *listener)
+{
+	if (listener == NULL || !listener->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&listener->lock);
+	if (listener->socket != INVALID_SOCKET
+			|| InterlockedCompareExchange(&listener->pending_accepts, 0, 0) != 0)
+	{
+		LeaveCriticalSection(&listener->lock);
+		return -ERROR_BUSY;
+	}
+	listener->initialized = 0;
+	LeaveCriticalSection(&listener->lock);
+	DeleteCriticalSection(&listener->lock);
+	memset(listener, 0, sizeof(*listener));
+	return 0;
+}
+
+int ck_net_socket_close(ck_net_runtime_t *runtime, SOCKET *socket_value)
+{
+	if (runtime == NULL || !runtime->initialized || socket_value == NULL
+			|| *socket_value == INVALID_SOCKET)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (closesocket(*socket_value) == SOCKET_ERROR)
+	{
+		return -WSAGetLastError();
+	}
+	*socket_value = INVALID_SOCKET;
+	InterlockedDecrement(&runtime->open_sockets);
+	return 0;
+}

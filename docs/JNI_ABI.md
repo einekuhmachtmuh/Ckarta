@@ -42,9 +42,9 @@ C 實作用 atomic CAS 保證競爭 cancellation 不重複取得 terminal owners
 
 目前 executable handoff 為：HTTP parser → `ck_request_init_http()` → canonical request descriptor → JNI `dispatchAsync()` → Java `NativeRequest` facade。`ck_request_init_http()` 只複製 method/target/protocol 的 bounded metadata，不複製 header object graph；body 仍由呼叫者保證在 Java borrow lifetime 內有效。
 
-metadata wire view 格式固定為：`u32 method_length | u32 target_length | u32 protocol_length | method bytes | target bytes | protocol bytes | u8 connection_close_required`；u32 使用 network/big-endian order。Java 不取得 `ck_http_request_t` 或其 span pointer。
+metadata wire view 格式固定為：`u32 method_length | u32 target_length | u32 protocol_length | method bytes | target bytes | protocol bytes | u8 connection_close_required`；u32 使用 network/big-endian order。三個 u32 共占 offset 0–11；method bytes 從 offset 12 開始，target/protocol 依前置 payload 長度遞增，close flag 位於 offset `12 + method_length + target_length + protocol_length`；總長度為 `13 + method_length + target_length + protocol_length`。Java 不取得 `ck_http_request_t` 或其 span pointer。
 
-目前 handoff slice 的 Java runtime 只驗證 method=GET、protocol=HTTP/1.1、target 非空且沒有 `Connection: close`，並將 body/metadata 作 read-only DirectByteBuffer view。總長度驗證必須以讀取三個長度欄位前的原始 metadata remaining length 為基準；欄位讀取後的 remaining length 已扣除 12-byte length header。這是 canonical request handoff smoke contract，不是完整 `HttpServletRequest` 實作。
+目前 handoff slice 的 Java runtime 只驗證 method=GET、protocol=HTTP/1.1、target 非空且沒有 `Connection: close`，並將 body/metadata 作 read-only DirectByteBuffer view。總長度驗證必須以讀取三個長度欄位前的原始 metadata remaining length 為基準；欄位讀取後的 remaining length 已扣除 12-byte length header。三個 payload slice 必須從 offset 12 起算，不得將最後的 close flag 誤算入 payload 起點。這是 canonical request handoff smoke contract，不是完整 `HttpServletRequest` 實作。
 
 `tests/java/NativeRequestTest.java` 覆蓋上述 metadata layout、length validation、buffer slice 與 connection-close flag。
 

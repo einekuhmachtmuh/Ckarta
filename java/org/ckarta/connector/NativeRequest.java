@@ -6,6 +6,8 @@ import java.nio.ByteOrder;
 /** Thin request facade over native request metadata and data views. */
 public final class NativeRequest
 {
+	private static final int LENGTH_HEADER_BYTES = 3 * Integer.BYTES;
+	private static final int FIXED_METADATA_BYTES = LENGTH_HEADER_BYTES + Byte.BYTES;
 	private final long handle;
 	private final ByteBuffer metadata;
 	private final ByteBuffer data;
@@ -50,7 +52,7 @@ public final class NativeRequest
 			this.data = data.asReadOnlyBuffer();
 			return;
 		}
-		if (metadataLength < 13)
+		if (metadataLength < FIXED_METADATA_BYTES)
 		{
 			throw new IllegalArgumentException("invalid native request metadata");
 		}
@@ -59,7 +61,7 @@ public final class NativeRequest
 		targetLength = header.getInt();
 		protocolLength = header.getInt();
 		if (methodLength < 0 || targetLength < 0 || protocolLength < 0
-				|| 13L + methodLength + targetLength + protocolLength
+				|| (long) FIXED_METADATA_BYTES + methodLength + targetLength + protocolLength
 					!= metadataLength)
 		{
 			throw new IllegalArgumentException("invalid native request metadata");
@@ -88,26 +90,26 @@ public final class NativeRequest
 	public ByteBuffer methodBytes()
 	{
 		requireMetadata();
-		return metadataSlice(13, methodLength);
+		return metadataSlice(LENGTH_HEADER_BYTES, methodLength);
 	}
 
 	public ByteBuffer targetBytes()
 	{
 		requireMetadata();
-		return metadataSlice(13 + methodLength, targetLength);
+		return metadataSlice(LENGTH_HEADER_BYTES + methodLength, targetLength);
 	}
 
 	public ByteBuffer protocolBytes()
 	{
 		requireMetadata();
-		return metadataSlice(13 + methodLength + targetLength, protocolLength);
+		return metadataSlice(LENGTH_HEADER_BYTES + methodLength + targetLength, protocolLength);
 	}
 
 	public boolean connectionCloseRequired()
 	{
 		requireMetadata();
 		ByteBuffer view = metadata.asReadOnlyBuffer();
-		view.position(12 + 0 + methodLength + targetLength + protocolLength);
+		view.position(LENGTH_HEADER_BYTES + methodLength + targetLength + protocolLength);
 		return view.get() != 0;
 	}
 

@@ -145,3 +145,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added request-correlated Java exception type/message/stack diagnostics to the async worker failure path and a request-correlated diagnostic for executor rejection. No Throwable or stack trace crosses JNI or reaches clients.
 - Added durable build/test failure capture and exception-diagnostic requirements to WORK_PROMPT; synchronized WORK_STATE, BUILD_SYSTEM and JNI_ABI.
 - The editing environment is Linux without MSYS2 UCRT64; no UCRT64 `make test`, Windows JVM smoke, release build, or PE audit is claimed. Exact-HEAD Windows Actions and user-side UCRT64 verification remain required.
+
+
+## 2026-12-29 — Correct NativeRequest payload slice offsets found by regression test
+
+- The new Java 21 regression test first exposed a second defect after the total-length check was corrected: `NativeRequest` began all three payload slices at offset 13, although the C wire layout has only 12 bytes of length fields and begins method bytes at offset 12.
+- Corrected method, target and protocol slice offsets to use the 12-byte header boundary; the connection-close flag remains at offset `12 + method_length + target_length + protocol_length`.
+- Replaced repeated fixed-layout literals with `LENGTH_HEADER_BYTES` and `FIXED_METADATA_BYTES` constants, preserving the 13-byte fixed total for the trailing flag.
+- Verified the standalone `NativeRequestTest` with OpenJDK 21 on Linux: `javac --release 21 -Xlint:all -Werror` and `java -ea` completed with `CKARTA_NATIVE_REQUEST_OK`. This is a Java unit check only, not UCRT64 `make test` or Windows JVM smoke.

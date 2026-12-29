@@ -55,11 +55,11 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 
 ## 7. Verification status
 
-使用者回報的 `make test` failure 已定位為 `NativeRequest` metadata length validation bug：Java 端讀取三個 big-endian length 欄位後，錯誤地以剩餘長度比較包含 12-byte header 的總長度公式。合法 request 因此拋出 `IllegalArgumentException`；Java worker 將其轉為 `status=-1`，native completion router 再將已匹配 request identity 的 failure 映射為 `-2`。這不是 IOCP notification loss 或 request identity mismatch。
+使用者回報的 `make test` failure 已定位為 `NativeRequest` metadata parsing bug 有兩處：其一，Java 端讀取三個 big-endian length 欄位後，錯誤地以剩餘長度比較包含 12-byte header 的總長度公式；其二，三個 payload slice 原本從 offset 13 開始，但 C writer 的 payload 起點是 offset 12。前者令合法 request 拋出 `IllegalArgumentException`，後者會令欄位視圖錯位；Java worker 將其轉為 `status=-1`，native completion router 再將已匹配 request identity 的 failure 映射為 `-2`。這不是 IOCP notification loss 或 request identity mismatch。
 
-已修正為在讀取 length 欄位前保存原始 metadata remaining length，並加入 `NativeRequestTest` 覆蓋合法 metadata、各欄位 slice、connection-close flag、caller buffer position 與負長度 rejection。Java worker 現於 server stderr 記錄 request identity、exception type/message 與 stack trace；executor rejection 另有 request-scoped diagnostic。Throwable 不跨 JNI，也不傳給 client。
+已修正為在讀取 length 欄位前保存原始 metadata remaining length，並將 method/target/protocol slice 起點對齊至 12-byte length header 之後；同時以具名常數表示固定 header/flag 大小。加入 `NativeRequestTest` 覆蓋合法 metadata、各欄位 slice、connection-close flag、caller buffer position 與負長度 rejection。Java worker 現於 server stderr 記錄 request identity、exception type/message 與 stack trace；executor rejection 另有 request-scoped diagnostic。Throwable 不跨 JNI，也不傳給 client。
 
-目前編輯環境是 Linux，`MSYSTEM`／`MINGW_PREFIX` 未設定，compiler 是 Linux `/usr/bin/gcc`，不是產品要求的 MSYS2 UCRT64 toolchain。因此沒有執行或宣稱 UCRT64 `make test`、Windows JVM smoke、release build 或 PE audit 通過。新 HEAD 的 Windows Actions 與使用者端 UCRT64 驗證仍是必要 gate。
+Standalone Java regression check 使用本機 OpenJDK 21（Linux）以 `javac --release 21 -Xlint:all -Werror` 編譯並以 `java -ea` 執行，輸出 `CKARTA_NATIVE_REQUEST_OK`。這只驗證 Java metadata parser/test，不是完整 UCRT64 build 或 Windows JVM smoke。編輯環境的 `MSYSTEM`／`MINGW_PREFIX` 未設定，compiler 是 Linux `/usr/bin/gcc`，不是 MSYS2 UCRT64 toolchain；因此 UCRT64 `make test`、release build 與 PE audit 仍未通過驗證。新 HEAD 的 Windows Actions 與使用者端 UCRT64 驗證仍是必要 gate。
 
 ## 8. Next gates
 

@@ -102,7 +102,7 @@ Java tests：
 
 最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
 
-這是 script 設定的 test inventory。GitHub Actions run 976（commit `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`）完成 environment verification 與 PE import-closure audit，但 debug test 的 pending-receive cancellation assertion 失敗。修正提交 run 977（commit `06a247abe7ee011a77f5b567e97347b3266339c6`）確認 receive submission 為 pending，IOCP dequeued status 為 1236 (`ERROR_CONNECTION_ABORTED`)，不是測試原先預期的 995 (`ERROR_OPERATION_ABORTED`)；release/clean 仍因 debug test 失敗而 skipped。第二次修正保留 raw status 並獨立分類 local close cancellation，其 Windows workflow 尚待驗證。
+這是 script 設定的 test inventory。GitHub Actions run 976 通過 environment verification 與 PE import-closure audit，但 debug test 的 pending-receive cancellation assertion 失敗。Run 977 確認 receive submission 為 pending，IOCP status 為 1236 (`ERROR_CONNECTION_ABORTED`)。Run 978 證明 `cancelled_by_close` 分類與 995/1236 status whitelist 已通過，但其後仍執行一條舊的單一 995 assertion 而失敗；release/clean skipped。最新 commit 已修正該最後 assertion，Windows UCRT64 workflow 待驗證。
 
 ## 8. PE/runtime dependency audit
 

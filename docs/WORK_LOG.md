@@ -238,3 +238,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Microsoft Win32 System Error Codes defines 1236 as `ERROR_CONNECTION_ABORTED`: “The network connection was aborted by the local system.”（「網路連線已由本機系統中止。」） Microsoft closesocket documentation separately specifies WSA_OPERATION_ABORTED for canceled pending Winsock operations. The IOCP API documents that failed completion packets are dequeued with error details available through GetLastError. Keep these evidence layers distinct.
 - Added `cancelled_by_close` to the I/O result. It is true only if the connection SOCKET is already invalid because the owner successfully closed it and the raw IOCP status is either `ERROR_OPERATION_ABORTED` (995) or the observed `ERROR_CONNECTION_ABORTED` (1236). The raw `result.error` is preserved unchanged.
 - Updated the loopback test to assert both close-cancellation classification and the bounded set of raw completion statuses, and updated the canonical event, connection, cancellation, build and work-state documents. This second correction remains pending Windows UCRT64 CI.
+ 
+## 2026-12-30 — remove the remaining cancellation assertion mismatch
+
+- Windows UCRT64 Actions run 978 (commit `8c94e9e03dcfe81b6bab2fb69ce452ca3c6d5dd1`) still failed at the final `assert(io_result.error == ERROR_OPERATION_ABORTED)`.
+- The run emitted no `CK_NET_CANCEL_COMPLETION_STATUS` diagnostic. Given the preceding condition, this means `cancelled_by_close` was true and the raw completion status was in the allowed set (995 or 1236); the subsequent stale assertion still rejected the observed 1236.
+- Replaced the stale assertion with two explicit checks: `cancelled_by_close` must be true, and raw `result.error` must be `ERROR_OPERATION_ABORTED` or `ERROR_CONNECTION_ABORTED`.
+- The latest test/documentation commit's Windows UCRT64 workflow is pending; no success is claimed until it completes.

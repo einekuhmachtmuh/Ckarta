@@ -218,7 +218,9 @@ int main(void)
 				(void *)&runtime,
 				(long long)connection.generation);
 	}
-	assert(io_result.error == ERROR_OPERATION_ABORTED);
+	assert(io_result.cancelled_by_close);
+	assert(io_result.error == ERROR_OPERATION_ABORTED
+			|| io_result.error == ERROR_CONNECTION_ABORTED);
 	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
 	ck_net_io_result_release(&io_result);
 	assert(ck_net_connection_destroy(&connection) == 0);

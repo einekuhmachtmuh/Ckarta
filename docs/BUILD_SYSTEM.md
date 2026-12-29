@@ -192,9 +192,9 @@ Windows build 雖使用 MinGW-w64 GCC/UCRT，runtime backend 仍必須使用 doc
 
 `SRWLOCK` 不支援 recursive acquisition；替換 pthread mutex 前必須檢查 nested lock paths。若無法證明 recursion、fairness assumptions、wait atomicity、wake-one/wake-all、error handling 與 teardown semantics 可接受，不得直接替換。
 
-## 9. Current repository facts 與 blockers
+## 9. Historical repository facts 與 blockers
 
-以本文件任務起始 branch HEAD `cc5ccb428267bfe136f67640fe3aeb845fd9ca9c` 為 baseline：
+以下 source/build observations 取自本文件建立時的 branch baseline `cc5ccb428267bfe136f67640fe3aeb845fd9ca9c`，屬於歷史檢查基線而非 live HEAD 訊息；目前狀態以 `docs/WORK_STATE.md` 與每次工作開始時的 live tree/source/CI recheck 為準：
 
 - Root `Makefile` 是 Linux-oriented：`readlink -f`、JNI `include/linux`、`lib/server`、ELF rpath、colon classpath、shared `-pthread` 與 POSIX utilities。
 - `scripts/build.sh` 與 `scripts/` 目錄不存在。

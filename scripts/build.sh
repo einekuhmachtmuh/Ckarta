@@ -113,7 +113,7 @@ COMMON_FLAGS=(
   -I"$JAVA_HOME_UNIX/include/win32"
   "${OPT_FLAGS[@]}"
 )
-LINK_FLAGS=(-static-libgcc -lws2_32)
+LINK_FLAGS=(-static-libgcc -lmswsock -lws2_32)
 
 PRODUCT_SOURCES=(
   c/core/main.c

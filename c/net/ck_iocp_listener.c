@@ -68,12 +68,15 @@ int ck_net_runtime_destroy(ck_net_runtime_t *runtime)
 		return -ERROR_BUSY;
 	}
 
-	if (!CloseHandle(runtime->completion_port))
+	if (runtime->completion_port != NULL)
 	{
-		error = GetLastError();
-		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		if (!CloseHandle(runtime->completion_port))
+		{
+			error = GetLastError();
+			return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		}
+		runtime->completion_port = NULL;
 	}
-	runtime->completion_port = NULL;
 
 	if (runtime->winsock_initialized)
 	{
@@ -361,12 +364,16 @@ int ck_net_accept_retire(ck_net_accept_operation_t *operation,
 
 	if (operation->accept_socket != INVALID_SOCKET)
 	{
-		if (closesocket(operation->accept_socket) == SOCKET_ERROR
-				&& result == 0)
+		if (closesocket(operation->accept_socket) == SOCKET_ERROR)
 		{
-			result = -WSAGetLastError();
+			int close_error = WSAGetLastError();
+			if (result == 0)
+			{
+				result = -close_error;
+			}
+			*accepted_socket = operation->accept_socket;
 		}
-		else if (result == 0 || discard)
+		else
 		{
 			InterlockedDecrement(&listener->runtime->open_sockets);
 		}

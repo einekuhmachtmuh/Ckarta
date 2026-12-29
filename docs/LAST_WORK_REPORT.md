@@ -13,7 +13,8 @@ Branch: UCRT64-dev
 
 - Added c/net/ck_iocp_listener.[ch] for Winsock 2.2 startup/cleanup, a dedicated network IOCP, IPv4 listener ownership, AcceptEx function lookup, fresh accept socket creation, stable operation/address storage, IOCP completion dequeue, SO_UPDATE_ACCEPT_CONTEXT, accepted socket IOCP association, and explicit close/accounting.
 - Listener lock serializes accept submission, listener close, and completion-side context update. If a successful accept is dequeued after listener shutdown has won the lock, it is discarded rather than using a closed listening socket.
-- Added tests/net/ck_iocp_listener_test.c for loopback accept success, peer address, accepted socket close, listener close with a pending accept, completion retirement, and zero-resource runtime destruction.
+- Added tests/net/ck_iocp_listener_test.c for loopback accept success, peer/local address checks after SO_UPDATE_ACCEPT_CONTEXT, one test-only WSARecv completion through the accepted socket's IOCP association, accepted socket close, listener close with a pending accept, completion retirement, and zero-resource runtime destruction.
+- The IOCP dequeue API returns a generic completion record rather than assuming every packet is AcceptEx; this leaves the port routable for future WSARecv/WSASend operation kinds.
 - Updated scripts/build.sh to compile the module, link Mswsock/Winsock, and run the loopback test in debug mode.
 - Updated EVENT_BACKEND, COMPLETION_NOTIFICATION_RESEARCH, CONNECTION_OWNERSHIP, CANCELLATION_MODEL, THREAD_MODEL, BUILD_SYSTEM, WORK_STATE, WORK_LOG, and this handoff.
 

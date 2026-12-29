@@ -1,4 +1,6 @@
-# Ckarta 實際工作樹基線
+# Ckarta UCRT64 實際工作樹基線
+
+> UCRT64-dev is the only product branch and targets Windows x64/UCRT. Any Linux/POSIX implementation described below is legacy source pending removal, not a required backend or compatibility target.
 
 ## 1. 根目錄
 
@@ -63,8 +65,8 @@ c/
 
 - `error/`：process-local structured error/outcome record。
 - `core/`：C `main()` orchestration、JVM bootstrap 與 completion/event-loop smoke integration。
-- `event/`：Linux epoll backend、completion notification primitive，以及 io_uring probe。
-- `platform/`：目前 Linux/POSIX socket boundary wrapper。
+- `event/`：目前是 Linux epoll/eventfd/io_uring legacy implementation，待以 Windows IOCP completion backend 取代。
+- `platform/`：目前 Linux/POSIX socket wrapper，待以 Winsock SOCKET/overlapped contract 取代。
 - `connection/`：connection lifecycle、generation-protected registry 與 reader/output lifetime pins。
 - `http/`：HTTP parser、Content-Length/chunked framing、connection reader 與 bounded request-body FIFO。
 - `output/`：HTTP response state、final-response serialization 與 bounded nonblocking output writer。

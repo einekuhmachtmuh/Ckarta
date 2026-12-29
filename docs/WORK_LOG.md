@@ -65,3 +65,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Confirmed `scripts/build.sh` is absent; root Makefile remains Linux-oriented; current socket/event/notification implementation still contains POSIX/Linux assumptions; Windows IOCP/thread/JNI implementation and UCRT64 execution verification remain incomplete.
 - The current main HEAD's `build-smoke` run was still queued at review. Per the existing WORK_STATE readiness gate, no source/build implementation was started before that Linux baseline was verified.
 - No C/Java source, tests, Makefile, build script, or CI workflow changed. No build or executable tests were run. Existing Linux backend sources were retained because they remain the Linux executable baseline and regression reference.
+
+
+## 2026-12-29 — UCRT64 specialist-document consistency pass
+
+- Read the completion-notification research, historical Win32 source audit, connection-ownership contract, README, document-control rules, and Markdown authoring standard against the current UCRT64 source baseline.
+- Corrected the duplicated/out-of-order section numbers in `docs/COMPLETION_NOTIFICATION_RESEARCH.md`; the Linux eventfd decision and future Windows IOCP boundary remain separately described.
+- Kept `docs/WIN32_SOURCE_AUDIT_2026-09-10.md` as a dated historical audit, not current status. No Linux backend source was deleted because the Linux socket/event implementation and tests remain the active executable backend and regression reference.
+- Reconfirmed that the current `main` root WORKING_RULES is the authoritative work-rule entry and that main's latest `build-smoke` run was still pending at the final review.
+- Documentation only; no C/Java source, tests, build scripts, Makefile, or CI workflow changed. No build or executable tests were run.

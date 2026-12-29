@@ -198,3 +198,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Extended the loopback test to check the accepted socket's local/peer addresses after SO_UPDATE_ACCEPT_CONTEXT and post one WSARecv on the accepted socket. The test verifies that its completion arrives on the same IOCP with the expected listener key and OVERLAPPED pointer. This is a test-only probe, not a production receive pipeline.
 - Added runtime active-listener accounting and a test that runtime destruction is rejected until the listener object itself is destroyed.
 - Windows compilation and execution remain pending.
+
+
+## 2026-12-30 — Verify standalone Winsock AcceptEx slice in Windows CI
+
+- GitHub Actions workflow run 959 (ID 52566512742) for source commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07 completed successfully.
+- Steps verified: UCRT64 environment, Windows JDK 21, debug build/tests (including the new AcceptEx loopback and accepted-socket WSARecv IOCP-association probe), release build with PE import audit, and clean generated build.
+- Subsequent changes before this report updated documentation and header comments only; no network source or build-script logic changed after the tested source commit.
+- PowerShell isolated-PATH runtime probe and separate clean Windows machine deployment test remain pending.
+- Next implementation slice is production connection ownership and tracked WSARecv/WSASend operation lifecycle; the current listener module remains isolated from the main runtime.

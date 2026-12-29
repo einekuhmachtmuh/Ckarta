@@ -288,8 +288,7 @@ int ck_net_listener_post_accept(ck_net_listener_t *listener,
 }
 
 int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
-	ck_net_listener_t **listener, ck_net_accept_operation_t **operation,
-	DWORD *bytes_transferred, DWORD *completion_error)
+	ck_net_iocp_completion_t *completion)
 {
 	DWORD bytes = 0;
 	ULONG_PTR completion_key = 0;
@@ -297,9 +296,7 @@ int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
 	BOOL result;
 	DWORD error;
 
-	if (runtime == NULL || !runtime->initialized || listener == NULL
-			|| operation == NULL || bytes_transferred == NULL
-			|| completion_error == NULL)
+	if (runtime == NULL || !runtime->initialized || completion == NULL)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
@@ -320,15 +317,10 @@ int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
 		return -ERROR_INVALID_DATA;
 	}
 
-	*listener = (ck_net_listener_t *)completion_key;
-	*operation = CONTAINING_RECORD(overlapped,
-			ck_net_accept_operation_t, overlapped);
-	*bytes_transferred = bytes;
-	*completion_error = result ? ERROR_SUCCESS : GetLastError();
-	if (*listener == NULL || (*operation)->listener != *listener)
-	{
-		return -ERROR_INVALID_DATA;
-	}
+	completion->completion_key = completion_key;
+	completion->overlapped = overlapped;
+	completion->bytes_transferred = bytes;
+	completion->error = result ? ERROR_SUCCESS : GetLastError();
 	return 1;
 }
 

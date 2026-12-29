@@ -18,6 +18,7 @@
 - Windows JDK JNI include path 使用 `include` + `include/win32`；不得使用 `include/linux`。
 - Windows Actions workflow 使用 Windows 2022、MSYS2 UCRT64、Windows JDK 21，僅觸發 UCRT64-dev。
 - Build target 是 JNI/software-completion smoke + transport-independent HTTP core，不是完整 Web server。
+- Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；release 另有 isolated-PATH PowerShell runtime probe。
 
 ## 3. Implemented source slices (execution pending)
 
@@ -51,20 +52,21 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - CancelIoEx-vs-completion race、late completion、final operation retirement、shutdown drain。
 - Production connection owner、HTTP network input/output integration。
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
-- Clean Windows PE dependency closure audit、fuzz/sanitizer、reproducible Windows benchmarks。
+- 本次新增的 static PE import-closure audit 尚未在 UCRT64 執行；isolated-PATH PowerShell smoke 與獨立 clean Windows machine launch 仍待驗證。
+- Fuzz/sanitizer、reproducible Windows benchmarks。
 
 ## 7. Verification status
 
-使用者回報的 `make test` failure 已定位為 `NativeRequest` metadata parsing bug 有兩處：其一，Java 端讀取三個 big-endian length 欄位後，錯誤地以剩餘長度比較包含 12-byte header 的總長度公式；其二，三個 payload slice 原本從 offset 13 開始，但 C writer 的 payload 起點是 offset 12。前者令合法 request 拋出 `IllegalArgumentException`，後者會令欄位視圖錯位；Java worker 將其轉為 `status=-1`，native completion router 再將已匹配 request identity 的 failure 映射為 `-2`。這不是 IOCP notification loss 或 request identity mismatch。
+使用者回報在本次 PE audit 變更前的 baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test` 已輸出 `CKARTA_SMOKE_OK` 與 debug `CKARTA_BUILD_OK`，`make release` 亦輸出 release `CKARTA_BUILD_OK`。這證明前一 baseline 的 JNI/software-completion smoke 與 release compile 成功，不涵蓋本次新增的 audit。
 
-已修正為在讀取 length 欄位前保存原始 metadata remaining length，並將 method/target/protocol slice 起點對齊至 12-byte length header 之後；同時以具名常數表示固定 header/flag 大小。加入 `NativeRequestTest` 覆蓋合法 metadata、各欄位 slice、connection-close flag、caller buffer position 與負長度 rejection。Java worker 現於 server stderr 記錄 request identity、exception type/message 與 stack trace；executor rejection 另有 request-scoped diagnostic。Throwable 不跨 JNI，也不傳給 client。
+本次新增 `scripts/audit_pe_dependencies.sh`，由 debug/release build 自動遞迴檢查 product EXE 與 JDK `jvm.dll` static imports；新增 `scripts/verify-windows-runtime.ps1`，可在 64-bit Windows PowerShell 下把 child PATH 限縮至 System32 並執行 release JNI/JVM smoke。這些檢查尚未在 Windows 執行。
 
-Standalone Java regression check 使用本機 OpenJDK 21（Linux）以 `javac --release 21 -Xlint:all -Werror` 編譯並以 `java -ea` 執行，輸出 `CKARTA_NATIVE_REQUEST_OK`。這只驗證 Java metadata parser/test，不是完整 UCRT64 build 或 Windows JVM smoke。編輯環境的 `MSYSTEM`／`MINGW_PREFIX` 未設定，compiler 是 Linux `/usr/bin/gcc`，不是 MSYS2 UCRT64 toolchain；因此 UCRT64 `make test`、release build 與 PE audit 仍未通過驗證。新 HEAD 的 Windows Actions 與使用者端 UCRT64 驗證仍是必要 gate。
+本地唯一實際檢查為對 PE audit Bash script 執行 `bash -n`；本環境沒有 MSYS2 UCRT64、Windows `objdump` 或 Windows loader，因此沒有宣稱新 audit、PowerShell probe、build 或 JVM runtime 已通過。
 
 ## 8. Next gates
 
-1. Windows UCRT64 runner 執行 `make test`、release build、clean。
-2. 修復 compile/test/JVM bootstrap issues。
-3. 完成 PE dependency closure 和 clean-machine launch。
-4. 直接實作 Winsock/IOCP network operation/lifetime model。
+1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`，確認新 static PE import-closure audit 及原有 smoke/tests 均成功。
+2. 在 64-bit Windows PowerShell 執行 `scripts/verify-windows-runtime.ps1`，確認 System32-only PATH 下的 release JNI/JVM smoke。
+3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package。
+4. 前置 deployment gates 完成後，實作 Winsock/IOCP network operation/lifetime model。
 5. 完成 HTTP transport integration、TLS、Servlet routing/TCK。

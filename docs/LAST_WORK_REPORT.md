@@ -1,37 +1,29 @@
-# Last Work Report — repair NativeRequest metadata handoff
+# Last Work Report — add PE import-closure and isolated-PATH runtime verification
 
 Date: 2026-12-29
 Branch: UCRT64-dev
-Baseline: `1d933dd0ed304cf09e256ab96faaf1b8c41455c7`
-Initial fix commit: `3ffce03515f88789a2f7a1b9b6769d72d9066747`
+Baseline: `d165b6a75837b159b380ff714803c03ed6459ab9`
 
-## User-reported failure
+## Plan gate
 
-`make test` reached the JNI/JVM smoke after the three Java async API tests, then printed a successful request identity match with `status=-1`. The native completion router returned `-2`, and the smoke exited with failure.
-
-## Root cause
-
-C encodes metadata as three big-endian 32-bit lengths, method/target/protocol bytes, and one connection-close flag. The length fields occupy 12 bytes; the payload starts at offset 12, and the trailing flag is at offset `12 + method_length + target_length + protocol_length`.
-
-Java `NativeRequest` had two independent layout errors:
-
-1. It consumed the three lengths before comparing the expected total size against `header.remaining()`. That remaining value had already decreased by 12 bytes, while the expected-size formula still included the 12-byte header. Valid metadata was rejected with `IllegalArgumentException`, which became `status=-1`; native routing correctly matched request identity and converted the failed request to `-2`.
-2. All three payload slices started at offset 13 instead of 12. The first defect prevented the smoke from reaching these accessors; the regression test exposed this second error after length validation was repaired.
-
-The original `-2` was therefore the expected native failure mapping, not IOCP notification loss or request identity mismatch.
+The current WORK_STATE sequence places PE dependency closure and Windows runtime deployment verification before the next Winsock/IOCP implementation slice. The user-reported prior-baseline `make test` and `make release` results close only the JNI/software-completion smoke/build gate; they do not establish dependency closure or clean-runtime loading.
 
 ## Changes
 
-- Snapshot the original metadata remaining length before consuming the length fields and use that snapshot for total-size validation.
-- Define fixed header/metadata byte constants; start method/target/protocol slices at offset 12 and preserve the close flag at offset `12 + method_length + target_length + protocol_length`.
-- Add `tests/java/NativeRequestTest.java` for valid metadata, all three payload contents, close flag, caller buffer position, read-only/direct views, and negative-length rejection; register it in the debug build.
-- Log request-correlated Java exception class/message/stack on the async worker failure path and identify executor rejection separately. Diagnostics remain on server stderr; Throwable is not passed through JNI.
-- Extend WORK_PROMPT with durable requirements to preserve complete failure output, diagnose the earliest failing stage, and retain exception/OS/JNI context. Update WORK_STATE, BUILD_SYSTEM, JNI_ABI and WORK_LOG.
+- Added `scripts/audit_pe_dependencies.sh`. It recursively inspects `objdump -p` DLL imports for the product EXE and Windows JDK 21 `jvm.dll`, resolving the executable against its output directory/System32 and JVM modules against the JVM DLL directory, `JAVA_HOME/bin`, and System32.
+- The static audit rejects unresolved imports, dependencies found only in the UCRT64 toolchain directory, and MSYS/Cygwin/winpthreads runtime imports. `scripts/build.sh` invokes it for both debug and release.
+- Added `scripts/verify-windows-runtime.ps1` to run the release JNI/JVM smoke on 64-bit Windows with child PATH limited to System32 and `MSYSTEM`/`MINGW_PREFIX` removed.
+- Updated BUILD_SYSTEM, WORK_STATE, WORKING_TREE and README; appended WORK_LOG. No C/Java/network source changed.
 
 ## Verification
 
-The standalone Java regression check passed on Linux OpenJDK 21: `javac --release 21 -Xlint:all -Werror` followed by `java -ea` printed `CKARTA_NATIVE_REQUEST_OK`. It covers the real byte offsets and valid/invalid metadata cases.
+- Local `bash -n` passed on the new PE audit script.
+- The user reported that the preceding baseline `d165b6a75837b159b380ff714803c03ed6459ab9` passed UCRT64 `make test` and `make release`. Those results predate the newly wired audit and do not verify this commit.
+- This editing environment has Linux `/usr/bin/gcc` only; MSYS2 UCRT64, Windows `objdump`, Windows PowerShell and Windows loader are unavailable. No PE audit execution, Windows build, PowerShell runtime probe, JVM launch or clean-machine test is claimed.
 
-This environment has no MSYS2 UCRT64 shell: `MSYSTEM` and `MINGW_PREFIX` are unset and GCC is `/usr/bin/gcc`. No UCRT64 `make test`, Windows JVM smoke, release build, or PE audit is claimed as passed.
+## Next gates
 
-Next gate: run `make clean && make test && make release && make clean` in MSYS2 UCRT64 with Windows JDK 21, then inspect the complete output and exact-head Windows Actions result.
+1. Run `make clean && make test && make release && make clean` in MSYS2 UCRT64 with Windows JDK 21.
+2. Run `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1` from 64-bit Windows PowerShell.
+3. Verify the release package on a separate clean Windows x64 machine without MSYS2 installed.
+4. After those deployment gates have evidence, proceed with Winsock SOCKET ownership, AcceptEx, WSARecv/WSASend, overlapped-operation cancellation/retirement and shutdown drain.

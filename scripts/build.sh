@@ -141,11 +141,8 @@ CONFIG_FILE="$MODE_DIR/ckarta.conf"
 CONFIG_FILE_WIN="$(cygpath -am "$CONFIG_FILE")"
 printf 'class_path "%s;%s";\n' "$CLASS_DIR_WIN" "$SERVLET_API_WIN" > "$CONFIG_FILE"
 
-IMPORTS="$("$OBJDUMP" -p "$PRODUCT_EXE")"
-if printf '%s\n' "$IMPORTS" |
-    grep -Eiq 'msys-2\.0\.dll|cygwin1\.dll|libwinpthread'; then
-  fail "product PE imports an MSYS/Cygwin/pthread compatibility runtime"
-fi
+bash "$ROOT/scripts/audit_pe_dependencies.sh" \
+  "$PRODUCT_EXE" "$JAVA_HOME_UNIX/bin/server/jvm.dll"
 
 if [[ "$MODE" == "debug" ]]; then
   TEST_DIR="$MODE_DIR/tests"

@@ -5,7 +5,9 @@ Product target: Windows x64 / MSYS2 UCRT64 only.
 ## Root
 
 - `WORKING_RULES`、`README.md`、`docs/`：規則、入口、專題合約與工作狀態。
-- `scripts/build.sh`：唯一 build implementation。
+- `scripts/build.sh`：唯一 build implementation；自動呼叫 `scripts/audit_pe_dependencies.sh`。
+- `scripts/audit_pe_dependencies.sh`：產品 EXE + JDK JVM DLL 的 static PE import-closure audit。
+- `scripts/verify-windows-runtime.ps1`：System32-only PATH 下的 release JNI/JVM smoke probe。
 - `Makefile`：only compatibility aliases to build.sh。
 - `.github/workflows/build-smoke.yml`：Windows 2022/UCRT64/JDK 21 CI。
 - `conf/`：startup configuration.
@@ -30,6 +32,6 @@ Java source includes bootstrap/runtime、native request facade、bounded async e
 
 ## Tests
 
-Current test set: config/error/request lifecycle; Win32 request races; IOCP software completion queue; HTTP parser/chunked/input/body/response; Java AsyncContext/Servlet async semantics; JNI/JVM smoke executable.
+Current test set: config/error/request lifecycle; Win32 request races; IOCP software completion queue; HTTP parser/chunked/input/body/response; Java AsyncContext/Servlet async semantics; JNI/JVM smoke executable. Build verification also performs static PE import closure checks; the release-only isolated-PATH PowerShell probe is manual.
 
-No local UCRT64 compiler/runtime was available in this editing session. Do not claim test success until the Windows workflow actually executes for the current HEAD.
+The user reports that the preceding baseline's UCRT64 `make test` and `make release` passed. The new PE audit and isolated-PATH runtime probe have not yet run on Windows; do not extend the preceding result to the new HEAD.

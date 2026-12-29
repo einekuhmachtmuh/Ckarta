@@ -23,7 +23,15 @@ bash scripts/build.sh clean
 
 `make test` 保留為相容 alias，等價於 `bash scripts/build.sh debug`；Makefile 不含第二套 compiler/source recipe。
 
-Build script 會驗證 UCRT64 GCC、Windows JDK 21 與 JNI headers。Windows JDK 的平台 header 從 `%JAVA_HOME%/include/win32/jni_md.h` 提供；不得使用 `include/linux`。
+Build script 會驗證 UCRT64 GCC、Windows JDK 21 與 JNI headers。Windows JDK 的平台 header 從 `%JAVA_HOME%/include/win32/jni_md.h` 提供；不得使用 `include/linux`。Debug/release 也會呼叫 `scripts/audit_pe_dependencies.sh`，遞迴檢查 product EXE 與 `jvm.dll` 的 static PE imports。
+
+Release build 後，可在 64-bit Windows PowerShell（不從 MSYS2 shell 啟動）執行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1
+```
+
+它會把 smoke child process 的 `PATH` 限制為 `System32` 並清除 MSYS2 environment variables。這是目前主機上的 isolated-PATH probe，不取代獨立 clean Windows machine 驗收。
 
 ## Current implementation boundary
 

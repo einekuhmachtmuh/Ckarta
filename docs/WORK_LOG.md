@@ -153,3 +153,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Corrected method, target and protocol slice offsets to use the 12-byte header boundary; the connection-close flag remains at offset `12 + method_length + target_length + protocol_length`.
 - Replaced repeated fixed-layout literals with `LENGTH_HEADER_BYTES` and `FIXED_METADATA_BYTES` constants, preserving the 13-byte fixed total for the trailing flag.
 - Verified the standalone `NativeRequestTest` with OpenJDK 21 on Linux: `javac --release 21 -Xlint:all -Werror` and `java -ea` completed with `CKARTA_NATIVE_REQUEST_OK`. This is a Java unit check only, not UCRT64 `make test` or Windows JVM smoke.
+
+
+## 2026-12-29 — Add PE import-closure and isolated-PATH runtime verification
+
+- Added `scripts/audit_pe_dependencies.sh`; debug/release now recursively inspect PE imports for the product executable and Windows JDK 21 `jvm.dll`, using the corresponding application/JVM search directories plus Windows System32. Unresolved imports, UCRT64-bin-only dependencies, and MSYS/Cygwin/winpthreads imports fail the build.
+- Added `scripts/verify-windows-runtime.ps1` to launch the release JNI/JVM smoke with child PATH restricted to System32 and MSYS2 environment variables removed; this is an isolated-PATH check, not a separate clean-machine claim.
+- Updated BUILD_SYSTEM, WORK_STATE, WORKING_TREE and README. No runtime/network source was changed; the Winsock/IOCP implementation gate remains downstream of deployment verification.
+- User-reported `make test` and `make release` passed on the preceding baseline, but do not include these new checks.
+- Local validation: `bash -n` passed for the PE audit script. No UCRT64 objdump, Windows PowerShell, PE audit execution, build, JVM launch or clean-machine test was available here; the new checks remain unverified pending Windows execution.

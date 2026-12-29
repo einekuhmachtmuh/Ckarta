@@ -18,8 +18,8 @@ bash scripts/build.sh clean
 
 `make test`、`make debug`、`make release`、`make clean` 是 thin compatibility aliases；root Makefile 只呼叫 `scripts/build.sh`，不得自行維護 compiler flags 或 source list。
 
-- `debug`：編譯 smoke executable、transport-independent HTTP core 與指定 native/Java tests，接著執行 tests。
-- `release`：編譯相同 product source set，不編譯、不連結、不封裝 test source/classes。
+- `debug`：編譯 smoke executable、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 與 Windows JDK JVM DLL 的 static PE import closure。
+- `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並執行同一 static PE import audit。
 - `clean`：只刪除 repository-local `build/`；不要求 JDK、GCC 或 network。
 
 ## 3. UCRT64 preflight
@@ -102,18 +102,31 @@ Java tests：
 
 ## 8. PE/runtime dependency audit
 
-Script 的 PE import scan 會拒絕 MSYS/Cygwin/pthread emulation DLL 名稱；這只是初步檢查，不是完整 transitive dependency closure audit。
+Build script 會呼叫 `scripts/audit_pe_dependencies.sh`，遞迴檢查兩個 PE roots：
 
-Release distribution 仍需在 clean Windows machine 遞迴檢查 static/delay/runtime DLL dependencies，確認 UCRT、MinGW support DLL 與 JDK/JVM 的 deployment policy。不得要求 MSYS2 installation 或 MSYS2 PATH 作為產品 runtime prerequisite。
+1. `ckarta.exe`：依 application output directory 與 Windows `System32` 搜尋其 import dependencies。
+2. `%JAVA_HOME%/bin/server/jvm.dll`：依 DLL 所在目錄、`%JAVA_HOME%/bin`（對應目前 `AddDllDirectory`）及 `System32` 搜尋 dependencies。
+
+此 audit 讀取 GNU `objdump -p` 所列 DLL imports，遞迴檢查找到的非-System32 modules；API-set contracts（`api-ms-win-*`、`ext-ms-win-*`）視為 Windows loader 提供。若 dependency 無法在上述 runtime search scope 找到，或只能在 `/ucrt64/bin` 找到，build 即失敗；MSYS/Cygwin/winpthreads DLL 無論位於何處都拒絕。這是 static import-closure check，不涵蓋任意 `LoadLibrary`、JNI/native-library 動態載入、side-by-side manifest 或所有 Windows loader runtime 行為。
+
+Release build 後，在 64-bit Windows PowerShell（非 MSYS shell）執行：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1
+```
+
+該 probe 暫時將子程序的 `PATH` 限縮為 `%SystemRoot%\System32`，移除 `MSYSTEM`／`MINGW_PREFIX`，然後從 release executable directory 啟動 JNI/JVM smoke，並要求輸出 `CKARTA_SMOKE_OK`。它能檢查目前 Windows 主機是否意外依賴 MSYS2/UCRT64 PATH，但**不等同另一台未安裝 MSYS2 的 clean Windows machine 驗收**。最終 distribution 仍需在獨立 clean Windows x64 machine 驗證。
 
 ## 9. Verification status
 
-本次編輯環境沒有 MSYS2 UCRT64 compiler 或 Windows runtime；因此沒有執行 GCC/Linker、native tests、Java tests、JVM launch、PE audit 或 Windows integration tests。Workflow 定義也不等於成功 run。
+使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
+
+本次編輯環境只有 Linux `/usr/bin/gcc`，沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell。已對 `audit_pe_dependencies.sh` 執行本機 `bash -n` syntax check；沒有執行 Windows `objdump` PE resolution、build、PowerShell parsing、JVM launch 或 clean-machine test。新 scripts 的實際成功狀態仍是未驗證。
 
 Next gates：
 
-1. 在 Windows runner 執行 `make test`（或 canonical `bash scripts/build.sh debug`）及 release build。
-2. 修正該 runner 回報的真實編譯／測試問題。
-3. 檢查 PE runtime dependency closure。
-4. 再直接實作 Winsock SOCKET owner、AcceptEx、WSARecv/WSASend 與 socket-attached IOCP，加入 overlapped-operation cancellation/lifetime tests。
-5. 完成 production HTTP pipeline、TLS、Servlet routing/TCK 與 clean deployment audit。
+1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`；debug/release 會自動執行兩個 PE roots 的 static import-closure audit。
+2. 完成 release build 後，從 64-bit Windows PowerShell 執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1`，確認 isolated-PATH JNI/JVM smoke。
+3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package 與 JDK deployment closure。
+4. 上述前置 deployment gate 有證據後，再進入 Winsock SOCKET owner、AcceptEx、WSARecv/WSASend、overlapped cancellation/lifetime 與 shutdown-drain implementation。
+5. 完成 HTTP network pipeline、TLS、Servlet routing/TCK 與 final deployment audit。

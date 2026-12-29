@@ -186,3 +186,9 @@ Windows 端仍尚未實作；Linux 的 epoll + eventfd + bounded native completi
 SEDA 的 explicit queue + load conditioning 與本設計的 bounded completion queue 相符，但不代表 Ckarta 必須採用 SEDA 全部架構。來源：https://doi.org/10.1145/502059.502057
 
 Michael/Scott 1996 的 non-blocking queue work 仍僅作替代設計參考；本階段選 mutex-protected bounded queue，因為 ownership、reclamation、shutdown drain 與 overflow 語意比 lock-free micro-optimization 更優先。來源：https://doi.org/10.1145/248052.248106
+
+## 10. UCRT64 build/runtime boundary
+
+Windows UCRT64 implementation 應將 IOCP 當成 native completion queue，而非在 Windows 模擬 Linux \`eventfd\` readable descriptor。Application-owned completion 可使用 \`PostQueuedCompletionStatus\`，但必須與 kernel-generated overlapped-I/O completion 分清 operation type、identity、ownership、cancellation 與 terminal outcome。
+
+UCRT64 build tools/MSYS2 shell 不得成為產品 runtime dependencies；release PE 必須 audit import/delay-import，並在無 MSYS2 installation/PATH 的 Windows environment 啟動測試。JDK/JVM dependency 與 MinGW support DLL 必須分別記錄。Build profile、JNI loader、DLL dependency 與 clean-runtime acceptance 見 \`docs/BUILD_SYSTEM.md\`。

@@ -35,3 +35,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Created `UCRT64-dev` from the then-current main HEAD `abca5c2c31478e223aa246a3579d380a996029ed`, preserving the previous UCRT64 portability preflight commit and its three documentation changes.
 - This branch is the active workspace for subsequent UCRT64 work. No source/build/test/CI implementation is implied by the branch creation.
 - No pull request has been opened.
+
+## 2026-12-29 — UCRT64 and build-system documentation contract
+
+- Read the UCRT64-dev startup/routing documents, current Makefile, Linux CI workflow, platform/socket/event/thread/pthread research, project/runtime/evidence rules, naming and Markdown rules.
+- Verified this branch has no \`scripts/\` directory or \`scripts/build.sh\`; root Makefile uses Linux JNI paths, ELF rpath, colon Java classpaths and shared \`-pthread\` flags. Existing workflow configures Ubuntu 24.04/OpenJDK 21 only; no UCRT64 branch run existed at task start.
+- Added \`docs/BUILD_SYSTEM.md\` as canonical owner for \`scripts/build.sh debug|release|clean\`, C preprocessor compile-out, Java build-time source generation, test isolation, UCRT64 preflight, JNI link/load, runtime DLL dependency policy and verification.
+- Expanded Win32/Linux platform policy to distinguish MSYS2 build tools, UCRT, MinGW support DLLs and forbidden MSYS/Cygwin runtime dependency; documented preferred native Win32/Winsock API families and handle/error distinctions.
+- Synchronized project compiler/platform contracts, pthread and thread implementation guidance, event/completion backend routing, WORK_STATE gates, DOCUMENT_MAP and README status.
+- Documentation only: no C/Java source, Makefile, build script, tests or CI workflow changed. No Linux build/test, UCRT64 compile, PE import audit or clean Windows runtime test was performed.
+- UCRT64 runtime independence and Windows build remain unverified; these docs define acceptance criteria rather than report implementation completion.

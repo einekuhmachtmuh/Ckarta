@@ -242,3 +242,10 @@ https://www.man7.org/linux/man-pages/man2/accept4.2.html
 https://www.man7.org/linux/man-pages/man2/recvfrom.2.html
 https://www.man7.org/linux/man-pages/man2/sendto.2.html
 https://www.kernel.org/pub/linux/docs/man-pages/book/man-pages-6.11.pdf
+
+
+## 15. Windows UCRT64 boundary
+
+本文件仍以 Linux epoll readiness backend 作為目前 executable baseline；Windows backend 尚未實作。Windows target 使用 MSYS2 UCRT64 GCC/UCRT 只決定 compiler/CRT，不改變事件模型：Windows backend 必須使用 documented Winsock overlapped I/O 與 IOCP completion packets，不得把 IOCP 偽裝成 epoll readiness，亦不得把 \`SOCKET\`/generic \`HANDLE\` 存成 POSIX \`int fd\`。
+
+Socket handle contract migration 是獨立前置 gate；完成後才實作 IOCP registration/operation lifecycle。每個 pending operation 的 \`OVERLAPPED\`、buffer、identity 與 owner 必須維持有效直到 final completion/cancel completion 被處理。詳細 Windows API、UCRT/MSYS runtime 分界與 build acceptance 見 \`docs/WIN32_LINUX_PLATFORM_RESEARCH.md\`、\`docs/BUILD_SYSTEM.md\`。

@@ -59,6 +59,7 @@ Java sources 以 `javac --release 21` 編譯。MSYS path 與 native Windows path
 - `_WIN32_WINNT=0x0602`、Unicode definitions。
 - Windows JDK 21 JNI include directories。
 - 不使用 `-pthread`、`include/linux`、POSIX socket headers、epoll/eventfd source 或 Linux link flags。
+- Winsock AcceptEx module links the documented MSWSock and Winsock import libraries (`-lmswsock -lws2_32`).
 - CRT-using thread 使用 `_beginthreadex`；native synchronization 使用 documented Win32 APIs。
 
 ## 6. Current product source set
@@ -77,7 +78,7 @@ UCRT64 smoke executable 編譯：
 
 Java product source set 由 `java/` 編譯。
 
-**這是 JNI/software-completion smoke target，不是可接受網路連線的 server。** 現階段不編譯或宣稱支援 Winsock listener、AcceptEx、WSARecv、WSASend、socket-attached IOCP、TLS、static/proxy 或 production Servlet routing。未列入的舊 Linux transport 不會因為在 tree 中存在就自動成為 build input。
+**這仍是 JNI/software-completion smoke target，不是 production network server。** Product source set compiles the standalone IPv4 Winsock listener/AcceptEx module, and debug tests exercise it through a separate loopback test. The main executable does not start or integrate that listener. Production connection ownership, IOCP workers, WSARecv/WSASend, HTTP network I/O, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input。
 
 ## 7. Debug native/Java test inventory
 
@@ -88,6 +89,7 @@ Native tests：
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
+- Winsock IOCP listener loopback（WSAStartup、bind/listen、AcceptEx success、SO_UPDATE_ACCEPT_CONTEXT、accepted socket IOCP association、listener close with pending accept、completion/resource drain）。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
 Java tests：
@@ -124,12 +126,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows
 
 使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
 
-本次編輯環境只有 Linux `/usr/bin/gcc`，沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell。已對 `audit_pe_dependencies.sh` 執行本機 `bash -n` syntax check；沒有執行 Windows `objdump` PE resolution、build、PowerShell parsing、JVM launch 或 clean-machine test。新 scripts 的實際成功狀態仍是未驗證。
+本次編輯環境只有 Linux `/usr/bin/gcc`，沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell。已對 `audit_pe_dependencies.sh` 執行本機 `bash -n` syntax check；沒有執行 Windows `objdump` PE resolution、build、PowerShell parsing、JVM launch 或 clean-machine test。新增的 Winsock listener source 與 loopback test 也尚未在 Windows 編譯或執行；新 network slice 及其 PE imports 均為 PENDING。
 
 Next gates：
 
 1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`；debug/release 會自動執行兩個 PE roots 的 static import-closure audit。
 2. 完成 release build 後，從 64-bit Windows PowerShell 執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1`，確認 isolated-PATH JNI/JVM smoke。
 3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package 與 JDK deployment closure。
-4. 上述前置 deployment gate 有證據後，再進入 Winsock SOCKET owner、AcceptEx、WSARecv/WSASend、overlapped cancellation/lifetime 與 shutdown-drain implementation。
+4. 先在新 HEAD 執行 debug build 中的 Winsock listener loopback test；通過後再實作 WSARecv/WSASend、connection owner、overlapped cancellation/lifetime 與 shutdown-drain。
 5. 完成 HTTP network pipeline、TLS、Servlet routing/TCK 與 final deployment audit。

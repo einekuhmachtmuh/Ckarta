@@ -89,7 +89,7 @@ Native tests：
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
-- Winsock IOCP listener loopback（WSAStartup、bind/listen、AcceptEx success、SO_UPDATE_ACCEPT_CONTEXT、accepted socket IOCP association、listener close with pending accept、completion/resource drain）。
+- Winsock IOCP listener loopback（WSAStartup、bind/listen、AcceptEx success、SO_UPDATE_ACCEPT_CONTEXT、accepted socket WSARecv completion through the same IOCP、listener close with pending accept、completion/resource drain）。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
 Java tests：

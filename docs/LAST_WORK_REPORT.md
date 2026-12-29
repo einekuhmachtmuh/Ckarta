@@ -50,7 +50,7 @@ Microsoft Learn:
 - “Windows Sockets Error Codes”: https://learn.microsoft.com/en-us/windows/win32/winsock/windows-sockets-error-codes-2
 - “WSARecv function (winsock2.h)”: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
 
-The closesocket page describes cancellation of pending Winsock operations as `WSA_OPERATION_ABORTED`. The IOCP page says that a failed I/O completion packet is dequeued with error information retrievable through `GetLastError`. The System Error Codes page defines 1236 as `ERROR_CONNECTION_ABORTED`, “The network connection was aborted by the local system.” These are distinct documented layers; the observed CI completion value is retained rather than rewritten.
+The closesocket page describes cancellation of pending Winsock operations as `WSA_OPERATION_ABORTED`. The IOCP page says that a failed I/O completion packet is dequeued with error information retrievable through `GetLastError`. The System Error Codes page defines 1236 as `ERROR_CONNECTION_ABORTED`, “The network connection was aborted by the local system.”（「網路連線已由本機系統中止。」） These are distinct documented layers; the observed CI completion value is retained rather than rewritten.
 
 ## Verification status
 

@@ -68,7 +68,7 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/HTTP_CONNECTION_READER.md` | Connection-owned nonblocking HTTP input reader, body queue, pipeline, and bounded dispatch. |
 | `docs/HTTP_RESPONSE_STATE.md` | Native response transaction state, Content-Length invariants, and response lifecycle. |
 | `docs/HTTP_OUTPUT_WRITER.md` | Bounded serialized-output queue, partial writes, writable continuation, and drain contract. |
-| `docs/EVENT_BACKEND.md` | Native event backend API, ownership, stale-event defense, and readiness boundary. |
+| `docs/EVENT_BACKEND.md` | UCRT64-native IOCP completion contract, operation lifetime, batching, and shutdown. |
 | `docs/SECURITY_BASELINE.md` | Threat model, input/resource security requirements, and security verification baseline. |
 
 ## 6. Research and external evidence
@@ -86,10 +86,10 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/TOMCAT_SERVLET_USER_COMPATIBILITY.md` | Servlet/Tomcat user-facing mental models and compatibility expectations from public developer material. |
 | `docs/JNI_COST_MODEL.md` | JNI transition/objectification cost model and OpenJDK HotSpot implementation observations. |
 | `docs/OPENJDK_21U_SOURCE_AUDIT.md` | OpenJDK 21u tag-difference audit for JNI/HotSpot conclusions. |
-| `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` | POSIX pthread contract and Linux/glibc NPTL implementation research. |
+| `docs/PTHREAD_COMPATIBILITY_RESEARCH.md` | Historical Linux/glibc pthread research only; not a UCRT64 product requirement. |
 | `docs/COMPLETION_NOTIFICATION_RESEARCH.md` | Linux/Windows completion-notification primitive comparison and candidate selection. |
-| `docs/IO_URING_BACKEND_RESEARCH.md` | Linux io_uring capability ladder, direct UAPI design, and fallback research. |
-| `docs/WIN32_LINUX_PLATFORM_RESEARCH.md` | Long-term Win32/Linux platform abstraction and backend strategy. |
+| `docs/IO_URING_BACKEND_RESEARCH.md` | Historical Linux io_uring research only; not a UCRT64 product requirement. |
+| `docs/WIN32_LINUX_PLATFORM_RESEARCH.md` | Historical platform comparison; UCRT64 native implementation authority is PROJECT_CONTRACTS + EVENT_BACKEND + BUILD_SYSTEM. |
 
 ## 7. Verification plans and historical audits
 
@@ -120,9 +120,9 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 | C/Java/JNI ABI or request handoff | JNI_ABI, REQUEST_HANDOFF, CONNECTION_OWNERSHIP, THREAD_MODEL, affected source/tests |
 | Threading, notification, shutdown, cancellation | THREAD_MODEL, CONCURRENCY_MODEL, COMPLETION_NOTIFICATION_RESEARCH, CANCELLATION_MODEL, ERROR_STATE_MATRIX |
 | HTTP parser, request input/body, output | HTTP_FRAMING_POLICY, HTTP_CONNECTION_READER, SERVLET_INPUT_STREAM_MODEL, HTTP_RESPONSE_STATE, HTTP_OUTPUT_WRITER |
-| Linux event backend/io_uring | EVENT_BACKEND, IO_URING_BACKEND_RESEARCH, WORK_STATE |
-| Win32/Linux portability | WIN32_LINUX_PLATFORM_RESEARCH, WIN32_SOURCE_AUDIT_2026-09-10, EVENT_BACKEND, platform source |
-| Build script, profiles, release compile-out, UCRT64 toolchain/JNI/runtime dependencies | BUILD_SYSTEM, PROJECT_CONTRACTS, WIN32_LINUX_PLATFORM_RESEARCH, THREAD_MODEL, PTHREAD_COMPATIBILITY_RESEARCH |
+| Windows IOCP/Winsock completion backend | EVENT_BACKEND, COMPLETION_NOTIFICATION_RESEARCH, CONNECTION_OWNERSHIP, THREAD_MODEL, WORK_STATE |
+| UCRT64 native platform implementation | PROJECT_CONTRACTS, BUILD_SYSTEM, EVENT_BACKEND, THREAD_MODEL, COMPLETION_NOTIFICATION_RESEARCH, platform source |
+| Build script, profiles, release compile-out, UCRT64 toolchain/JNI/runtime dependencies | BUILD_SYSTEM, PROJECT_CONTRACTS, THREAD_MODEL, EVENT_BACKEND |
 | Servlet behavior/compatibility | Servlet 6.1 specification/API first; SERVLET_INPUT_STREAM_MODEL, SERVLET_6_1_CRITIQUE, TOMCAT_SERVLET_USER_COMPATIBILITY, TCK_INTEGRATION_PLAN |
 | CGI/FastCGI/external gateway | CGI_FASTCGI_RESEARCH, GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH, MODULE_ARCHITECTURE_RESEARCH |
 | Source comparison/upstream implementation | REFERENCE_SOURCES, FUNCTION_TRACE, HOT_PATH_REVIEW, relevant upstream source pinned to its actual commit |

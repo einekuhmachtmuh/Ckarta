@@ -1,4 +1,6 @@
-# Ckarta pthread 相容性與效能研究
+# Historical Research: Linux pthread Compatibility and Performance
+
+> Historical Linux/glibc research only. UCRT64 product code must not depend on pthread or winpthreads. Use documented native Windows synchronization/thread APIs; this document does not define a UCRT64 portability layer or acceptance gate.
 
 本文件是 Ckarta 對 POSIX pthread／Linux NPTL 使用方式的 canonical research document。它描述 API contract、Linux 實作、thread lifetime、同步原語、CPU／cache／scheduler 關係，以及對 Ckarta 架構的工程限制；不把 Linux/glibc 的實作細節誤當成 POSIX 規格，也不把研究結論直接當成目前實作狀態。
 

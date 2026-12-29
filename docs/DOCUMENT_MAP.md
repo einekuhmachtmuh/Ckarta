@@ -108,7 +108,7 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 
 | Document | Sole responsibility |
 |---|---|
-| \`docs/BUILD_SYSTEM.md\` | Build entry point, \`debug/release/clean\` profiles, C/Java compile-time instrumentation and test exclusion, MSYS2 UCRT64 toolchain, JDK/JNI linking/loading, runtime dependency isolation, packaging, and build verification. |
+| `docs/BUILD_SYSTEM.md` | Build entry point, `debug/release/clean` profiles, C/Java compile-time instrumentation and test exclusion, MSYS2 UCRT64 toolchain, JDK/JNI linking/loading, runtime dependency isolation, packaging, and build verification. |
 
 ## 9. Task routing
 

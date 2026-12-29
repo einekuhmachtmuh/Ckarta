@@ -1,4 +1,4 @@
-# Ckarta Thread 模型基線
+# Ckarta Windows Native Thread 模型基線
 
 本文件是 Ckarta thread model（執行緒模型）的目前權威研究文件。它描述角色、ownership（所有權）、JNI attachment、queue 邊界與 shutdown 約束；不代表所有元件已實作。
 
@@ -253,7 +253,7 @@ Java executor thread 必須承擔 Servlet application execution；C event-loop t
 
 Java executor thread 的完成事件不直接取得 connection ownership。completion publication 必須只攜帶 process-local token／識別，C router 再依 request ownership 將事件交給唯一 owner worker。任何通知 callback 或 polling path 都不得延長已結束 request 的生命週期。
 
-## 15. pthread compatibility and implementation boundary
+## 15. Linux pthread research disposition
 
 Linux/glibc 的 pthread 實作、futex、stack/TLS、scheduler 與 cache-locality 研究已獨立記錄於 `docs/PTHREAD_COMPATIBILITY_RESEARCH.md`。
 
@@ -264,7 +264,10 @@ worker role、ownership、lifetime、join/detach、blocking boundary、JNI attac
 pthread mutex/condition variable 可以使用，但不得因「pthread 是傳統作法」就成為 hot path 預設。shared mutable state 應優先以 worker ownership、sharding、immutable state 或 bounded handoff 降低 contention；若使用 pthread synchronization primitive，必須說明其 synchronization semantics，並在提出效能主張時提供 Ckarta benchmark evidence。
 
 
-## 16. Windows UCRT64 worker/thread implementation boundary
+## 16. UCRT64 native worker/thread implementation boundary
+
+UCRT64 is the only product target. Product code must not depend on pthread/winpthreads. Use native SRWLOCK/CONDITION_VARIABLE/events and CRT-compatible thread creation such as _beginthreadex when required. Choose primitives from observed lock nesting, wake-one/all semantics, contention profile, and shutdown lifetime—not from superficial name equivalence. Keep JNI AttachCurrentThread/DetachCurrentThread tied to each worker's lifetime. Windows handles must be closed by their owning subsystem after successful join/wait.
+
 
 Windows worker 的 execution role、ownership、JNI attachment、queue contract 與 shutdown order 必須與 Linux 保持相同；底層 thread primitive 不要求相同。
 

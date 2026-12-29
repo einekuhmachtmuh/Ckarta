@@ -40,7 +40,7 @@ JNI 語意以對應 JDK/JNI Specification 為準。任何 `JNIEnv*`、reference�
 
 ## 7. C 語言與編譯器基線
 
-目前 Ckarta portable C language baseline 為 **ISO C11**。目前 CI build contract 以 `-std=c11 -Wall -Wextra -Wpedantic -Werror -O2 -pthread` 為基線；compiler version 是驗證環境的一部分，不得讓 compiler default dialect 決定專案 language standard。
+目前 Ckarta portable C language baseline 為 **ISO C11**。UCRT64 build contract 以 `-std=c11 -Wall -Wextra -Wpedantic -Werror -O2` 為 C language baseline；Windows native thread/synchronization APIs 定義 thread contract，不以 `-pthread` 或 winpthreads 作為產品依賴。compiler version 是驗證環境的一部分，不得讓 compiler default dialect 決定專案 language standard。
 
 GCC 版本升級時不得因此自動升級 C language baseline。C23（ISO/IEC 9899:2024）可以另行研究與評估，但在有明確 architecture／portability decision、相應 compiler/CI coverage 與 migration evidence 前，不得把 C23 作為現行 baseline。
 
@@ -66,35 +66,40 @@ Ckarta source naming and formatting conventions are owned by `docs/NAMING_CONVEN
 
 能重現的產生流程應固定必要輸入與版本，避免同一來源在不同工作階段產生未解釋的差異；若產生碼預期不應手工修改，應使用可檢查的工程機制限制或偵測漂移。
 
-## 18. Platform API、Linux 與 io_uring
+## 18. UCRT64-only native Windows platform contract
 
-平台特定 documented API 必須集中在明確 platform backend；portable core 不得散落 platform-specific conditionals。
+UCRT64-dev is an independent Windows x64 product, not a cross-platform branch. Its runtime, build, test, release, and acceptance requirements are Windows/UCRT64-only. Linux/main CI and Linux runtime behavior are not gates for this branch.
 
-Windows native backend 預設優先 documented Win32/Winsock API；UCRT64 僅指定 GCC/MinGW-w64 與 UCRT toolchain，不授權以 MSYS/POSIX compatibility runtime 取代 Windows native contract。Winsock `SOCKET`、generic `HANDLE`、Win32 error、Winsock error 與 C runtime errno 必須維持各自型別/namespace，並在 platform boundary 轉成 Ckarta-owned outcome。
+The primary implementation contract is documented Win32 and Winsock API under MSYS2 UCRT64 MinGW-w64 GCC + UCRT. UCRT supplies the C runtime; it does not turn POSIX or Linux APIs into the product ABI. Do not add Cygwin/MSYS runtime dependencies, winpthreads, or POSIX compatibility layers to preserve source-level similarity.
 
-新增/修改 platform API 呼叫時，必須核對對應版本官方文件、標頭/UAPI、完整參數與回傳契約、錯誤語意、descriptor/handle/OVERLAPPED ownership、lifetime、cancel、timeout 與 shutdown。
+Implementation policy:
+- Prefer direct Windows-native APIs and data models: `SOCKET`, `HANDLE`, `OVERLAPPED`, IOCP, SRW locks, condition variables, events, waitable timers, and CRT-compatible thread creation as appropriate.
+- Preserve native type and error domains. Winsock errors, Win32 errors, and CRT `errno` are distinct; convert them only at explicit Ckarta-owned boundaries.
+- Optimize for Windows: completion-driven I/O, batched completion dequeue, minimal kernel transitions, cache-local owner state, bounded queues, and explicit cancellation/shutdown. These are design objectives, not performance claims; benchmark before claiming speedups.
+- Avoid POSIX-shaped wrappers that merely rename native APIs or force readiness semantics onto completion APIs. Ckarta-owned contracts should expose only the semantics actually required by callers.
+- Use documented, supported Windows APIs. Do not depend on undocumented NT syscalls, kernel internals, or unstable ABI.
+- Every asynchronous operation must define OVERLAPPED storage, buffer and owner lifetime, cancellation races, completion retirement, and shutdown drain before implementation.
 
-Linux 優先使用 libc 或正式 system-call wrapper；Windows 優先使用 documented Win32/Winsock API。不得以 hard-coded raw syscall number、未文件化 NT Native API 或不穩定 internal kernel interface 作一般 runtime ABI。
+The UCRT64 compiler remains ISO C11. Platform APIs are explicit extensions to that language baseline. Exact compiler flags, Windows JDK/JNI paths, linking, runtime DLL closure, packaging, and tests are owned by `docs/BUILD_SYSTEM.md`.
 
-io_uring 是受控 Linux backend exception：可以在 platform backend 中使用 `<linux/io_uring.h>` UAPI、libc `syscall()` wrapper 與 kernel documented `io_uring_setup`、`io_uring_enter`、`io_uring_register`；不得硬編碼 syscall number，不得把 liburing 變成核心 runtime dependency，也不得複製 library-private implementation 作 Ckarta ABI。
+## 19. Linux/POSIX research disposition
 
-io_uring activation MUST 由 runtime probe 決定，不得只以 kernel version 判定。至少核對 ring setup、required opcode support 與必要 feature flags；被 kernel/container/seccomp/security policy 拒絕時必須可回退到既有 backend。initial backend 不得把 SQPOLL、IOPOLL、ZCRX 等尚未驗證的 advanced facility 當成必要條件。
+Linux/POSIX material is historical research and optional algorithmic reference only. It does not define product behavior, required source layout, build flags, test gates, portability promises, or acceptance criteria for UCRT64-dev. This includes epoll/io_uring, eventfd, glibc/NPTL, pthread, POSIX descriptors, errno, and Linux socket lifecycle.
 
-kernel version 是 deployment/research hint，不是 capability proof。
+A Linux algorithm may be reused only after its invariants are independently checked against Win32/Winsock semantics. A Linux source file, backend, test, Makefile target, or dependency should be removed when caller/dependency/reference review shows no remaining UCRT64 value. Do not retain Linux code solely for parity.
 
-## 19. Nginx、Tomcat、第三方程式碼與 license
+## 20. Native API verification
 
-Nginx/Tomcat 是 reference implementations，不是 Servlet/HTTP/C language authority。固定 revision、用途與來源由 `docs/REFERENCE_SOURCES.md` 管理。
+For every Win32/Winsock API added or changed, verify the official Microsoft contract for supported Windows versions, parameter and return semantics, error retrieval, blocking/overlapped behavior, cancellation, object lifetime, and shutdown. Headers and observed MinGW declarations are not substitutes for the documented API contract.
 
-禁止未經架構決策直接複製 upstream code。任何移植、複製或衍生程式碼前，必須檢查 license、copyright、dependency、platform assumptions、安全與 semantics 差異。
+## 21. Nginx, Tomcat, third-party code, and license
 
-`third_party` submodule 預設唯讀。若 upstream source 確實需要 patch，必須保存原因、upstream revision、可重現 patch、license/copyright impact 與驗證測試。
+Nginx/Tomcat are reference implementations, not Servlet/HTTP/C language authority. Fixed revisions, use, and sources are owned by `docs/REFERENCE_SOURCES.md`.
 
-研究不得以「某行看起來相似」直接推導 semantic equivalence；必須檢查上下游資料流、state transition、ownership、error semantics 與 observable behavior。
+Do not copy upstream code without an architecture decision and license/copyright review. Before porting, copying, or deriving code, inspect license, copyright, dependency, platform assumptions, security, and semantic differences. `third_party` submodules are read-only by default.
 
+## 22. Build profiles and artifact boundary
 
-## 20. Build profiles 與產物邊界
+`docs/BUILD_SYSTEM.md` is the sole owner of build entry points, debug/release/clean profiles, compile-time instrumentation/test exclusion, UCRT64 toolchain, Windows JDK/JNI link/load, runtime dependency isolation, packaging, and build verification.
 
-`docs/BUILD_SYSTEM.md` 是 `scripts/build.sh`、`debug/release/clean` profiles、C/Java compile-time instrumentation/test exclusion、UCRT64 toolchain、JDK/JNI link/load、runtime dependency isolation 與 build verification 的唯一規格 owner。
-
-任何 build change 都必須維持 ISO C11/JLS/JVMS/JNI contract；debug/metrics/test code 的 release exclusion 必須在 C preprocessing 或 Java source-generation/source-selection 階段完成，不能只靠 runtime flag 或 optimizer dead-code elimination。MSYS2 build tools 不得成為產品 runtime dependencies。
+Debug/metrics/test code must be excluded from release at C preprocessing or Java source-generation/source-selection time, not merely by runtime flags or optimizer dead-code elimination. MSYS2 build tools must not become product runtime dependencies.

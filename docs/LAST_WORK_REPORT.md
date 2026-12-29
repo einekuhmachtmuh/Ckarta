@@ -19,13 +19,13 @@ Branch: UCRT64-dev
 
 ## Verification
 
-GitHub Actions run 959 (ID 52566512742), on commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07, completed successfully on Windows UCRT64:
+GitHub Actions run 968 (ID 52566699250), on commit 3b5dd275c288c33ce4ac113c331a623d548517b0, completed successfully on Windows UCRT64. It verifies the same source/build/test implementation as run 959, plus the intervening contract documentation/header-comment updates. Run 959 (ID 52566512742) on source commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07 also completed successfully. The verified steps were:
 - Verify UCRT64 environment: success.
 - Build and test: success, including the new IOCP listener loopback test and accepted-socket WSARecv association probe.
 - Release build: success, including static PE import audit.
 - Clean generated build: success.
 
-The current branch subsequently received documentation and header-comment-only updates; no source implementation or build-script logic changed after the tested source commit. The latest workflow on the documentation-updated branch was still in progress at the time of this report.
+The branch head after run 968 received additional documentation/report-only updates; no C/Java source, test logic, or build-script logic changed after the successful Windows workflow.
 
 ## Remaining limits
 

@@ -110,13 +110,13 @@ Java 等價方案是 **build-time source selection/generation**：
 
 Inline blocks 的 marker grammar 固定為獨立整行 Java comments：
 
-\`\`\`java
+```java
 // CKARTA_BUILD_DEBUG_BEGIN
 // Debug-only measurement code.
 // CKARTA_BUILD_DEBUG_END
-\`\`\`
+```
 
-Debug generation 移除 marker lines、保留 block body；release generation 移除 marker lines 與整個 block body，並保留必要 blank lines 以維持接近原始 source line mapping。Marker 必須在行首（允許前置 whitespace）且整行完全符合 directive；不允許巢狀、重疊或未配對 markers。若未來需要 inline test hooks，使用獨立的 \`CKARTA_BUILD_TEST_BEGIN/END\` pair，且只進入 test-support source manifest，不進入 debug product 或 release product manifest。Standalone \`tests/java/**\` 永遠只進 test manifest。
+Debug generation 移除 marker lines、保留 block body；release generation 移除 marker lines 與整個 block body，並保留必要 blank lines 以維持接近原始 source line mapping。Marker 必須在行首（允許前置 whitespace）且整行完全符合 directive；不允許巢狀、重疊或未配對 markers。若未來需要 inline test hooks，使用獨立的 `CKARTA_BUILD_TEST_BEGIN/END` pair，且只進入 test-support source manifest，不進入 debug product 或 release product manifest。Standalone `tests/java/**` 永遠只進 test manifest。
 
 Generator、directive grammar、parser error handling 與其 tests 目前均未實作；不可假設 javac 自己支援 conditional compilation。
 

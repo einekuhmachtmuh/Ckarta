@@ -47,6 +47,7 @@ The root `WORKING_RULES.md` is the quick entry. Detailed normative rules are spl
 | `docs/STARTUP_CONFIGURATION_RESEARCH.md` | Configuration parsing, validation, snapshot, and reload design research. |
 | `docs/MODULE_ARCHITECTURE_RESEARCH.md` | Native module registration, loading, hooks, dependency ordering, and lifecycle research. |
 | `docs/CORE_CONFIGURATION_CANDIDATES.md` | Candidate configuration options; not an implemented or committed public configuration API. |
+| `docs/CODE_SIMPLICITY_AND_PERFORMANCE.md` | Cross-cutting code simplicity, maintainability, and performance engineering policy; not benchmark evidence. |
 
 ## 5. Runtime contracts and component owners
 
@@ -133,3 +134,5 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 ## 10. Document change rules
 
 Before adding or moving any document, identify the existing owner and check for duplicate content. Update this map and all affected cross-references in the same change. Prefer editing an existing owner over adding a new file. Do not create date-based duplicate specialist documents; date-based reports belong in WORK_LOG or historical audit files.
+
+| `docs/LAST_WORK_REPORT.md` | Latest session handoff; full replacement each session, with explicit changes and verification limits. |

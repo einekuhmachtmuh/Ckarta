@@ -254,40 +254,11 @@ codex/win32-research-notification
 
 ## 9. 權威文件入口
 
-平台／事件：
-- `docs/EVENT_BACKEND.md`
-- `docs/IO_URING_BACKEND_RESEARCH.md`
-- `docs/WIN32_LINUX_PLATFORM_RESEARCH.md`
-- `docs/WIN32_SOURCE_AUDIT_2026-09-10.md`
-- `docs/PTHREAD_COMPATIBILITY_RESEARCH.md`
-
-HTTP／connection：
-- `docs/HTTP_FRAMING_POLICY.md`
-- `docs/HTTP_CONNECTION_READER.md`
-- `docs/HTTP_OUTPUT_WRITER.md`
-- `docs/HTTP_RESPONSE_STATE.md`
-- `docs/CONNECTION_OWNERSHIP.md`
-
-JNI／Java：
-- `docs/JNI_ABI.md`
-- `docs/JNI_COST_MODEL.md`
-- `docs/CODE_SIMPLICITY_AND_PERFORMANCE.md`
-- `docs/REQUEST_HANDOFF.md`
-- `docs/CANCELLATION_MODEL.md`
-- `docs/THREAD_MODEL.md`
-- `docs/SERVLET_INPUT_STREAM_MODEL.md`
-
-架構／證據：
-- `docs/ARCHITECTURE.md`
-- `docs/HOT_PATH_REVIEW.md`
-- `docs/CKARTA_FUNCTION_FLOW.md`
-- `docs/FUNCTION_TRACE.md`
-- `docs/SECURITY_BASELINE.md`
-- `docs/REFERENCE_SOURCES.md`
-
-工作入口：
-- `WORKING_RULES.md`：唯一工作守則。
-- `docs/WORK_STATE.md`：本文件，僅保存目前有效 state。
+- 新工作啟動與交接順序：repository root `WORKING_RULES.md` → `docs/WORK_PROMPT.txt` → `docs/DOCUMENT_MAP.md` → 本文件。
+- 全部專題文件的唯一 owner、權威邊界與任務路由：`docs/DOCUMENT_MAP.md`。
+- 跨專題工程細則：`docs/rules/DOCUMENT_CONTROL.md`、`PROJECT_CONTRACTS.md`、`RUNTIME_ENGINEERING.md`、`EVIDENCE_AND_VERIFICATION.md`。
+- overall architecture：`docs/ARCHITECTURE.md`；Ckarta 自有 function flow：`docs/CKARTA_FUNCTION_FLOW.md`；各 subsystem contract 依 DOCUMENT_MAP 選讀。
+- 最新工作交接：`docs/LAST_WORK_REPORT.md`；歷史：`docs/WORK_LOG.md`。歷史內容不得覆蓋目前 source/test/CI 證據。
 
 ## 10. 下一個工程閘門
 
@@ -305,3 +276,10 @@ JNI／Java：
 本文件不保存「某日修了什麼、哪個 PR、哪個 CI run 因什麼失敗」的逐條歷史。這些資訊由 Git commit/PR/Actions 保持可追溯性。
 
 只有當歷史事件改變目前仍有效的 invariant 時，才在本文件保留一句現況摘要；完整原因與 diff 應回到相應 commit／專題權威文件。
+
+## 12. 工作文件架構
+
+- `WORKING_RULES.md` 是短篇純文字入口；原有 25 節完整規則保留於 `docs/rules/` 四份專責文件。
+- 固定啟動程序在 `docs/WORK_PROMPT.txt`；文件 owner 與路由只由 `docs/DOCUMENT_MAP.md` 維護。
+- 本狀態文件仍是唯一 current-state owner；`WORK_LOG.md` append-only，`LAST_WORK_REPORT.md` 每輪完整覆寫。
+- 本次只重構工作文件，未修改 C/Java source、tests、build、CI 或 runtime implementation；既有工程 gate 與驗證狀態不因文件整理而改變。

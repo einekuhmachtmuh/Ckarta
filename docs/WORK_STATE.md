@@ -36,7 +36,7 @@
 
 Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 prototype，不會列入 build smoke tests，也不得宣稱 native connection bridge 已整合。
 
-## 5. Test inventory (configured, not yet run)
+## 5. Test inventory (configured; Winsock accept slice verified in CI)
 
 - Config valid/invalid；native error。
 - Request lifecycle；request error/terminal races（Win32 threads）。
@@ -76,12 +76,11 @@ GitHub Actions 對該 baseline 的 run `52551936399` 在 `Verify UCRT64 environm
 - The future network backend will use a separate socket-associated IOCP unless a later architecture decision explicitly merges software and network completion routing.
 - Corrected the cancellation premise: Microsoft Winsock overlapped-I/O guidance recommends closing the socket rather than directly canceling socket I/O. closesocket initiates cancellation but does not wait for completion; OVERLAPPED records and buffers remain live until each completion is dequeued. Do not make CancelIoEx the default Winsock socket-cancellation path.
 - AcceptEx requires a fresh unbound/unconnected accept socket, a stable output buffer, and runtime retrieval of its extension function pointer through WSAIoctl. The initial design uses zero initial receive bytes and applies SO_UPDATE_ACCEPT_CONTEXT before publishing an accepted socket.
-- The first standalone Winsock listener/AcceptEx implementation now exists and is included in the build source set with a separate loopback test. It is not a production server listener and has not yet been compiled or executed on Windows in this session.
+- The first standalone Winsock listener/AcceptEx implementation is included in the build source set with a separate loopback test. GitHub Actions run 959 on commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07 passed environment verification, debug build/tests (including the loopback WSARecv association probe), release build/PE audit, and clean. It remains an isolated module, not a production server listener.
 
 ## 9. Next gates
 
-1. Run the new UCRT64 debug build and iocp-listener loopback test on Windows; verify AcceptEx success, SO_UPDATE_ACCEPT_CONTEXT, accepted-socket association, listener close with a pending accept, and complete socket/operation drain.
-2. Correct any compile/runtime defects found by that test before extending the backend.
-3. Add WSARecv/WSASend operation records, partial transfer continuation, per-connection send serialization, and closesocket cancellation races.
-4. Integrate completed receive spans with the existing HTTP parser/input state and response output cursor; then add HTTP transport tests.
-5. Add production IOCP workers and integrate network shutdown with process/JVM shutdown. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.
+1. Extend the standalone slice into a production connection owner with tracked WSARecv/WSASend operation records, stable buffers, partial-transfer continuation, and per-connection send serialization.
+2. Add race tests for closesocket versus successful/aborted I/O completion, peer disconnect, close with multiple pending operations, exact-once retirement, and stale owner generations.
+3. Integrate completed receive spans with the existing HTTP parser/input state and response output cursor; then add HTTP transport tests.
+4. Add production IOCP workers and integrate network shutdown with process/JVM shutdown. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.

@@ -29,6 +29,7 @@ UCRT64 readiness/documentation review on branch `UCRT64-dev`.
 ## Verification and limits
 
 - Rechecked current branch refs, recursive tree, open PR search, current main Actions run, root Makefile, platform socket/event/notification sources, listener, connection and registry contracts, HTTP reader/writer usage, and the relevant UCRT documentation.
+- Re-read the completion-notification research, dated Win32 source audit, connection-ownership contract, README, document-control rules, and Markdown authoring standard; read back the corrected heading sequence.
 - Confirmed the main CI prerequisite was still queued and that the UCRT branch has no Windows-specific workflow.
 - The repository's own WORK_STATE gate requires current-main `make test` success before source/build implementation. Consequently this session made documentation/work-prompt updates only; implementation is blocked pending that CI result.
 - No build, unit/integration test, UCRT64 compile, Windows runtime test, PE import audit, or user-side UCRT test was performed.

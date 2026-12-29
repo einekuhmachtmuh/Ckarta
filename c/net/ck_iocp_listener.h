@@ -13,9 +13,24 @@ typedef struct ck_net_runtime
 	volatile LONG outstanding_operations;
 	volatile LONG open_sockets;
 	volatile LONG active_listeners;
+	volatile LONG active_connections;
+	volatile LONG64 next_connection_generation;
 	int initialized;
 	int winsock_initialized;
 } ck_net_runtime_t;
+
+typedef enum ck_net_operation_kind
+{
+	CK_NET_OPERATION_ACCEPT = 1,
+	CK_NET_OPERATION_RECEIVE = 2,
+	CK_NET_OPERATION_SEND = 3
+} ck_net_operation_kind_t;
+
+typedef struct ck_net_operation_header
+{
+	OVERLAPPED overlapped;
+	ck_net_operation_kind_t kind;
+} ck_net_operation_header_t;
 
 typedef struct ck_net_listener
 {
@@ -31,7 +46,7 @@ typedef struct ck_net_listener
 
 typedef struct ck_net_accept_operation
 {
-	OVERLAPPED overlapped;
+	ck_net_operation_header_t base;
 	ck_net_listener_t *listener;
 	SOCKET accept_socket;
 	char address_buffer[2U * (sizeof(SOCKADDR_IN) + 16U)];
@@ -51,8 +66,8 @@ typedef struct ck_net_iocp_completion
  * GetLastError() values. The caller must preserve that error domain.
  */
 /* Runtime init/destroy must be externally serialized against every other
- * runtime/listener call. Destroy also requires all non-AcceptEx I/O initiated
- * by the caller to have completed; this slice tracks AcceptEx operations only. */
+ * runtime/listener/connection call. Destroy requires all operation results
+ * released and all listener/connection objects destroyed. */
 int ck_net_runtime_init(ck_net_runtime_t *runtime);
 int ck_net_runtime_destroy(ck_net_runtime_t *runtime);
 
@@ -77,23 +92,26 @@ int ck_net_listener_destroy(ck_net_listener_t *listener);
  * Generic IOCP dequeue for the network port. Returns 1 for one completion,
  * 0 for timeout, or a negative Win32 wait error. Failed I/O is still a
  * completion (return 1) and its Win32 status is stored in completion.error.
- * The caller routes completion.overlapped by its containing operation type.
  */
 int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
 		ck_net_iocp_completion_t *completion);
+int ck_net_iocp_completion_kind(const ck_net_iocp_completion_t *completion,
+		ck_net_operation_kind_t *kind);
 
 /*
  * Retire exactly one dequeued accept operation. Returns zero and transfers
  * the accepted SOCKET on success; returns 1 when a successful accept raced
  * listener shutdown and was intentionally discarded; returns a negative
  * native error otherwise. The operation record is freed on every valid call.
+ * Accepted sockets are associated with the same IOCP using the runtime as a
+ * stable completion key before ownership is transferred to the caller.
  */
 int ck_net_accept_retire(ck_net_accept_operation_t *operation,
 		DWORD completion_error, SOCKET *accepted_socket);
 
 /* Close an accepted socket and update runtime ownership. The caller must
  * serialize this against all other calls on that SOCKET and retire any
- * non-AcceptEx I/O first; this slice does not count WSARecv/WSASend operations. */
+ * non-AcceptEx I/O first; prefer ck_net_connection_close() once initialized. */
 int ck_net_socket_close(ck_net_runtime_t *runtime, SOCKET *socket_value);
 
 #endif

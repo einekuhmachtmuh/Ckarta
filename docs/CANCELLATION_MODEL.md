@@ -10,9 +10,11 @@ Java `CkartaAsyncContext` and `CkartaAsyncCycleBinding` implement Servlet async 
 
 A request terminal state does not imply that a future network operation has been canceled or retired. Similarly, a Java executor shutdown request is not by itself proof that all native publisher references are gone. Runtime shutdown stops Java execution/admission before closing the native completion queue, then waits for JVM destruction.
 
-## Future overlapped I/O cancellation
+## Implemented Winsock I/O cancellation boundary
 
-For each outstanding AcceptEx/WSARecv/WSASend, maintain stable operation storage and buffer ownership until its final completion is dequeued and processed. For Winsock socket I/O, initiate cancellation by closing the socket through its single owner; do not use CancelIoEx as the default cancellation mechanism. closesocket does not wait for pending operations to complete, and Microsoft warns that the socket's OVERLAPPED structures and buffers must remain alive until their completion notifications are processed. A close racing with normal completion may still produce a successful completion; normal and aborted completions must converge on one exact-once retirement path.
+The standalone connection owner initiates cancellation by changing its state and calling closesocket under the same lock used for WSARecv/WSASend submission. It retains every operation and its buffer until IOCP dequeue. The pending-receive loopback test verifies that connection destruction remains busy until the aborted operation is retired and its result is released. Do not use CancelIoEx as the default Winsock socket-cancellation mechanism.
+
+The module still needs broader close-vs-success race tests, simultaneous receive/send cancellation, multi-connection peer-disconnect coverage, and global worker shutdown drain. A successful completion racing close must still converge on the same exactly-once retirement path.
 
 ## Required Windows tests
 

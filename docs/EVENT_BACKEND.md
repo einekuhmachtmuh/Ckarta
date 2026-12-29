@@ -19,7 +19,7 @@ This port is not attached to any Winsock SOCKET. It is not a socket/network IOCP
 
 ## Future network backend
 
-The future transport will use SOCKET, AcceptEx, WSARecv, WSASend and socket-associated IOCP. Each overlapped operation must own stable OVERLAPPED storage, its buffer, connection identity/generation and cancellation state until the final completion is consumed.
+The standalone network slice now has a socket-associated IOCP, an IPv4 AcceptEx listener, and a reusable connection owner in `c/net/ck_iocp_connection.[ch]`. The software/JNI completion port remains separate. Every AcceptEx/WSARecv/WSASend operation retains stable OVERLAPPED and buffer storage until final completion retirement.
 
 Cancellation is asynchronous. A successful CancelIoEx request is not the memory-reclamation boundary. Socket close, operation cancellation, completion dequeue and operation retirement are separate events.
 
@@ -34,11 +34,11 @@ The former epoll/eventfd/io_uring and POSIX socket path has been removed from th
 
 The software/JNI completion queue remains a separate channel from socket I/O completions. Do not treat its ring records or notification packets as network operation records.
 
-The network backend will use a socket-associated IOCP and stable, per-submission operation records. Each record owns its OVERLAPPED storage and identifies operation kind, owning listener/connection, connection generation, buffer owner/range, submission state, and completion result. Increment the owner's outstanding-operation count before submission. A successful immediate return and WSA_IO_PENDING both represent an accepted overlapped operation under the default IOCP notification mode; do not retire it inline. A synchronous submission error other than WSA_IO_PENDING produces no completion packet and must be retired on the submission path. Do not enable FILE_SKIP_COMPLETION_PORT_ON_SUCCESS unless a separately tested completion contract is adopted.
+The listener/connection modules use stable per-submission operation records. Each record owns its OVERLAPPED storage and identifies operation kind, owning listener/connection, connection generation, buffer owner/range, submission state, and completion result. Owner/runtime operation counts are incremented before submission. Successful immediate return and WSA_IO_PENDING remain completion-driven under the default IOCP notification mode; they are not retired inline. A synchronous error other than WSA_IO_PENDING produces no completion packet and is rolled back locally. FILE_SKIP_COMPLETION_PORT_ON_SUCCESS remains disabled.
 
-AcceptEx will initially use a zero receive-data length so accept completion and initial WSARecv remain separate operations. Its function pointer is obtained with WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER). The accept socket must be newly created, unbound, and unconnected. After successful accept completion, apply SO_UPDATE_ACCEPT_CONTEXT before publishing the socket to the connection owner. Address buffer sizing and parsing must follow the documented AcceptEx contract.
+The listener uses AcceptEx with zero initial receive-data length so accept completion and initial WSARecv remain separate operations. Its function pointer is obtained with WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER). Each accept socket is newly created, unbound, and unconnected. After successful accept completion, SO_UPDATE_ACCEPT_CONTEXT is applied before the accepted socket is associated with the IOCP and transferred to connection ownership.
 
-Each stream connection has one owner that serializes socket API submission and close. At most one send chain may advance the stream at a time; partial WSASend completion advances the owned cursor and submits the remaining range. WSARecv completion publishes only the transferred byte span; zero-byte receive is treated as peer EOF. A connection generation protects against stale owner identity, but does not replace operation lifetime accounting.
+The standalone connection owner serializes socket submission and close. It permits one outstanding WSARecv and one send chain per connection. Send data is copied into operation-owned storage (maximum 1 MiB); each partial WSASend completion advances the cursor and submits the remaining range after the previous completion is dequeued. Receive uses a 16 KiB owned buffer; its result exposes the transferred span, and successful zero-byte receive is peer EOF. A connection generation is checked at retirement, while operation/result counts independently protect object lifetime.
 
 Shutdown order for the future network backend: stop listener admission; close the listening socket; stop new connection I/O submissions; close each connection socket through its owner; continue dequeuing and retiring all resulting completions; wait until every operation and owner reference is retired; then stop and join IOCP workers; close the network completion port; finally call WSACleanup after all Winsock use has ended.
 
@@ -56,20 +56,12 @@ Official API contracts:
 - https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsacleanup
 
 
-## First Winsock accept slice
+## Standalone Winsock listener and connection slice
 
-The source now includes a standalone Windows-native listener lifecycle module in c/net/ck_iocp_listener.[ch]. It owns a Winsock 2.2 startup reference, a network IOCP, an overlapped IPv4 listening socket, AcceptEx extension lookup, per-accept operation storage, and accepted-socket context/IOCP association.
+`c/net/ck_iocp_listener.[ch]` owns the Winsock 2.2 reference, network IOCP, IPv4 listening SOCKET, AcceptEx extension lookup, accept operation storage, and accepted-socket context/IOCP association. Listening and accepted sockets use the runtime pointer as a stable completion key; the operation header carries the operation kind, so completion routing does not depend on the listener object's lifetime.
 
-The module:
-- associates the listening SOCKET with its own IOCP and uses the listener address as the completion key;
-- allocates a fresh overlapped accept SOCKET and stable OVERLAPPED/address buffer for each AcceptEx;
-- posts AcceptEx with zero initial receive bytes;
-- counts outstanding accept operations and open sockets before submission;
-- treats synchronous non-pending submission failure as a local retirement, while successful immediate or pending submissions retire from IOCP completion;
-- serializes listener close against accept submission and completion-side SO_UPDATE_ACCEPT_CONTEXT;
-- discards an accept that completes after listener shutdown begins; otherwise it applies SO_UPDATE_ACCEPT_CONTEXT and associates the accepted SOCKET with the same IOCP before transferring ownership;
-- refuses listener/runtime destruction while pending operations or owned sockets remain.
+`c/net/ck_iocp_connection.[ch]` owns one accepted SOCKET and its connection generation. It permits one outstanding receive and one send chain, copies send data into a bounded owned buffer (maximum 1 MiB), retains receive storage until the caller releases its result, resumes partial sends after each dequeued completion, and closes the socket under the same connection lock used for submission. Runtime and connection counters block destruction while operations or un-released results remain.
 
-This is a standalone module and loopback test, not a production listener or worker pool. The smoke executable compiles the module, while the listener test exercises it separately. The test issues one raw WSARecv only to prove that an accepted socket is associated with the network IOCP; no production WSARecv/WSASend continuation or HTTP network path is present yet.
+The loopback test covers AcceptEx, accepted-socket IOCP association, tracked WSARecv data, a 256 KiB WSASend transfer with completion-driven continuation, peer EOF, closesocket cancellation of a pending receive, result/connection busy guards, and pending AcceptEx shutdown. The test does not force the OS to split the large send into multiple completion packets on every run; actual partial-send branch execution remains an environment-dependent coverage item.
 
-The current module is intentionally IPv4-only. Dual-stack/IPv6 policy is not established by this slice.
+This remains a standalone transport slice: no production listener dispatch, IOCP worker pool, HTTP parser/input integration, response cursor, or process/JVM shutdown integration exists. IPv6/dual-stack policy is also pending.

@@ -72,13 +72,14 @@ UCRT64 smoke executable 編譯：
 - `c/jni/ck_request.c`
 - `c/jni/ck_jni_runtime.c`
 - `c/completion/ck_completion_queue.c`
-- `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle slice; not yet connected to main server flow)
+- `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle)
+- `c/net/ck_iocp_connection.c` (standalone tracked WSARecv/WSASend connection owner; not yet connected to main server flow)
 - `c/http/ck_http_parser.c`
 - `c/http/ck_http_chunked.c`
 
 Java product source set 由 `java/` 編譯。
 
-**這仍是 JNI/software-completion smoke target，不是 production network server。** Product source set compiles the standalone IPv4 Winsock listener/AcceptEx module, and debug tests exercise it through a separate loopback test. The main executable does not start or integrate that listener. Production connection ownership, IOCP workers, WSARecv/WSASend, HTTP network I/O, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input。
+**這仍不是 production network server。** Product source set compiles standalone IPv4 listener and connection-owner modules, while debug tests exercise the Winsock path through a separate loopback test. The main executable does not start the listener or create IOCP workers. Production dispatch, HTTP network I/O, JVM/process shutdown integration, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input。
 
 ## 7. Debug native/Java test inventory
 
@@ -89,7 +90,7 @@ Native tests：
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
-- Winsock IOCP listener loopback（WSAStartup、bind/listen、AcceptEx success、SO_UPDATE_ACCEPT_CONTEXT、accepted socket WSARecv completion through the same IOCP、listener close with pending accept、completion/resource drain）。
+- Winsock IOCP listener/connection loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、closesocket cancellation of pending receive、result/connection lifetime guards、pending AcceptEx drain）。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
 Java tests：
@@ -99,9 +100,9 @@ Java tests：
 - `CkartaServletRequestAsyncTest`
 - `NativeRequestTest`（metadata layout、range validation、buffer views）。
 
-最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock loopback accept lifecycle；這不代表 main executable 已啟動 production network listener。
+最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
 
-這是 script 設定的 test inventory。GitHub Actions run 959（commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07）已在 Windows UCRT64 完成 environment verification、debug build/tests（含 Winsock loopback）、release build/PE audit 與 clean，全部成功。
+這是 script 設定的 test inventory。GitHub Actions run 975（commit `02fd64401984bb244e3348e4f2e07f3b45bbdb74`）已在 Windows UCRT64 完成前一個 HEAD 的 environment verification、debug build/tests、release build/PE audit 與 clean，全部成功；不涵蓋本輪新增的 connection-owner source/test。
 
 ## 8. PE/runtime dependency audit
 
@@ -126,12 +127,12 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows
 
 使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
 
-本次編輯環境只有 Linux `/usr/bin/gcc`，沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。GitHub Actions run 959（commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07）已由 Windows UCRT64 runner 完成 environment verification、debug build/tests（含 Winsock loopback）、release build/PE import audit 及 clean，全部成功。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
+本次編輯環境沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。GitHub Actions run 975（commit `02fd64401984bb244e3348e4f2e07f3b45bbdb74`）已由 Windows UCRT64 runner 完成前一個 HEAD 的 environment verification、debug build/tests、release build/PE import audit 及 clean，全部成功。本輪新增 source/test 的 workflow 尚待結果；PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
 
 Next gates：
 
 1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`；debug/release 會自動執行兩個 PE roots 的 static import-closure audit。
 2. 完成 release build 後，從 64-bit Windows PowerShell 執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1`，確認 isolated-PATH JNI/JVM smoke。
 3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package 與 JDK deployment closure。
-4. 先在新 HEAD 執行 debug build 中的 Winsock listener loopback test；通過後再實作 WSARecv/WSASend、connection owner、overlapped cancellation/lifetime 與 shutdown-drain。
-5. 完成 HTTP network pipeline、TLS、Servlet routing/TCK 與 final deployment audit。
+4. 擴大 standalone connection-owner 的 close-vs-success、simultaneous receive/send、peer reset、多 operation 與 stale-generation concurrency tests。
+5. 整合 HTTP network pipeline、production IOCP workers、全域 network drain、TLS、Servlet routing/TCK 與 final deployment audit。

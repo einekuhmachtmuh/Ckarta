@@ -64,7 +64,8 @@ int ck_net_runtime_destroy(ck_net_runtime_t *runtime)
 	}
 	if (InterlockedCompareExchange(&runtime->outstanding_operations, 0, 0) != 0
 			|| InterlockedCompareExchange(&runtime->open_sockets, 0, 0) != 0
-			|| InterlockedCompareExchange(&runtime->active_listeners, 0, 0) != 0)
+			|| InterlockedCompareExchange(&runtime->active_listeners, 0, 0) != 0
+			|| InterlockedCompareExchange(&runtime->active_connections, 0, 0) != 0)
 	{
 		return -ERROR_BUSY;
 	}
@@ -139,7 +140,7 @@ int ck_net_listener_open(ck_net_runtime_t *runtime,
 	InterlockedIncrement(&runtime->open_sockets);
 
 	if (CreateIoCompletionPort((HANDLE)socket_value,
-			runtime->completion_port, (ULONG_PTR)listener, 0) == NULL)
+			runtime->completion_port, (ULONG_PTR)runtime, 0) == NULL)
 	{
 		DWORD error = GetLastError();
 		result = -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
@@ -243,6 +244,7 @@ int ck_net_listener_post_accept(ck_net_listener_t *listener,
 		return -ERROR_NOT_ENOUGH_MEMORY;
 	}
 
+	operation->base.kind = CK_NET_OPERATION_ACCEPT;
 	operation->accept_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
 			NULL, 0, WSA_FLAG_OVERLAPPED);
 	if (operation->accept_socket == INVALID_SOCKET)
@@ -261,7 +263,7 @@ int ck_net_listener_post_accept(ck_net_listener_t *listener,
 			operation->accept_socket, operation->address_buffer, 0,
 			(DWORD)(sizeof(SOCKADDR_IN) + 16U),
 			(DWORD)(sizeof(SOCKADDR_IN) + 16U),
-			&bytes_received, &operation->overlapped);
+			&bytes_received, &operation->base.overlapped);
 	if (!accepted)
 	{
 		error = WSAGetLastError();
@@ -324,6 +326,25 @@ int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
 	return 1;
 }
 
+int ck_net_iocp_completion_kind(const ck_net_iocp_completion_t *completion,
+	ck_net_operation_kind_t *kind)
+{
+	ck_net_operation_header_t *header;
+
+	if (completion == NULL || completion->overlapped == NULL || kind == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	header = (ck_net_operation_header_t *)completion->overlapped;
+	if (header->kind < CK_NET_OPERATION_ACCEPT
+			|| header->kind > CK_NET_OPERATION_SEND)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+	*kind = header->kind;
+	return 0;
+}
+
 int ck_net_accept_retire(ck_net_accept_operation_t *operation,
 	DWORD completion_error, SOCKET *accepted_socket)
 {
@@ -353,7 +374,7 @@ int ck_net_accept_retire(ck_net_accept_operation_t *operation,
 		}
 		else if (CreateIoCompletionPort((HANDLE)socket_value,
 				listener->runtime->completion_port,
-				(ULONG_PTR)listener, 0) == NULL)
+				(ULONG_PTR)listener->runtime, 0) == NULL)
 		{
 			DWORD error = GetLastError();
 			result = -(int)(error == ERROR_SUCCESS

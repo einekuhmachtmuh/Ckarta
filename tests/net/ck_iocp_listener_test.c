@@ -1,7 +1,10 @@
-#include "../../c/net/ck_iocp_listener.h"
+#include "../../c/net/ck_iocp_connection.h"
 
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
+
+#define CK_NET_TEST_SEND_SIZE (256U * 1024U)
 
 static void close_client(SOCKET *socket_value)
 {
@@ -12,31 +15,56 @@ static void close_client(SOCKET *socket_value)
 	}
 }
 
+static void wait_for_accept(ck_net_runtime_t *runtime,
+	ck_net_listener_t *listener, SOCKET *accepted_socket)
+{
+	ck_net_iocp_completion_t completion;
+	ck_net_operation_kind_t kind;
+	ck_net_accept_operation_t *operation;
+
+	assert(ck_net_iocp_wait(runtime, 5000, &completion) == 1);
+	assert(completion.completion_key == (ULONG_PTR)runtime);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_ACCEPT);
+	assert(completion.error == ERROR_SUCCESS);
+	assert(completion.bytes_transferred == 0);
+	operation = (ck_net_accept_operation_t *)completion.overlapped;
+	assert(operation->listener == listener);
+	assert(ck_net_accept_retire(operation, completion.error,
+			accepted_socket) == 0);
+	assert(*accepted_socket != INVALID_SOCKET);
+}
+
 int main(void)
 {
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
-	ck_net_accept_operation_t *operation;
+	ck_net_connection_t connection;
 	ck_net_iocp_completion_t completion;
+	ck_net_io_result_t io_result;
+	ck_net_operation_kind_t kind;
 	SOCKADDR_IN bind_address;
 	SOCKADDR_IN local_address;
 	SOCKADDR_IN peer_address;
 	SOCKADDR_IN accepted_local_address;
 	SOCKET client_socket = INVALID_SOCKET;
+	SOCKET cancel_client = INVALID_SOCKET;
 	SOCKET unclosed_accept_socket = INVALID_SOCKET;
 	SOCKET accepted_socket = INVALID_SOCKET;
 	int peer_length = (int)sizeof(peer_address);
-	DWORD receive_bytes = 0;
-	DWORD receive_flags = 0;
-	OVERLAPPED receive_overlapped;
-	WSABUF receive_buffer_descriptor;
-	char receive_buffer[1];
 	char sent_byte = 'K';
-	int receive_result;
+	char *send_payload;
+	char *receive_payload;
+	DWORD total_received = 0;
+	int send_completed = 0;
+	u_long nonblocking = 1;
+	int receive_count;
 	int result;
+	unsigned int i;
 
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
+	memset(&connection, 0, sizeof(connection));
 	memset(&bind_address, 0, sizeof(bind_address));
 	bind_address.sin_family = AF_INET;
 	bind_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -55,18 +83,7 @@ int main(void)
 	assert(client_socket != INVALID_SOCKET);
 	assert(connect(client_socket, (const SOCKADDR *)&local_address,
 			(int)sizeof(local_address)) == 0);
-
-	result = ck_net_iocp_wait(&runtime, 5000, &completion);
-	assert(result == 1);
-	assert(completion.completion_key == (ULONG_PTR)&listener);
-	assert(completion.error == ERROR_SUCCESS);
-	assert(completion.bytes_transferred == 0);
-	operation = CONTAINING_RECORD(completion.overlapped,
-			ck_net_accept_operation_t, overlapped);
-	assert(operation->listener == &listener);
-	assert(ck_net_accept_retire(operation, completion.error,
-			&accepted_socket) == 0);
-	assert(accepted_socket != INVALID_SOCKET);
+	wait_for_accept(&runtime, &listener, &accepted_socket);
 	assert(getpeername(accepted_socket, (SOCKADDR *)&peer_address,
 			&peer_length) == 0);
 	assert(peer_address.sin_family == AF_INET);
@@ -74,35 +91,128 @@ int main(void)
 			(SOCKADDR *)&accepted_local_address, &peer_length) == 0);
 	assert(accepted_local_address.sin_port == local_address.sin_port);
 
-	memset(&receive_overlapped, 0, sizeof(receive_overlapped));
-	receive_buffer_descriptor.buf = receive_buffer;
-	receive_buffer_descriptor.len = sizeof(receive_buffer);
-	receive_result = WSARecv(accepted_socket, &receive_buffer_descriptor, 1,
-			&receive_bytes, &receive_flags, &receive_overlapped, NULL);
-	assert(receive_result == SOCKET_ERROR);
-	assert(WSAGetLastError() == WSA_IO_PENDING);
+	assert(ck_net_connection_init(&runtime, &connection, accepted_socket) == 0);
+	accepted_socket = INVALID_SOCKET;
+
+	assert(ck_net_connection_post_receive(&connection) == 0);
 	assert(send(client_socket, &sent_byte, 1, 0) == 1);
 	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
-	assert(completion.completion_key == (ULONG_PTR)&listener);
-	assert(completion.overlapped == &receive_overlapped);
-	assert(completion.bytes_transferred == 1);
-	assert(completion.error == ERROR_SUCCESS);
-	assert(receive_buffer[0] == sent_byte);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_RECEIVE);
+	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
+	assert(io_result.error == ERROR_SUCCESS);
+	assert(io_result.bytes_transferred == 1);
+	assert(io_result.buffer != NULL);
+	assert(io_result.buffer[0] == sent_byte);
+	assert(!io_result.peer_eof);
+	ck_net_io_result_release(&io_result);
 
-	assert(ck_net_socket_close(&runtime, &accepted_socket) == 0);
+	send_payload = (char *)malloc(CK_NET_TEST_SEND_SIZE);
+	receive_payload = (char *)malloc(CK_NET_TEST_SEND_SIZE);
+	assert(send_payload != NULL && receive_payload != NULL);
+	for (i = 0; i < CK_NET_TEST_SEND_SIZE; i++)
+	{
+		send_payload[i] = (char)(i * 31U + 7U);
+	}
+	assert(ioctlsocket(client_socket, FIONBIO, &nonblocking) == 0);
+	assert(ck_net_connection_post_send(&connection, send_payload,
+			CK_NET_TEST_SEND_SIZE) == 0);
+	assert(ck_net_connection_post_send(&connection, &sent_byte, 1)
+			== -ERROR_BUSY);
+
+	for (i = 0; i < 5000U
+			&& (!send_completed || total_received < CK_NET_TEST_SEND_SIZE); i++)
+	{
+		if (total_received < CK_NET_TEST_SEND_SIZE)
+		{
+			receive_count = recv(client_socket,
+					receive_payload + total_received,
+					(int)(CK_NET_TEST_SEND_SIZE - total_received), 0);
+			if (receive_count > 0)
+			{
+				total_received += (DWORD)receive_count;
+			}
+			else if (receive_count == SOCKET_ERROR)
+			{
+				assert(WSAGetLastError() == WSAEWOULDBLOCK);
+			}
+		}
+		result = ck_net_iocp_wait(&runtime, 10, &completion);
+		assert(result >= 0);
+		if (result == 1)
+		{
+			assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+			assert(kind == CK_NET_OPERATION_SEND);
+			result = ck_net_connection_retire(&completion, &io_result);
+			assert(result == 0 || result == 1);
+			if (result == 1)
+			{
+				assert(io_result.kind == CK_NET_OPERATION_SEND);
+				assert(io_result.error == ERROR_SUCCESS);
+				assert(io_result.bytes_transferred == CK_NET_TEST_SEND_SIZE);
+				send_completed = 1;
+				ck_net_io_result_release(&io_result);
+			}
+		}
+	}
+	assert(send_completed);
+	assert(total_received == CK_NET_TEST_SEND_SIZE);
+	assert(memcmp(send_payload, receive_payload, CK_NET_TEST_SEND_SIZE) == 0);
+	free(receive_payload);
+	free(send_payload);
+
+	assert(ck_net_connection_post_receive(&connection) == 0);
+	assert(shutdown(client_socket, SD_SEND) == 0);
+	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_RECEIVE);
+	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	assert(io_result.error == ERROR_SUCCESS);
+	assert(io_result.bytes_transferred == 0);
+	assert(io_result.peer_eof);
+	ck_net_io_result_release(&io_result);
+
+	assert(ck_net_connection_close(&connection) == 0);
+	assert(ck_net_connection_destroy(&connection) == 0);
 	close_client(&client_socket);
+
+	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
+	cancel_client = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, WSA_FLAG_OVERLAPPED);
+	assert(cancel_client != INVALID_SOCKET);
+	assert(connect(cancel_client, (const SOCKADDR *)&local_address,
+			(int)sizeof(local_address)) == 0);
+	wait_for_accept(&runtime, &listener, &accepted_socket);
+	assert(ck_net_connection_init(&runtime, &connection, accepted_socket) == 0);
+	accepted_socket = INVALID_SOCKET;
+	assert(ck_net_connection_post_receive(&connection) == 0);
+	assert(ck_net_connection_close(&connection) == 0);
+	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
+	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_RECEIVE);
+	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	assert(io_result.error == ERROR_OPERATION_ABORTED);
+	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
+	ck_net_io_result_release(&io_result);
+	assert(ck_net_connection_destroy(&connection) == 0);
+	close_client(&cancel_client);
 
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
 	assert(unclosed_accept_socket == INVALID_SOCKET);
 	assert(ck_net_listener_close(&listener) == 0);
-	result = ck_net_iocp_wait(&runtime, 5000, &completion);
-	assert(result == 1);
-	assert(completion.completion_key == (ULONG_PTR)&listener);
-	operation = CONTAINING_RECORD(completion.overlapped,
-			ck_net_accept_operation_t, overlapped);
-	assert(operation->listener == &listener);
-	assert(ck_net_accept_retire(operation, completion.error,
-			&accepted_socket) != 0);
+	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+	assert(completion.completion_key == (ULONG_PTR)&runtime);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_ACCEPT);
+	{
+		ck_net_accept_operation_t *operation =
+				(ck_net_accept_operation_t *)completion.overlapped;
+		assert(operation->listener == &listener);
+		assert(ck_net_accept_retire(operation, completion.error,
+				&accepted_socket) != 0);
+	}
 	assert(accepted_socket == INVALID_SOCKET);
 	assert(ck_net_runtime_destroy(&runtime) == -ERROR_BUSY);
 	assert(ck_net_listener_destroy(&listener) == 0);

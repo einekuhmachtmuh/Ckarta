@@ -1,0 +1,71 @@
+#ifndef CKARTA_NET_IOCP_CONNECTION_H
+#define CKARTA_NET_IOCP_CONNECTION_H
+
+#include "ck_iocp_listener.h"
+
+#include <stddef.h>
+
+#define CK_NET_RECEIVE_BUFFER_SIZE 16384U
+#define CK_NET_MAX_SEND_SIZE 1048576U
+
+typedef struct ck_net_connection
+{
+	ck_net_runtime_t *runtime;
+	CRITICAL_SECTION lock;
+	SOCKET socket;
+	volatile LONG outstanding_operations;
+	volatile LONG active_results;
+	LONG64 generation;
+	int initialized;
+	int closing;
+	int receive_active;
+	int send_active;
+} ck_net_connection_t;
+
+typedef struct ck_net_io_operation ck_net_io_operation_t;
+
+typedef struct ck_net_io_result
+{
+	ck_net_io_operation_t *operation;
+	ck_net_operation_kind_t kind;
+	DWORD error;
+	DWORD bytes_transferred;
+	DWORD partial_completions;
+	const char *buffer;
+	DWORD buffer_capacity;
+	int peer_eof;
+} ck_net_io_result_t;
+
+/*
+ * accepted_socket must be a socket returned by ck_net_accept_retire() for
+ * this runtime. That function has already associated it with the runtime IOCP.
+ * Init transfers socket ownership to connection; it does not duplicate it.
+ */
+int ck_net_connection_init(ck_net_runtime_t *runtime,
+		ck_net_connection_t *connection, SOCKET accepted_socket);
+
+/* One outstanding receive and one serialized send chain are allowed per
+ * connection. Receive storage is fixed-size; send data is copied into owned
+ * storage and limited to CK_NET_MAX_SEND_SIZE. */
+int ck_net_connection_post_receive(ck_net_connection_t *connection);
+int ck_net_connection_post_send(ck_net_connection_t *connection,
+		const void *data, size_t length);
+
+/*
+ * Route only RECEIVE/SEND completions here. Returns 0 when a partial WSASend
+ * was continued, 1 when a final result is ready, and a negative API misuse
+ * error otherwise. I/O failures are returned in result.error, not as a
+ * negative function result. Results are move-only: do not copy the structure;
+ * release exactly once, after consuming any receive buffer view.
+ */
+int ck_net_connection_retire(const ck_net_iocp_completion_t *completion,
+		ck_net_io_result_t *result);
+void ck_net_io_result_release(ck_net_io_result_t *result);
+
+/* Close initiates cancellation; pending operations still require retirement.
+ * Destroy requires close, zero operations/results, and external API-call
+ * quiescence. A result holds a connection reference until released. */
+int ck_net_connection_close(ck_net_connection_t *connection);
+int ck_net_connection_destroy(ck_net_connection_t *connection);
+
+#endif

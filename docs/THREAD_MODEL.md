@@ -38,9 +38,11 @@ The completion queue is single-consumer. It uses a bounded fixed-size ring; prod
 6. Do not use TerminateThread for normal shutdown.
 7. Do not assume SRWLOCK is recursive; it is not a drop-in replacement for recursive pthread mutex behavior.
 
-## Not implemented
+## Network completion boundary
 
-Production IOCP worker pool/sharding, Winsock socket ownership, overlapped AcceptEx/WSARecv/WSASend operation objects, cancellation-vs-completion lifetime, and network worker fairness remain future implementation. The current smoke worker is a one-shot JNI submission thread, not the final server worker topology.
+The standalone listener/connection modules now own Winsock sockets and tracked AcceptEx/WSARecv/WSASend operations, but they do not create IOCP workers. Their loopback tests dequeue completions on the test thread. Socket submission and closesocket are serialized by listener/connection locks; operation storage and unreleased result references prevent premature teardown. The existing JNI smoke worker remains a one-shot submission thread, not the final server worker topology.
+
+Production IOCP worker pool/sharding, worker fairness, multi-connection dispatch, and integration with process/JVM shutdown remain unimplemented.
 
 
 ## Future network worker shutdown contract
@@ -50,6 +52,6 @@ The software/JNI completion consumer and future network IOCP workers have separa
 The network worker pool remains alive while listener/connection sockets are closed and their outstanding AcceptEx/WSARecv/WSASend completions are drained. Worker stop packets are posted only after the global outstanding-operation count reaches zero and no new submissions are possible. Join every worker before closing the network IOCP or calling WSACleanup. The process must not rely on thread exit to cancel socket I/O: Winsock documents that I/O initiated by a thread can be canceled when that thread exits, so workers must outlive the operations they submit.
 
 
-## First Winsock accept slice
+## Standalone listener/connection loopback slice
 
-The standalone listener module does not yet start IOCP workers. Its test thread dequeues AcceptEx completions and retires them explicitly. The listener lock serializes AcceptEx submission, listener close, and SO_UPDATE_ACCEPT_CONTEXT so closesocket cannot race with another Winsock call on the listening SOCKET. The listener object must remain alive until its pending-accept count reaches zero.
+The standalone listener/connection modules do not start IOCP workers. Their test thread dequeues AcceptEx/WSARecv/WSASend completions and retires them explicitly. Listener and connection locks serialize socket submission against closesocket and context update. Listener/connection objects must remain alive until pending operations and unreleased result references reach zero.

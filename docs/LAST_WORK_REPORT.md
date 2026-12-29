@@ -1,39 +1,28 @@
-# Last Work Report — Winsock IOCP AcceptEx first implementation slice
+# Last Work Report — 2026-12-30
 
-Date: 2026-12-30
-Branch: UCRT64-dev
+## Scope and baseline
 
-## Baseline and prior verification
+Continued the UCRT64-dev network implementation after the standalone IPv4 AcceptEx slice. Read the repository entry rules and mandatory startup documents first. Live baseline before edits: branch `UCRT64-dev`, HEAD `02fd64401984bb244e3348e4f2e07f3b45bbdb74`; no open pull requests. Workflow run 975 for that baseline succeeded across environment verification, debug build/tests, release build/PE audit, and clean.
 
-- Re-read WORKING_RULES, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, and the canonical event, connection, thread, cancellation, completion, error, and build contracts.
-- The user reported that all smoke tests requested in the preceding session passed.
-- Corrected the socket-cancellation premise against Microsoft Winsock guidance: use closesocket through the socket owner to initiate cancellation; retain operation/buffer storage until completion dequeue. CancelIoEx is not the default Winsock socket-cancellation mechanism.
+## Implemented
 
-## Implementation
+- Added `c/net/ck_iocp_connection.[ch]`: accepted-socket owner, one outstanding WSARecv, one serialized WSASend chain, bounded owned buffers, operation-kind routing, connection generation, operation counters, and explicit result references.
+- Send payloads are copied into operation-owned storage (maximum 1 MiB); partial WSASend completion advances the cursor and resubmits the remainder only after the prior completion has been dequeued.
+- Receive operations use a 16 KiB owned buffer and expose only the completed byte span. Successful zero-byte receive is reported as peer EOF.
+- closesocket is serialized with socket submission. The connection and runtime remain non-destroyable until pending operations retire and returned I/O results are released.
+- Updated listener IOCP completion keys to use the stable runtime pointer, avoiding a dangling listener-address completion key for accepted connections that outlive the listener.
+- Extended `tests/net/ck_iocp_listener_test.c` to cover the connection owner, receive data, a 256 KiB send transfer, peer EOF, pending-receive close cancellation, operation/result lifetime guards, and pending AcceptEx shutdown.
+- Updated `scripts/build.sh` and the owning documentation.
 
-- Added c/net/ck_iocp_listener.[ch] for Winsock 2.2 startup/cleanup, a dedicated network IOCP, IPv4 listener ownership, AcceptEx function lookup, fresh accept socket creation, stable operation/address storage, generic IOCP completion dequeue, SO_UPDATE_ACCEPT_CONTEXT, accepted socket IOCP association, and explicit close/accounting.
-- Listener lock serializes accept submission, listener close, and completion-side context update. If a successful accept is dequeued after listener shutdown has won the lock, it is discarded rather than using a closed listening socket.
-- Added tests/net/ck_iocp_listener_test.c for loopback accept success, peer/local address checks after SO_UPDATE_ACCEPT_CONTEXT, a test-only WSARecv completion through the accepted socket's IOCP association, accepted socket close, listener close with a pending accept, completion retirement, and zero-resource runtime destruction.
-- Updated scripts/build.sh to compile the module, link Mswsock/Winsock, and run the loopback test in debug mode.
-- Updated EVENT_BACKEND, COMPLETION_NOTIFICATION_RESEARCH, CONNECTION_OWNERSHIP, CANCELLATION_MODEL, THREAD_MODEL, BUILD_SYSTEM, WORK_STATE, WORK_LOG, and this handoff.
+## Evidence and limits
 
-## Verification
-
-GitHub Actions run 968 (ID 52566699250), on commit 3b5dd275c288c33ce4ac113c331a623d548517b0, completed successfully on Windows UCRT64. It verifies the same source/build/test implementation as run 959, plus the intervening contract documentation/header-comment updates. Run 959 (ID 52566512742) on source commit 6e33bac6a6dade571bc520d7c3e1bff1e2bb1a07 also completed successfully. The verified steps were:
-- Verify UCRT64 environment: success.
-- Build and test: success, including the new IOCP listener loopback test and accepted-socket WSARecv association probe.
-- Release build: success, including static PE import audit.
-- Clean generated build: success.
-
-The branch head after run 968 received additional documentation/report-only updates; no C/Java source, test logic, or build-script logic changed after the successful Windows workflow.
-
-## Remaining limits
-
-- The listener module is IPv4-only and is not connected to the main runtime or a production server.
-- The runtime's counters track listener sockets and AcceptEx operations only. The test-only WSARecv is explicitly drained before socket close; production WSARecv/WSASend operation tracking is not implemented.
-- No production connection owner, IOCP worker pool, HTTP network transport, or JVM/process shutdown integration exists yet.
-- PowerShell isolated-PATH runtime probe and separate clean Windows x64 machine test remain pending.
+- Microsoft Learn WSARecv and WSASend documentation specifies NULL for the byte-count output parameter when a non-NULL OVERLAPPED is supplied; both submission paths follow that contract.
+- Microsoft Learn documents WSA_IO_PENDING as an initiated overlapped operation, synchronous errors other than WSA_IO_PENDING as failures without completion packets, and the requirement to preserve buffers/OVERLAPPED until completion. closesocket initiates cancellation but does not wait for completion.
+- The large-transfer test exercises the send path, but does not guarantee that every OS/network run divides the send into multiple completion packets. Partial-send resubmission is implemented; deterministic execution of that branch remains a test improvement.
+- The new commit's Windows UCRT64 workflow has not yet been observed. Run 975 succeeded only on the previous HEAD, so it is not evidence for this code.
+- User reports local smoke tests passed on the preceding baseline. No claim is made that the new connection-owner test passed on the user's machine.
+- No production IOCP worker pool, production listener dispatch, HTTP input/output integration, network global drain, or JVM/process shutdown integration is implemented.
 
 ## Next actionable step
 
-Implement the production connection owner and tracked WSARecv/WSASend operation records, including buffer lifetime, partial transfer continuation, per-connection send serialization, closesocket cancellation races, and exact-once retirement. Integrate completed byte spans with the existing HTTP input/output state only after those lifetime tests pass.
+Inspect the new commit's Windows UCRT64 Actions result and fix any compile/test failure. After it passes, expand cancellation/concurrency coverage (especially close-versus-success races, simultaneous receive/send and stale generations), then connect receive spans to the existing HTTP parser/input state and send completion to the response output cursor. Production workers and process/JVM shutdown drain follow that integration.

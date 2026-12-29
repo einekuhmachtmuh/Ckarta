@@ -123,6 +123,7 @@ PRODUCT_SOURCES=(
   c/jni/ck_jni_runtime.c
   c/completion/ck_completion_queue.c
   c/net/ck_iocp_listener.c
+  c/net/ck_iocp_connection.c
   c/http/ck_http_parser.c
   c/http/ck_http_chunked.c
 )
@@ -169,7 +170,7 @@ if [[ "$MODE" == "debug" ]]; then
   compile_test completion-queue tests/completion/ck_completion_queue_test.c \
     c/completion/ck_completion_queue.c
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
-    c/net/ck_iocp_listener.c
+    c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c
   compile_test http-parser tests/http/ck_http_parser_test.c c/http/ck_http_parser.c
   compile_test http-chunked tests/http/ck_http_chunked_test.c c/http/ck_http_chunked.c
   compile_test http-input tests/http/ck_http_input_test.c c/http/ck_http_input.c \
@@ -222,4 +223,4 @@ if [[ "$MODE" == "debug" ]]; then
 fi
 
 printf 'CKARTA_BUILD_OK mode=%s target=x86_64-w64-mingw32 jdk=21\n' "$MODE"
-printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke plus standalone IPv4 AcceptEx loopback test; production network integration pending\n'
+printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection loopback tests; production worker/runtime integration pending\n'

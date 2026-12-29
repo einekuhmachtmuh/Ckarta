@@ -1,0 +1,396 @@
+#include "ck_iocp_connection.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+struct ck_net_io_operation
+{
+	ck_net_operation_header_t base;
+	ck_net_connection_t *connection;
+	LONG64 generation;
+	WSABUF buffer_descriptor;
+	char *buffer;
+	DWORD buffer_length;
+	DWORD buffer_offset;
+	DWORD total_transferred;
+	DWORD partial_completions;
+};
+
+static void ck_net_io_operation_free(ck_net_io_operation_t *operation)
+{
+	if (operation != NULL)
+	{
+		free(operation->buffer);
+		free(operation);
+	}
+}
+
+static int ck_net_io_submit_receive_locked(ck_net_io_operation_t *operation)
+{
+	DWORD receive_flags = 0;
+
+	operation->buffer_descriptor.buf = operation->buffer;
+	operation->buffer_descriptor.len = operation->buffer_length;
+	if (WSARecv(operation->connection->socket,
+			&operation->buffer_descriptor, 1, NULL,
+			&receive_flags, &operation->base.overlapped, NULL) == SOCKET_ERROR)
+	{
+		int error = WSAGetLastError();
+		if (error != WSA_IO_PENDING)
+		{
+			return -error;
+		}
+	}
+	return 0;
+}
+
+static int ck_net_io_submit_send_locked(ck_net_io_operation_t *operation)
+{
+	DWORD remaining = operation->buffer_length - operation->buffer_offset;
+
+	operation->buffer_descriptor.buf =
+			operation->buffer + operation->buffer_offset;
+	operation->buffer_descriptor.len = remaining;
+	if (WSASend(operation->connection->socket,
+			&operation->buffer_descriptor, 1, NULL, 0,
+			&operation->base.overlapped, NULL) == SOCKET_ERROR)
+	{
+		int error = WSAGetLastError();
+		if (error != WSA_IO_PENDING)
+		{
+			return -error;
+		}
+	}
+	return 0;
+}
+
+int ck_net_connection_init(ck_net_runtime_t *runtime,
+	ck_net_connection_t *connection, SOCKET accepted_socket)
+{
+	if (runtime == NULL || !runtime->initialized || connection == NULL
+			|| accepted_socket == INVALID_SOCKET)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	memset(connection, 0, sizeof(*connection));
+	connection->runtime = runtime;
+	connection->socket = accepted_socket;
+	InitializeCriticalSection(&connection->lock);
+	connection->generation = InterlockedIncrement64(
+			&runtime->next_connection_generation);
+	connection->initialized = 1;
+	InterlockedIncrement(&runtime->active_connections);
+	return 0;
+}
+
+int ck_net_connection_post_receive(ck_net_connection_t *connection)
+{
+	ck_net_io_operation_t *operation;
+	int result;
+
+	if (connection == NULL || !connection->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	operation = (ck_net_io_operation_t *)calloc(1, sizeof(*operation));
+	if (operation == NULL)
+	{
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+	operation->buffer = (char *)malloc(CK_NET_RECEIVE_BUFFER_SIZE);
+	if (operation->buffer == NULL)
+	{
+		free(operation);
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+	operation->buffer_length = CK_NET_RECEIVE_BUFFER_SIZE;
+	operation->base.kind = CK_NET_OPERATION_RECEIVE;
+	operation->connection = connection;
+	operation->generation = connection->generation;
+
+	EnterCriticalSection(&connection->lock);
+	if (connection->closing || connection->socket == INVALID_SOCKET)
+	{
+		LeaveCriticalSection(&connection->lock);
+		ck_net_io_operation_free(operation);
+		return -WSAESHUTDOWN;
+	}
+	if (connection->receive_active)
+	{
+		LeaveCriticalSection(&connection->lock);
+		ck_net_io_operation_free(operation);
+		return -ERROR_BUSY;
+	}
+
+	connection->receive_active = 1;
+	InterlockedIncrement(&connection->outstanding_operations);
+	InterlockedIncrement(&connection->runtime->outstanding_operations);
+	result = ck_net_io_submit_receive_locked(operation);
+	if (result != 0)
+	{
+		connection->receive_active = 0;
+		InterlockedDecrement(&connection->outstanding_operations);
+		InterlockedDecrement(&connection->runtime->outstanding_operations);
+	}
+	LeaveCriticalSection(&connection->lock);
+
+	if (result != 0)
+	{
+		ck_net_io_operation_free(operation);
+	}
+	return result;
+}
+
+int ck_net_connection_post_send(ck_net_connection_t *connection,
+	const void *data, size_t length)
+{
+	ck_net_io_operation_t *operation;
+	int result;
+
+	if (connection == NULL || !connection->initialized || data == NULL
+			|| length == 0 || length > CK_NET_MAX_SEND_SIZE)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	operation = (ck_net_io_operation_t *)calloc(1, sizeof(*operation));
+	if (operation == NULL)
+	{
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+	operation->buffer = (char *)malloc(length);
+	if (operation->buffer == NULL)
+	{
+		free(operation);
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+	memcpy(operation->buffer, data, length);
+	operation->buffer_length = (DWORD)length;
+	operation->base.kind = CK_NET_OPERATION_SEND;
+	operation->connection = connection;
+	operation->generation = connection->generation;
+
+	EnterCriticalSection(&connection->lock);
+	if (connection->closing || connection->socket == INVALID_SOCKET)
+	{
+		LeaveCriticalSection(&connection->lock);
+		ck_net_io_operation_free(operation);
+		return -WSAESHUTDOWN;
+	}
+	if (connection->send_active)
+	{
+		LeaveCriticalSection(&connection->lock);
+		ck_net_io_operation_free(operation);
+		return -ERROR_BUSY;
+	}
+
+	connection->send_active = 1;
+	InterlockedIncrement(&connection->outstanding_operations);
+	InterlockedIncrement(&connection->runtime->outstanding_operations);
+	result = ck_net_io_submit_send_locked(operation);
+	if (result != 0)
+	{
+		connection->send_active = 0;
+		InterlockedDecrement(&connection->outstanding_operations);
+		InterlockedDecrement(&connection->runtime->outstanding_operations);
+	}
+	LeaveCriticalSection(&connection->lock);
+
+	if (result != 0)
+	{
+		ck_net_io_operation_free(operation);
+	}
+	return result;
+}
+
+static void ck_net_io_finish_locked(ck_net_io_operation_t *operation,
+	DWORD error, DWORD bytes_transferred, ck_net_io_result_t *result)
+{
+	ck_net_connection_t *connection = operation->connection;
+
+	if (operation->base.kind == CK_NET_OPERATION_RECEIVE)
+	{
+		connection->receive_active = 0;
+	}
+	else
+	{
+		connection->send_active = 0;
+	}
+
+	InterlockedDecrement(&connection->outstanding_operations);
+	InterlockedDecrement(&connection->runtime->outstanding_operations);
+	InterlockedIncrement(&connection->active_results);
+
+	result->operation = operation;
+	result->kind = operation->base.kind;
+	result->error = error;
+	result->bytes_transferred =
+			operation->base.kind == CK_NET_OPERATION_SEND
+			? operation->total_transferred : bytes_transferred;
+	result->partial_completions = operation->partial_completions;
+	result->buffer = operation->base.kind == CK_NET_OPERATION_RECEIVE
+			? operation->buffer : NULL;
+	result->buffer_capacity = operation->base.kind == CK_NET_OPERATION_RECEIVE
+			? operation->buffer_length : 0;
+	result->peer_eof = operation->base.kind == CK_NET_OPERATION_RECEIVE
+			&& error == ERROR_SUCCESS && bytes_transferred == 0;
+}
+
+int ck_net_connection_retire(const ck_net_iocp_completion_t *completion,
+	ck_net_io_result_t *result)
+{
+	ck_net_operation_header_t *header;
+	ck_net_io_operation_t *operation;
+	ck_net_connection_t *connection;
+	DWORD completion_error;
+	DWORD bytes_transferred;
+	int submit_result;
+
+	if (completion == NULL || completion->overlapped == NULL || result == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	memset(result, 0, sizeof(*result));
+	header = (ck_net_operation_header_t *)completion->overlapped;
+	if (header->kind != CK_NET_OPERATION_RECEIVE
+			&& header->kind != CK_NET_OPERATION_SEND)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+	operation = (ck_net_io_operation_t *)header;
+	connection = operation->connection;
+	if (connection == NULL || !connection->initialized)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+
+	completion_error = completion->error;
+	bytes_transferred = completion->bytes_transferred;
+	EnterCriticalSection(&connection->lock);
+
+	if (completion->completion_key != (ULONG_PTR)connection->runtime
+			|| operation->generation != connection->generation)
+	{
+		completion_error = ERROR_INVALID_DATA;
+	}
+
+	if (header->kind == CK_NET_OPERATION_SEND
+			&& completion_error == ERROR_SUCCESS)
+	{
+		DWORD remaining = operation->buffer_length - operation->buffer_offset;
+
+		if (bytes_transferred > remaining)
+		{
+			completion_error = ERROR_INVALID_DATA;
+		}
+		else if (bytes_transferred == 0 && remaining != 0)
+		{
+			completion_error = WSAECONNRESET;
+		}
+		else
+		{
+			operation->buffer_offset += bytes_transferred;
+			operation->total_transferred += bytes_transferred;
+			if (operation->buffer_offset < operation->buffer_length)
+			{
+				if (connection->closing)
+				{
+					completion_error = ERROR_OPERATION_ABORTED;
+				}
+				else
+				{
+					operation->partial_completions++;
+					memset(&operation->base.overlapped, 0,
+							sizeof(operation->base.overlapped));
+					submit_result = ck_net_io_submit_send_locked(operation);
+					if (submit_result == 0)
+					{
+						LeaveCriticalSection(&connection->lock);
+						return 0;
+					}
+					completion_error = (DWORD)(-submit_result);
+				}
+			}
+		}
+	}
+
+	if (header->kind == CK_NET_OPERATION_RECEIVE
+			&& completion_error == ERROR_SUCCESS
+			&& bytes_transferred > operation->buffer_length)
+	{
+		completion_error = ERROR_INVALID_DATA;
+	}
+	ck_net_io_finish_locked(operation, completion_error,
+			bytes_transferred, result);
+	LeaveCriticalSection(&connection->lock);
+	return 1;
+}
+
+void ck_net_io_result_release(ck_net_io_result_t *result)
+{
+	ck_net_io_operation_t *operation;
+	ck_net_connection_t *connection;
+
+	if (result == NULL || result->operation == NULL)
+	{
+		return;
+	}
+	operation = result->operation;
+	connection = operation->connection;
+	ck_net_io_operation_free(operation);
+	InterlockedDecrement(&connection->active_results);
+	memset(result, 0, sizeof(*result));
+}
+
+int ck_net_connection_close(ck_net_connection_t *connection)
+{
+	int result = 0;
+
+	if (connection == NULL || !connection->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	connection->closing = 1;
+	if (connection->socket != INVALID_SOCKET)
+	{
+		if (closesocket(connection->socket) == SOCKET_ERROR)
+		{
+			result = -WSAGetLastError();
+		}
+		else
+		{
+			connection->socket = INVALID_SOCKET;
+			InterlockedDecrement(&connection->runtime->open_sockets);
+		}
+	}
+	LeaveCriticalSection(&connection->lock);
+	return result;
+}
+
+int ck_net_connection_destroy(ck_net_connection_t *connection)
+{
+	if (connection == NULL || !connection->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	if (connection->socket != INVALID_SOCKET
+			|| InterlockedCompareExchange(&connection->outstanding_operations,
+				0, 0) != 0
+			|| InterlockedCompareExchange(&connection->active_results, 0, 0) != 0)
+	{
+		LeaveCriticalSection(&connection->lock);
+		return -ERROR_BUSY;
+	}
+	connection->initialized = 0;
+	InterlockedDecrement(&connection->runtime->active_connections);
+	LeaveCriticalSection(&connection->lock);
+	DeleteCriticalSection(&connection->lock);
+	memset(connection, 0, sizeof(*connection));
+	return 0;
+}

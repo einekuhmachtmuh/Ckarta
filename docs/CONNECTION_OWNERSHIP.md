@@ -2,13 +2,13 @@
 
 ## Current boundary
 
-The current UCRT64 product still has no production connection object, socket registry, integrated server listener, or HTTP socket reader/writer. A standalone IPv4 Winsock listener/AcceptEx lifecycle module now exists under c/net and is compiled/tested as an isolated slice; it is not yet wired into the process runtime or a production connection owner. The POSIX connection/registry sources and synchronous reader/output writer remain removed; they were not wrapped in a Windows compatibility API.
+The current UCRT64 product has a standalone IPv4 Winsock listener and reusable connection-owner/WSARecv/WSASend modules under `c/net`. They are compiled/tested as isolated slices, but are not wired into process runtime, production listener dispatch, HTTP socket reader/writer, or IOCP workers. There is still no production connection registry. The POSIX connection/registry sources and synchronous reader/output writer remain removed; they were not wrapped in a Windows compatibility API.
 
 The remaining C request object (`ck_request_t`) is a process-local request descriptor and atomic request lifecycle. It is not a connection or SOCKET owner.
 
-## Future Winsock connection owner
+## Standalone Winsock connection owner
 
-The future Windows transport must define a single explicit owner for:
+`ck_net_connection_t` is the current explicit owner for:
 - Winsock SOCKET and its close authority;
 - socket-to-IOCP association;
 - every pending AcceptEx/WSARecv/WSASend operation;
@@ -54,9 +54,9 @@ A connection owner serializes all calls that can race with closesocket. No threa
 
 Do not free a connection, listener, operation, WSABUF array, or I/O buffer until all operations that reference it have been dequeued and retired. Generation validation prevents stale completions from mutating a reused logical connection; it does not make stale OVERLAPPED memory safe to free.
 
-The first network slice should introduce the native Winsock runtime, listener ownership, socket-associated IOCP, and AcceptEx posting/retirement. WSARecv/WSASend and HTTP byte-stream integration remain subsequent slices.
+The current slice implements the native Winsock runtime, listener ownership, socket-associated IOCP, AcceptEx posting/retirement, tracked WSARecv, and serialized WSASend with partial-send continuation. HTTP byte-stream integration and production workers remain subsequent slices.
 
 
 ## Implemented listener boundary
 
-The standalone listener module owns the listening SOCKET and each pending AcceptEx operation until completion retirement. A successful accept is context-updated and associated with the network IOCP before its SOCKET is transferred to the caller. The caller then owns that accepted SOCKET and must close it through the runtime accounting API, after serializing against any socket calls and retiring any non-AcceptEx operations. Listener close is serialized with accept submission and completion-side context update; operations remain live until their completion is dequeued. The current runtime counters cover listener sockets and AcceptEx operations only; the test-only WSARecv probe is explicitly drained before close, and production WSARecv/WSASend accounting remains pending.
+The standalone listener owns the listening SOCKET and every pending AcceptEx operation until completion retirement. A successful accept is context-updated and associated with the network IOCP using the runtime pointer as completion key before its SOCKET is transferred to `ck_net_connection_init`. The connection owner serializes receive/send submission and closesocket under one lock. It permits one receive and one serialized send chain, owns a 16 KiB receive buffer and a copied send buffer capped at 1 MiB, and retains final results until explicit release. Its generation and outstanding-operation/result counters prevent stale completion publication and premature destruction. The loopback test drives WSARecv/WSASend through this owner rather than using an untracked WSARecv probe.

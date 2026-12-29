@@ -214,3 +214,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - GitHub Actions run 968 (ID 52566699250) for commit 3b5dd275c288c33ce4ac113c331a623d548517b0 completed successfully.
 - UCRT64 environment verification, debug build/tests, release build/PE import audit, and clean generated build all passed.
 - The implementation source/build/test logic was unchanged from the already successful source run 959; subsequent changes were documentation and header comments.
+
+## 2026-12-30 — tracked Winsock connection operations
+
+- Added a standalone connection owner for accepted sockets, tracked overlapped WSARecv/WSASend, operation-kind routing, generation checks, fixed receive storage, copied bounded send storage, partial-send continuation, closesocket cancellation, and result-lifetime accounting.
+- Changed listener and accepted-socket IOCP completion keys to the stable runtime pointer so accepted connection completions do not retain a listener-object address.
+- Extended the loopback test for tracked receive data, a 256 KiB send transfer, peer EOF, pending receive cancellation, result/connection destruction guards, and pending AcceptEx shutdown.
+- Updated the build/test inventory and the canonical event, connection ownership, cancellation, thread, completion, build, and work-state documents.
+- The new code-bearing commit's Windows UCRT64 workflow is pending at handoff; run 975 verifies only the preceding HEAD. User-reported local smoke verification applies to the preceding baseline, not this new operation slice. No production worker pool, HTTP transport integration, or JVM/process network drain is claimed.

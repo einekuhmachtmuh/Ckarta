@@ -33,15 +33,19 @@ static int ck_net_io_submit_receive_locked(ck_net_io_operation_t *operation)
 	operation->buffer_descriptor.len = operation->buffer_length;
 	if (WSARecv(operation->connection->socket,
 			&operation->buffer_descriptor, 1, NULL,
-			&receive_flags, &operation->base.overlapped, NULL) == SOCKET_ERROR)
+			&receive_flags, &operation->base.overlapped, NULL) == 0)
+	{
+		return CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY;
+	}
+
 	{
 		int error = WSAGetLastError();
-		if (error != WSA_IO_PENDING)
+		if (error == WSA_IO_PENDING)
 		{
-			return -error;
+			return CK_NET_SUBMISSION_PENDING;
 		}
+		return -error;
 	}
-	return 0;
 }
 
 static int ck_net_io_submit_send_locked(ck_net_io_operation_t *operation)
@@ -53,15 +57,19 @@ static int ck_net_io_submit_send_locked(ck_net_io_operation_t *operation)
 	operation->buffer_descriptor.len = remaining;
 	if (WSASend(operation->connection->socket,
 			&operation->buffer_descriptor, 1, NULL, 0,
-			&operation->base.overlapped, NULL) == SOCKET_ERROR)
+			&operation->base.overlapped, NULL) == 0)
+	{
+		return CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY;
+	}
+
 	{
 		int error = WSAGetLastError();
-		if (error != WSA_IO_PENDING)
+		if (error == WSA_IO_PENDING)
 		{
-			return -error;
+			return CK_NET_SUBMISSION_PENDING;
 		}
+		return -error;
 	}
-	return 0;
 }
 
 int ck_net_connection_init(ck_net_runtime_t *runtime,
@@ -128,7 +136,7 @@ int ck_net_connection_post_receive(ck_net_connection_t *connection)
 	InterlockedIncrement(&connection->outstanding_operations);
 	InterlockedIncrement(&connection->runtime->outstanding_operations);
 	result = ck_net_io_submit_receive_locked(operation);
-	if (result != 0)
+	if (result < 0)
 	{
 		connection->receive_active = 0;
 		InterlockedDecrement(&connection->outstanding_operations);
@@ -136,7 +144,7 @@ int ck_net_connection_post_receive(ck_net_connection_t *connection)
 	}
 	LeaveCriticalSection(&connection->lock);
 
-	if (result != 0)
+	if (result < 0)
 	{
 		ck_net_io_operation_free(operation);
 	}
@@ -190,7 +198,7 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
 	InterlockedIncrement(&connection->outstanding_operations);
 	InterlockedIncrement(&connection->runtime->outstanding_operations);
 	result = ck_net_io_submit_send_locked(operation);
-	if (result != 0)
+	if (result < 0)
 	{
 		connection->send_active = 0;
 		InterlockedDecrement(&connection->outstanding_operations);
@@ -198,7 +206,7 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
 	}
 	LeaveCriticalSection(&connection->lock);
 
-	if (result != 0)
+	if (result < 0)
 	{
 		ck_net_io_operation_free(operation);
 	}
@@ -305,7 +313,7 @@ int ck_net_connection_retire(const ck_net_iocp_completion_t *completion,
 					memset(&operation->base.overlapped, 0,
 							sizeof(operation->base.overlapped));
 					submit_result = ck_net_io_submit_send_locked(operation);
-					if (submit_result == 0)
+					if (submit_result >= 0)
 					{
 						LeaveCriticalSection(&connection->lock);
 						return 0;

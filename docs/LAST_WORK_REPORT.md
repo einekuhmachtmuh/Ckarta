@@ -2,27 +2,50 @@
 
 ## Scope and baseline
 
-Continued the UCRT64-dev network implementation after the standalone IPv4 AcceptEx slice. Read the repository entry rules and mandatory startup documents first. Live baseline before edits: branch `UCRT64-dev`, HEAD `02fd64401984bb244e3348e4f2e07f3b45bbdb74`; no open pull requests. Workflow run 975 for that baseline succeeded across environment verification, debug build/tests, release build/PE audit, and clean.
+Investigated the user-reported UCRT64 build/test failure on branch `UCRT64-dev`. Live base HEAD: `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`. Root `WORKING_RULES`, session prompt, document map and work state were read first. Specialist review covered the Winsock listener/connection source, loopback test, event/connection/cancellation contracts, error handling, naming rules, and the live Windows workflow.
 
-## Implemented
+## Failure evidence
 
-- Added `c/net/ck_iocp_connection.[ch]`: accepted-socket owner, one outstanding WSARecv, one serialized WSASend chain, bounded owned buffers, operation-kind routing, connection generation, operation counters, and explicit result references.
-- Send payloads are copied into operation-owned storage (maximum 1 MiB); partial WSASend completion advances the cursor and resubmits the remainder only after the prior completion has been dequeued.
-- Receive operations use a 16 KiB owned buffer and expose only the completed byte span. Successful zero-byte receive is reported as peer EOF.
-- closesocket is serialized with socket submission. The connection and runtime remain non-destroyable until pending operations retire and returned I/O results are released.
-- Updated listener IOCP completion keys to use the stable runtime pointer, avoiding a dangling listener-address completion key for accepted connections that outlive the listener.
-- Extended `tests/net/ck_iocp_listener_test.c` to cover the connection owner, receive data, a 256 KiB send transfer, peer EOF, pending-receive close cancellation, operation/result lifetime guards, and pending AcceptEx shutdown.
-- Updated `scripts/build.sh` and the owning documentation.
+GitHub Actions run 976:
+https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52636987557
 
-## Evidence and limits
+- Runner: Windows Server 2022; MSYS2 UCRT64; Temurin OpenJDK 21.0.13.
+- UCRT64 environment verification succeeded.
+- PE import audit succeeded: `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`.
+- Debug native/Java test stage then failed in `iocp-listener.exe` at the pending WSARecv cancellation assertion in `tests/net/ck_iocp_listener_test.c`.
+- Release build and clean were skipped because `make test` failed.
+- The job log did not include the actual `io_result.error`. The status observed by the failed assertion is therefore UNKNOWN; do not infer a specific Windows error code from that log.
 
-- Microsoft Learn WSARecv and WSASend documentation specifies NULL for the byte-count output parameter when a non-NULL OVERLAPPED is supplied; both submission paths follow that contract.
-- Microsoft Learn documents WSA_IO_PENDING as an initiated overlapped operation, synchronous errors other than WSA_IO_PENDING as failures without completion packets, and the requirement to preserve buffers/OVERLAPPED until completion. closesocket initiates cancellation but does not wait for completion.
-- The large-transfer test exercises the send path, but does not guarantee that every OS/network run divides the send into multiple completion packets. Partial-send resubmission is implemented; deterministic execution of that branch remains a test improvement.
-- The new commit's Windows UCRT64 workflow has not yet been observed. Run 975 succeeded only on the previous HEAD, so it is not evidence for this code.
-- User reports local smoke tests passed on the preceding baseline. No claim is made that the new connection-owner test passed on the user's machine.
-- No production IOCP worker pool, production listener dispatch, HTTP input/output integration, network global drain, or JVM/process shutdown integration is implemented.
+## Root-cause analysis and correction
+
+Official Winsock contracts distinguish two successful overlapped submission cases: WSARecv/WSASend can return zero when the operation completed immediately, or return SOCKET_ERROR with WSA_IO_PENDING when the operation remains pending. The original connection API returned zero for both cases. The cancellation test then called closesocket without proving that the receive was still pending. An already-completed successful receive cannot be retroactively converted into an aborted completion by a later socket close.
+
+Changed the connection submit result contract:
+- `CK_NET_SUBMISSION_PENDING = 0`: Winsock returned WSA_IO_PENDING; a later completion must be dequeued.
+- `CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY = 1`: Winsock returned zero; the completion indication is already due and the operation must still be retained/dequeued under the configured IOCP mode.
+- Negative result: synchronous submission failure; no completion packet will arrive, so counters are rolled back and the operation is freed locally.
+
+Applied the same distinction to receive, send, and partial-send continuation. Corrected operation cleanup to run only for negative synchronous failures, not positive immediate-success returns.
+
+The cancellation test now requires an explicit pending receive before closesocket. If the completion still differs from ERROR_OPERATION_ABORTED, it prints the raw error, byte count, EOF flag, completion key, runtime address and generation before failing. This keeps the test strict while making the next failure diagnosable.
+
+## Normative evidence
+
+Microsoft Learn:
+- `WSARecv function (winsock2.h)`: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
+- `closesocket function (winsock2.h)`: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-closesocket
+- `Overlapped I/O and Event Objects`: https://learn.microsoft.com/en-us/windows/win32/winsock/overlapped-i-o-and-event-objects-2
+- `I/O Completion Ports`: https://learn.microsoft.com/en-us/windows/win32/fileio/i-o-completion-ports
+
+The closesocket documentation states that pending overlapped send/receive operations are canceled and fail with WSA_OPERATION_ABORTED, and that their referenced OVERLAPPED resources must remain alive until completion. The WSARecv documentation states that zero is immediate completion and WSA_IO_PENDING is a successfully initiated operation whose completion is indicated later.
+
+## Verification status
+
+- Static source/diff review performed for submission result handling, rollback, send partial continuation and cancellation-test precondition.
+- No MSYS2 UCRT64 compiler, Windows loader, or Windows runtime is available in this editing environment; no local Windows build/test claim is made.
+- The updated source/test/doc commit's Windows workflow is PENDING at handoff. Do not mark this fix verified until its UCRT64 run passes.
+- PowerShell isolated-PATH runtime verification and independent clean Windows x64 deployment remain separate pending gates.
 
 ## Next actionable step
 
-Inspect the new commit's Windows UCRT64 Actions result and fix any compile/test failure. After it passes, expand cancellation/concurrency coverage (especially close-versus-success races, simultaneous receive/send and stale generations), then connect receive spans to the existing HTTP parser/input state and send completion to the response output cursor. Production workers and process/JVM shutdown drain follow that integration.
+Inspect the new commit's Windows UCRT64 workflow. If cancellation still fails, use the newly emitted `CK_NET_CANCEL_COMPLETION_STATUS` or `CK_NET_CANCEL_TEST_EXPECTED_PENDING_RECEIVE` diagnostic to determine whether submission was immediate or pending and what exact completion status was dequeued. Do not widen the accepted cancellation status without evidence and an explicit lifecycle justification.

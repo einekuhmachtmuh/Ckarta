@@ -222,3 +222,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Extended the loopback test for tracked receive data, a 256 KiB send transfer, peer EOF, pending receive cancellation, result/connection destruction guards, and pending AcceptEx shutdown.
 - Updated the build/test inventory and the canonical event, connection ownership, cancellation, thread, completion, build, and work-state documents.
 - The new code-bearing commit's Windows UCRT64 workflow is pending at handoff; run 975 verifies only the preceding HEAD. User-reported local smoke verification applies to the preceding baseline, not this new operation slice. No production worker pool, HTTP transport integration, or JVM/process network drain is claimed.
+
+## 2026-12-30 — Winsock cancellation test correction
+
+- Investigated Windows UCRT64 run 976 for commit `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`. Environment verification and PE import-closure audit passed; `iocp-listener.exe` failed at the pending-receive cancellation status assertion. The workflow log did not print the actual `io_result.error`, so the observed status is UNKNOWN.
+- Source inspection found the connection submission API collapsed immediate WSARecv/WSASend success and `WSA_IO_PENDING` into the same zero return. The test therefore could not prove that the receive was still pending when closesocket was called.
+- Updated submission results: zero means pending, one means immediate completion, negative means synchronous failure/no completion packet. Both successful forms remain counted and owned until their IOCP completion is dequeued; rollback/free occurs only on negative synchronous failure.
+- Updated the cancellation test to require `CK_NET_SUBMISSION_PENDING` before closesocket, and to print raw completion error, byte count, peer EOF and completion-key context on status mismatch. Updated the partial-send continuation and send submission cleanup paths to retain operations for immediate completion as well.
+- Updated EVENT_BACKEND, CONNECTION_OWNERSHIP, CANCELLATION_MODEL, BUILD_SYSTEM, WORK_STATE and LAST_WORK_REPORT. The fix is committed only after review; its Windows UCRT64 workflow remains PENDING at handoff.

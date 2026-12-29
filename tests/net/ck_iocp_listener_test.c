@@ -1,6 +1,7 @@
 #include "../../c/net/ck_iocp_connection.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -94,7 +95,8 @@ int main(void)
 	assert(ck_net_connection_init(&runtime, &connection, accepted_socket) == 0);
 	accepted_socket = INVALID_SOCKET;
 
-	assert(ck_net_connection_post_receive(&connection) == 0);
+	assert(ck_net_connection_post_receive(&connection)
+			== CK_NET_SUBMISSION_PENDING);
 	assert(send(client_socket, &sent_byte, 1, 0) == 1);
 	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
 	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
@@ -117,7 +119,7 @@ int main(void)
 	}
 	assert(ioctlsocket(client_socket, FIONBIO, &nonblocking) == 0);
 	assert(ck_net_connection_post_send(&connection, send_payload,
-			CK_NET_TEST_SEND_SIZE) == 0);
+			CK_NET_TEST_SEND_SIZE) >= CK_NET_SUBMISSION_PENDING);
 	assert(ck_net_connection_post_send(&connection, &sent_byte, 1)
 			== -ERROR_BUSY);
 
@@ -162,7 +164,8 @@ int main(void)
 	free(receive_payload);
 	free(send_payload);
 
-	assert(ck_net_connection_post_receive(&connection) == 0);
+	assert(ck_net_connection_post_receive(&connection)
+			>= CK_NET_SUBMISSION_PENDING);
 	assert(shutdown(client_socket, SD_SEND) == 0);
 	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
 	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
@@ -186,13 +189,31 @@ int main(void)
 	wait_for_accept(&runtime, &listener, &accepted_socket);
 	assert(ck_net_connection_init(&runtime, &connection, accepted_socket) == 0);
 	accepted_socket = INVALID_SOCKET;
-	assert(ck_net_connection_post_receive(&connection) == 0);
+	result = ck_net_connection_post_receive(&connection);
+	if (result != CK_NET_SUBMISSION_PENDING)
+	{
+		fprintf(stderr,
+				"CK_NET_CANCEL_TEST_EXPECTED_PENDING_RECEIVE actual=%d\n",
+				result);
+	}
+	assert(result == CK_NET_SUBMISSION_PENDING);
 	assert(ck_net_connection_close(&connection) == 0);
 	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
 	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
 	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
 	assert(kind == CK_NET_OPERATION_RECEIVE);
 	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	if (io_result.error != ERROR_OPERATION_ABORTED)
+	{
+		fprintf(stderr,
+				"CK_NET_CANCEL_COMPLETION_STATUS error=%lu bytes=%lu peer_eof=%d key=%p runtime=%p generation=%lld\n",
+				(unsigned long)io_result.error,
+				(unsigned long)io_result.bytes_transferred,
+				io_result.peer_eof,
+				(void *)completion.completion_key,
+				(void *)&runtime,
+				(long long)connection.generation);
+	}
 	assert(io_result.error == ERROR_OPERATION_ABORTED);
 	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
 	ck_net_io_result_release(&io_result);

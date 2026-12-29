@@ -90,7 +90,7 @@ Native tests：
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
-- Winsock IOCP listener/connection loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、closesocket cancellation of pending receive、result/connection lifetime guards、pending AcceptEx drain）。
+- Winsock IOCP listener/connection loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 診斷、result/connection lifetime guards、pending AcceptEx drain）。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
 Java tests：
@@ -102,7 +102,7 @@ Java tests：
 
 最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
 
-這是 script 設定的 test inventory。GitHub Actions run 975（commit `02fd64401984bb244e3348e4f2e07f3b45bbdb74`）已在 Windows UCRT64 完成前一個 HEAD 的 environment verification、debug build/tests、release build/PE audit 與 clean，全部成功；不涵蓋本輪新增的 connection-owner source/test。
+這是 script 設定的 test inventory。GitHub Actions run 976（commit `122f709d0b4fc3c6781e3e3afa995639d05dd7f0`）完成 environment verification 與 PE import-closure audit，但 debug test 在 `tests/net/ck_iocp_listener_test.c` 的 pending-receive cancellation assertion 失敗；release/clean 因前置步驟失敗而 skipped。此失敗已確認不是 compile 或 PE audit failure。本輪修正 commit 的 Windows workflow 尚待驗證。
 
 ## 8. PE/runtime dependency audit
 
@@ -127,7 +127,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows
 
 使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
 
-本次編輯環境沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。GitHub Actions run 975（commit `02fd64401984bb244e3348e4f2e07f3b45bbdb74`）已由 Windows UCRT64 runner 完成前一個 HEAD 的 environment verification、debug build/tests、release build/PE import audit 及 clean，全部成功。本輪新增 source/test 的 workflow 尚待結果；PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
+本次編輯環境沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。GitHub Actions run 976 確認前一個 HEAD 已通過 PE import-closure audit，但 connection cancellation test 失敗。修正 commit 的 Windows UCRT64 workflow 尚待完成；PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
 
 Next gates：
 

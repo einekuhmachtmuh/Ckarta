@@ -44,6 +44,17 @@ typedef struct ck_net_io_result
 int ck_net_connection_init(ck_net_runtime_t *runtime,
 		ck_net_connection_t *connection, SOCKET accepted_socket);
 
+/* Submission result: PENDING means WSA_IO_PENDING and a later IOCP packet;
+ * COMPLETED_IMMEDIATELY means the Winsock call returned zero and its IOCP
+ * completion indication is already due. Both results leave one operation
+ * outstanding for ck_net_connection_retire(). Negative values are synchronous
+ * errors for which no completion packet will arrive. */
+typedef enum ck_net_submission_result
+{
+	CK_NET_SUBMISSION_PENDING = 0,
+	CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY = 1
+} ck_net_submission_result_t;
+
 /* One outstanding receive and one serialized send chain are allowed per
  * connection. Receive storage is fixed-size; send data is copied into owned
  * storage and limited to CK_NET_MAX_SEND_SIZE. */

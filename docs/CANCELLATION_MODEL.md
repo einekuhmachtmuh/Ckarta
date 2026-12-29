@@ -12,7 +12,7 @@ A request terminal state does not imply that a future network operation has been
 
 ## Implemented Winsock I/O cancellation boundary
 
-The standalone connection owner initiates cancellation by changing its state and calling closesocket under the same lock used for WSARecv/WSASend submission. It retains every operation and its buffer until IOCP dequeue. The pending-receive loopback test verifies that connection destruction remains busy until the aborted operation is retired and its result is released. Do not use CancelIoEx as the default Winsock socket-cancellation mechanism.
+The standalone connection owner initiates cancellation by changing its state and calling closesocket under the same lock used for WSARecv/WSASend submission. It retains every operation and its buffer until IOCP dequeue. WSARecv/WSASend submission results distinguish immediate completion from WSA_IO_PENDING; the cancellation test now requires an explicitly pending receive before closing the socket. It then verifies the IOCP result is `ERROR_OPERATION_ABORTED`, that connection destruction remains busy until retirement and result release, and prints the raw completion status on mismatch. Do not use CancelIoEx as the default Winsock socket-cancellation mechanism.
 
 The module still needs broader close-vs-success race tests, simultaneous receive/send cancellation, multi-connection peer-disconnect coverage, and global worker shutdown drain. A successful completion racing close must still converge on the same exactly-once retirement path.
 

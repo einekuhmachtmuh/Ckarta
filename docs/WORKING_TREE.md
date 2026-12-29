@@ -167,3 +167,7 @@ docs/WORK_STATE.md 保存重要的跨對話工程現況、已驗證事項、目�
 ## 12. 啟動配置
 
 c/config/ 保存啟動配置 parser（解析器）與其驗證邊界；conf/ 保存預設主設定檔。配置模組不擁有 JVM 或 network runtime；設定快照由 C main 在不可逆 runtime 初始化前建立與驗證。
+
+## 13. 工作文件與文件治理結構
+
+每次工作依序使用 `WORKING_RULES.md`、`docs/WORK_PROMPT.txt`、`docs/DOCUMENT_MAP.md`、`docs/WORK_STATE.md`。根目錄準則只保存快速入口；完整跨專題規則位於 `docs/rules/`。所有專題文件的唯一職責與任務路由由 DOCUMENT_MAP 維護；WORK_STATE 保存目前狀態，WORK_LOG 保存 append-only 歷史，LAST_WORK_REPORT 保存最新交接。Git tree 和 live source 是 repository 結構及實作狀態的最終依據，本文件只提供導覽，不取代 live tree。

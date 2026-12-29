@@ -11,8 +11,8 @@
 - 正式產品程序入口：C `main()`；Java `main()` 僅供測試／工具。
 - JVM：OpenJDK 21；JNI 是主要進程內整合邊界。
 - Servlet 目標：Jakarta Servlet 6.1；未通過 TCK 前不得宣稱相容。
-- Linux reference backend：epoll baseline 已有 executable listener/connection integration。
-- Windows：IOCP 為正式候選 backend；尚未實作。
+- 唯一產品平台：Windows x64 / MSYS2 UCRT64；以 documented Win32/Winsock 為原生實作契約。
+- IOCP 是正式 event/I/O completion backend；目前尚未實作。Linux epoll/io_uring/eventfd/pthread 程式碼僅供研究參考，不構成產品需求或 gate。
 - 固定 Nginx reference：1.30.4，commit `017cf98dcce217946572a896f0992370475e189f`。
 - 固定 Tomcat reference：11.0.25，commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`。
 - Apache HTTP Server 2.4.68 僅作 external research baseline，不是目前 submodule。
@@ -21,7 +21,7 @@
 
 - Windows target：MSYS2 UCRT64（x86_64 MinGW-w64 GCC + UCRT）；deployment baseline 暫定 Windows 10+ / Windows Server 2016+，若要支援更舊版本必須另立 UCRT/API/test matrix。
 - `docs/BUILD_SYSTEM.md` 是 build entry point/profile、C macro compile-out、Java source generation、test isolation、UCRT64 toolchain、JNI link/load、runtime dependency audit 的 canonical owner。
-- 目前 tree 尚無 `scripts/` 或 `scripts/build.sh`；root `Makefile` 仍為 Linux-oriented implementation。Build-system specification 不代表 script 已實作。
+- 目前 tree 尚無 `scripts/` 或 `scripts/build.sh`；root `Makefile` 仍是 Linux-only legacy build，不能作為 UCRT64 build entry point。
 - MSYS2/UCRT64 GCC、Windows JDK 21 JNI headers/link/load、Win32 socket/IOCP backend、native Windows synchronization 與 runtime DLL dependency closure 均尚未完成 UCRT64 executable verification。
 - MSYS2 shell/utilities 僅允許 build-time 使用；release product 禁止依賴 `msys-2.0.dll`、Cygwin runtime 或 MSYS2 PATH。UCRT、MinGW support DLL 與 JDK/JVM dependency 必須分別盤點。
 - Debug metrics/test code 的 release compile-out 是硬性 build contract：C 透過 preprocessor macros；Java 透過 build-time source generation/source selection；release 不編譯 test sources/classes。
@@ -50,16 +50,16 @@ C event-loop thread 不得執行 Servlet application code。
 ```
 loopback TCP
 → platform socket boundary
-→ accept4(SOCK_NONBLOCK|SOCK_CLOEXEC)
+→ Win32/Winsock socket owner
+→ overlapped accept/receive completion (IOCP)
 → generation-protected connection registry
-→ epoll readiness
-→ bounded recv
+→ bounded completion dispatch
 → HTTP/1.1 parser
 → Content-Length / chunked framing
 → keep-alive recycle
 ```
 
-`c/platform/ck_socket.c` 現在集中 Linux/POSIX listener、accept、recv、send、close platform calls；HTTP reader、output writer 與 TCP listener 不再直接包含 socket system headers 或直接呼叫 socket API。這是 platform isolation 的增量落實，不代表 Windows socket backend 已完成；目前上層 connection／registry／HTTP API 仍使用 Linux `int socket_fd` representation，後續必須進行完整 socket-handle contract migration，而不是半套型別更名。
+`c/platform/ck_socket.c` 是待重寫的 Linux/POSIX legacy source，不可作為 UCRT64 implementation。上層目前仍使用 `int socket_fd`、`ssize_t` 與 POSIX errno assumptions；Windows migration 必須整體處理 SOCKET representation、Winsock result/error、OVERLAPPED lifetime、cancel/close ordering 與 IOCP completion ownership，不得只改 typedef。
 
 已有 connection reader、registry reader/output pin、bounded read/process budget，以及 pipeline preservation。
 
@@ -71,7 +71,7 @@ response transaction
 → bounded output writer
 → platform socket boundary
 → partial nonblocking send
-→ EPOLLOUT continuation
+→ IOCP send completion continuation
 → output drain
 → HTTP connection recycle
 ```
@@ -98,7 +98,7 @@ native error record、request terminal publication、connection registry generat
 
 ### Completion notification
 
-Linux executable smoke path 已完成：
+舊 Linux-only smoke path（僅供歷史參考，非產品需求）：
 
 ```
 Java bounded executor
@@ -153,7 +153,7 @@ adapter 已涵蓋 blocking/non-blocking read、`isFinished()`、`isReady()`、`s
 
 目前 adapter 尚未接入 production native request-body owner，也尚未與 `CkartaServletRequestAdapter` 的正式 `getInputStream()` request surface、AsyncContext ↔ connection cancellation、native readiness notification 與 owner pin/lifetime extension 完成整合。因此不得宣稱 Servlet non-blocking request-body implementation 已完成。
 
-## 5. Linux io_uring 狀態
+## 5. Linux io_uring 歷史研究（非產品需求）
 
 io_uring 已被正式納入 Linux platform backend research，但沒有取代 epoll。
 
@@ -209,25 +209,25 @@ kernel version 只是 deployment hint，不是 capability proof。
 
 event backend 的 ownership 是 single-owner；registry lock 不得包住 socket I/O。
 
-Linux pthread/NPTL 研究已持久化於 `docs/PTHREAD_COMPATIBILITY_RESEARCH.md`。pthread/POSIX thread API 是 platform/OS contract，不是 ISO C11 facility；`-pthread` 是 build contract，不代表所有 C source 都必須直接使用 pthread API。worker role、ownership、lifetime、join/detach、blocking boundary 與 JNI attachment 仍由 `docs/THREAD_MODEL.md` 定義。
+Linux pthread/NPTL research is historical only. UCRT64 implementation must use native Windows synchronization and CRT-compatible thread lifecycle; no pthread/winpthreads product dependency. Worker role, ownership, lifetime, join, blocking boundary, and JNI attachment remain owned by docs/THREAD_MODEL.md.
 
 io_uring 預期採 completion-oriented worker contract；同一 TCP connection 的 receive/send ordering 仍由 connection owner 序列化。
 
 ## 7. 驗證狀態原則
 
-GitHub Actions 是最新 CI truth source。
+UCRT64 branch Windows CI is the relevant CI truth source. Linux/main Actions status is not a gate for this branch.
 
 本文件只記錄 gate 類別，不保存歷史 run 清單：
 
-- Linux epoll + loopback TCP：已驗證。
+- Linux epoll + loopback TCP：legacy Linux evidence only; not UCRT64 product verification.
 - connection-owned reader/output writer：已驗證至先前 executable slice；本次 platform/socket boundary repair 須由最新 HEAD CI 重新驗證。
 - keep-alive/recycle：已驗證至目前 executable slice；本次 platform/socket boundary repair 須由最新 HEAD CI 重新驗證。
 - canonical request ABI v2：已驗證至目前 executable smoke slice；本次 HEAD 仍需完整 CI。
-- Linux eventfd + completion notification + event-backend wait：已實作於 executable smoke path，需最新 HEAD CI 完整通過後才升級為 verified gate。
+- Linux eventfd completion notification：legacy Linux evidence only; UCRT64 requires native IOCP completion packets.
 - transactional request body：已實作並有 native unit/integration coverage，需最新 HEAD CI 完整通過後才升級為 verified gate。
-- io_uring probe：已實作並有 direct probe test，需最新 HEAD CI 完整通過後才升級為 verified gate。
+- io_uring probe: Linux-only research artifact; no UCRT64 product requirement.
 - ServletInputStream / ReadListener minimum semantic adapter：已實作並加入既有 Java Servlet API test gate，需最新 HEAD CI 完整通過後才升級為 verified gate。
-- platform socket boundary：Linux/POSIX calls 已集中於 `c/platform/ck_socket.c`；connection close 的直接 POSIX `close()` leak 已修正，但 socket handle representation 與 socket error contract 尚未完成跨平台化。
+- UCRT64 socket/IOCP backend：未實作；current socket boundary is POSIX-only and must be replaced, not made source-compatible.
 - production native body source integration：未完成。
 - production multi-worker completion notification：未完成。
 - AsyncContext ↔ connection cancellation：未完成。
@@ -271,24 +271,20 @@ UCRT64-dev (active)
 - overall architecture：`docs/ARCHITECTURE.md`；Ckarta 自有 function flow：`docs/CKARTA_FUNCTION_FLOW.md`；各 subsystem contract 依 DOCUMENT_MAP 選讀。
 - 最新工作交接：`docs/LAST_WORK_REPORT.md`；歷史：`docs/WORK_LOG.md`。歷史內容不得覆蓋目前 source/test/CI 證據。
 
-## 10. 下一個工程閘門
+## 10. UCRT64 專案實作閘門
 
-UCRT64-dev is intentionally separate from main: main's commit `06ac80ad9ca6291670c189ecb336faafdbad6e4c` reverted the UCRT64 preflight from main, while this branch preserves that work. Do not merge that rollback into this branch as routine synchronization. Recheck live Git refs and CI at each new session.
+Linux/main branch、Linux CI、epoll、io_uring、eventfd、pthread/NPTL 皆不再構成 UCRT64-dev 的要求、相容性目標或實作前置條件。此分支是獨立 Windows x64/UCRT 專案。
 
-1. **Linux baseline — BLOCKED until verified.** The latest `main` HEAD's GitHub Actions `build-smoke` job must complete successfully with `make test` before source/build implementation proceeds. At the latest review it was still queued; this is not a pass. Re-query the exact current `main` HEAD and its run before proceeding.
-2. **Build entry point.** Implement `scripts/build.sh debug|release|clean` and the deterministic Java source-generation/source-selection path in `docs/BUILD_SYSTEM.md`. Preserve Linux `make test` coverage and provide isolated debug/release outputs, manifests, and safe clean behavior.
-3. **Complete socket portability rescan and migration.** Inspect all C source, headers, callers, tests, and build inputs. Then migrate the complete Ckarta-owned socket contract in one coherent slice: handle type/invalid value, I/O result and error normalization, listener, connection, registry, HTTP reader, output writer, event registration lifetime, and Linux integration tests. Do not stop at a typedef-only change.
-4. **Thread/synchronization boundary.** Before compiling shared code for Windows, introduce the narrow Ckarta-owned mutex/condition/thread contracts required by the existing connection registry, completion queue, and JNI runtime. Retain pthread/NPTL implementations on Linux and provide documented Win32 implementations; preserve wait/broadcast, wake-up, join, JNI attach/detach, failure cleanup, and shutdown semantics.
-5. **Windows I/O backend.** After the socket and thread contracts are stable, implement documented Winsock overlapped operations and IOCP completion handling. Preserve operation, `OVERLAPPED`, buffer, connection identity, and owner lifetimes through final completion/cancellation; do not emulate epoll readiness or treat IOCP as eventfd.
-6. **Windows JDK/JNI.** Verify JDK 21 architecture, JNI headers, GNU linker compatibility or an explicit dynamic-loading design, trusted JVM DLL loading, transitive dependencies, and JVM lifetime with executable tests.
-7. **Windows CI.** Add a UCRT64 Windows CI gate for debug/release/clean, native tests, loopback networking, IOCP, concurrency/lifecycle, and JNI bootstrap/shutdown. Record exact compiler/JDK/OS versions.
-8. **Runtime independence.** Audit PE imports, delay imports, and dynamic loads. Test the release product on clean Windows without MSYS2 installed or on PATH; separately account for UCRT, MinGW support DLLs, and the explicitly declared JVM deployment dependency.
-9. **Production request-body integration.** Only after the platform boundary is stable, connect `CkartaServletInputStream.BodySource` to the production native request-body owner and complete AsyncContext/connection terminal and cancellation lifetime tests.
-10. **Linux io_uring.** Prototype the optional completion backend only after the Windows portability work is no longer blocking shared socket/connection contracts. Keep epoll as the baseline, use documented UAPI/direct syscalls, and compare identical workloads before changing defaults.
-11. **Remaining product gates.** Continue Servlet routing/TCK, sanitizer/fuzz, TLS, security, and end-to-end benchmark work under their canonical owners. Never promote a smoke slice to a compatibility claim.
+1. Native build system：replace Linux-only Makefile assumptions with deterministic MSYS2 UCRT64 build entry point and debug/release/clean profiles. Use Windows JDK 21 JNI headers/library/loading rules; keep MSYS2 build tools out of runtime dependency closure.
+2. Win32 synchronization/threading：remove pthread from product source and use native primitives (SRW locks, CONDITION_VARIABLE, events, _beginthreadex/HANDLE or a measured alternative). Preserve wait/wake, join, JNI attach/detach, failure cleanup, and shutdown invariants without retaining a POSIX facade.
+3. Winsock ownership：replace int descriptors, ssize_t, and POSIX errno assumptions with a Windows-native SOCKET and result/error contract. Audit every caller, listener, registry, reader, writer, test, and close path as one coherent migration.
+4. IOCP completion architecture：implement overlapped accept/receive/send and IOCP dequeue/batching. Every operation must own stable OVERLAPPED state, buffers, connection identity, and cancellation/retirement state until its final completion is consumed. Define completion key and operation identity separately.
+5. Windows runtime integration：validate JVM DLL loading, architecture, transitive runtime dependencies, startup/shutdown, and clean-machine execution.
+6. Windows CI：add a UCRT64 Windows runner for debug/release/clean, native unit/integration tests, Winsock loopback, IOCP, concurrency/lifecycle, and JNI bootstrap/shutdown. Until it exists, record CI coverage as missing; do not substitute Linux CI.
+7. Release dependency closure：audit PE imports, delay imports, dynamic loads, UCRT/MinGW support DLLs, and JVM deployment dependencies. Test without MSYS2 installed or on PATH.
+8. Product gates：continue HTTP/security/fuzz, Servlet routing/TCK, TLS, production request-body ownership, and reproducible Windows benchmarks under their canonical owners.
 
-The Linux socket/event/thread sources remain useful as the executable reference backend and for regression testing. Do not delete them merely because a native Windows implementation is added; remove or replace a Linux source file only after a dependency/caller review proves it has no remaining Linux backend, shared-contract, test, or reference value.
-
+Aggressive Win32 optimization is a product requirement, not permission to make unverified speed claims. Prioritize native completion batching, low transition count, owner-local state, bounded queues, explicit lifetime/cancellation, and benchmarked allocation/locking reductions. Do not preserve Linux source for parity. Delete Linux-only code/tests after caller/dependency/reference review establishes no UCRT64 value; retain only reusable algorithms/contracts and clearly marked historical research.
 
 ## 11. Provenance policy
 

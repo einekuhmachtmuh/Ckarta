@@ -30,6 +30,8 @@ Task-start HEAD: `cc5ccb428267bfe136f67640fe3aeb845fd9ca9c`.
 - Native Winsock/Win32 APIs are preferred over a POSIX facade. Windows `SOCKET`, generic `HANDLE`, Winsock errors and Win32 errors remain distinct.
 - C debug metrics use preprocessor control; test hooks use a separate test-build macro and test translation units are excluded from release.
 - Java has no C-style preprocessor. Release requires build-time source selection/generation before `javac`; a runtime boolean/property is not equivalent.
+- Java inline debug blocks use explicit source-generation markers; test-only blocks belong only to test-support manifests. The generator is specified but not implemented.
+- Windows debug interval measurements should use documented `QueryPerformanceCounter`/`QueryPerformanceFrequency`, not a POSIX clock dependency; QPC is not UTC wall-clock time.
 - Windows JDK 21 JNI import/link/load strategy remains PENDING until a real UCRT64 build/launch verifies the exact toolchain artifacts.
 - Windows socket-handle migration, IOCP completion backend and native Windows synchronization are not implemented.
 

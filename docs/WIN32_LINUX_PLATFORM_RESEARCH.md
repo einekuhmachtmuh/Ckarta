@@ -321,6 +321,7 @@ UCRT64 不改變 Windows runtime backend 的 API 原則：Ckarta 優先使用 do
 - Overlapped I/O 必須保留 `OVERLAPPED`、buffer、operation identity 與 connection owner，直到成功、失敗或 cancellation 的 final completion 已被處理；socket close 不等於 operation memory 可以立即回收。
 - IOCP 使用 `CreateIoCompletionPort` 關聯支援 overlapped I/O 的 endpoint，以 `GetQueuedCompletionStatus(Ex)` 取 completion；application-owned wake/completion record 可由 `PostQueuedCompletionStatus` 發送。這不等於 epoll readiness。
 - C worker 若 thread routine 使用 CRT，應依 Microsoft guidance 評估 `_beginthreadex`；thread handle 的 wait/close 與 cooperative shutdown 由 owner 管理，不使用強制終止 thread 作正常流程。
+- Debug timing/metrics backend 使用 `QueryPerformanceCounter` 與初始化時取得並 cache 的 `QueryPerformanceFrequency` 測量 interval；QPC 不代表 UTC/wall-clock time，兩種 time source 不得混用。不得為了保留 POSIX `clock_gettime` 假設而把 MSYS runtime 帶入產品。
 - Single-process synchronization 應在核對現有 lock semantics 後選 `SRWLOCK`、`CRITICAL_SECTION`、`CONDITION_VARIABLE` 等 documented primitives；不能假設它們與 pthread mutex/condition variable 的 recursion、fairness、wake-up 或 ownership semantics 完全等價。
 - Windows filesystem path backend 將已驗證的 UTF-8 internal path 轉換為 UTF-16，再使用 `CreateFileW` 等 W APIs；不以 ANSI A APIs 作 fallback。
 - Win32 error（`GetLastError`）、Winsock error（`WSAGetLastError`）、C runtime errno 與 Ckarta semantic status 是不同 namespace；platform layer 保存 native diagnostic 並轉成上層 Ckarta-owned outcome。
@@ -349,6 +350,8 @@ Runtime independence 必須在沒有 MSYS2 installation、沒有 MSYS2 path 的 
 - Microsoft `CreateIoCompletionPort`：https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-createiocompletionport
 - Microsoft `GetQueuedCompletionStatus`：https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
 - Microsoft Creating Threads：https://learn.microsoft.com/en-us/windows/win32/procthread/creating-threads
+- Microsoft QueryPerformanceCounter：https://learn.microsoft.com/en-us/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter
+- Microsoft Acquiring high-resolution time stamps：https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps
 - Microsoft SRW locks：https://learn.microsoft.com/en-us/windows/win32/sync/slim-reader-writer--srw--locks
 - Microsoft Critical Section Objects：https://learn.microsoft.com/en-us/windows/win32/sync/critical-section-objects
 - Microsoft Condition Variables：https://learn.microsoft.com/en-us/windows/win32/sync/condition-variables

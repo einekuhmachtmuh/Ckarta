@@ -108,6 +108,16 @@ Java 等價方案是 **build-time source selection/generation**：
 6. Debug Java tests 編譯到獨立 test class directory，僅由 debug mode 執行。Release artifact 不得包含 test classes/resources、debug helper classes 或 test-only dependencies。
 7. Release verification 必須保存 javac source manifest，檢查 generated release source、class/JAR contents；不得只因 JVM 未載入某 class 就聲稱它未被編譯或封裝。
 
+Inline blocks 的 marker grammar 固定為獨立整行 Java comments：
+
+\`\`\`java
+// CKARTA_BUILD_DEBUG_BEGIN
+// Debug-only measurement code.
+// CKARTA_BUILD_DEBUG_END
+\`\`\`
+
+Debug generation 移除 marker lines、保留 block body；release generation 移除 marker lines 與整個 block body，並保留必要 blank lines 以維持接近原始 source line mapping。Marker 必須在行首（允許前置 whitespace）且整行完全符合 directive；不允許巢狀、重疊或未配對 markers。若未來需要 inline test hooks，使用獨立的 \`CKARTA_BUILD_TEST_BEGIN/END\` pair，且只進入 test-support source manifest，不進入 debug product 或 release product manifest。Standalone \`tests/java/**\` 永遠只進 test manifest。
+
 Generator、directive grammar、parser error handling 與其 tests 目前均未實作；不可假設 javac 自己支援 conditional compilation。
 
 ## 6. MSYS2 UCRT64 toolchain contract
@@ -173,6 +183,7 @@ Windows build 雖使用 MinGW-w64 GCC/UCRT，runtime backend 仍必須使用 doc
 | TCP sockets | Winsock `SOCKET`, `WSAStartup`, `closesocket`, `WSAGetLastError`, `ioctlsocket` | Socket type/invalid sentinel/error/close is distinct from generic HANDLE/POSIX fd |
 | Async I/O/event | `OVERLAPPED`, `CreateIoCompletionPort`, `GetQueuedCompletionStatus(Ex)`, `PostQueuedCompletionStatus` | Completion packet model; operation/buffer/OVERLAPPED lifetime extends through final completion/cancellation |
 | Thread creation | `_beginthreadex` when thread uses CRT; Win32 wait/handle APIs | Preserve start, wait/join, CRT/TLS, shutdown and handle-close |
+| High-resolution interval timing | `QueryPerformanceCounter` / `QueryPerformanceFrequency` | Debug metrics measure elapsed intervals; do not treat QPC as UTC wall-clock time |
 | In-process synchronization | `SRWLOCK`, `CRITICAL_SECTION`, `CONDITION_VARIABLE`, Win32 interlocked APIs | Match recursion, ownership, wake-up and teardown semantics |
 | Filesystem | UTF-8 internal path → validated UTF-16 → `CreateFileW` and related W APIs | No ANSI fallback; preserve path/handle/ACL/reparse-point policy |
 | DLL/JVM loading | `LoadLibraryExW`, `GetProcAddress`, `FreeLibrary` where selected | Trusted DLL path/search policy and module lifetime |
@@ -214,6 +225,8 @@ Windows build 雖使用 MinGW-w64 GCC/UCRT，runtime backend 仍必須使用 doc
 - MSYS2 UCRT64 GCC package: https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-gcc?repo=ucrt64
 - Microsoft Universal CRT deployment: https://learn.microsoft.com/en-us/cpp/windows/universal-crt-deployment
 - Microsoft Creating Threads: https://learn.microsoft.com/en-us/windows/win32/procthread/creating-threads
+- Microsoft QueryPerformanceCounter: https://learn.microsoft.com/en-us/windows/win32/api/profileapi/nf-profileapi-queryperformancecounter
+- Microsoft Acquiring high-resolution time stamps: https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps
 - Microsoft `_beginthreadex`: https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/beginthread-beginthreadex
 - Microsoft Winsock `WSAStartup`: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsastartup
 - Microsoft Winsock `WSAGetLastError`: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsagetlasterror

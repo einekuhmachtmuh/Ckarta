@@ -134,3 +134,14 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Found and repaired latent `set -u` failures in `scripts/build.sh`: Java compile/run commands referenced undefined `JAVAC_WIN` and `JAVA_WIN` although the script defines `JAVAC` and `JAVA`.
 - Updated BUILD_SYSTEM, THREAD_MODEL, WORK_STATE and this handoff/log to keep function-pointer ownership, unload order and verification status consistent.
 - Verification: static source/document inspection only. No local MSYS2 UCRT64 compiler or Windows runtime is available here; no C build, Java tests, JVM smoke or PE audit is claimed as passed. The updated branch HEAD must complete the Windows Actions workflow and the user's UCRT64 run.
+
+
+## 2026-12-29 — Repair NativeRequest metadata validation and preserve Java failure diagnostics
+
+- Traced the reported `status=-1` through Java async dispatch and the native completion router. Request ID/owner/lifetime matching succeeded; the negative route result was the expected native mapping of a Java worker failure, not a queue notification or identity error.
+- Found that `NativeRequest` compared the complete metadata length against `ByteBuffer.remaining()` after consuming its three 32-bit length fields. The comparison therefore omitted the 12-byte header from one side and rejected valid C-produced metadata.
+- Snapshot the original metadata remaining length before reading the fields; retain the existing 13-byte fixed-layout and non-negative field checks.
+- Added `NativeRequestTest` for valid metadata, method/target/protocol views, connection-close flag, caller buffer position, and malformed negative length. Wired it into the UCRT64 debug Java test target.
+- Added request-correlated Java exception type/message/stack diagnostics to the async worker failure path and a request-correlated diagnostic for executor rejection. No Throwable or stack trace crosses JNI or reaches clients.
+- Added durable build/test failure capture and exception-diagnostic requirements to WORK_PROMPT; synchronized WORK_STATE, BUILD_SYSTEM and JNI_ABI.
+- The editing environment is Linux without MSYS2 UCRT64; no UCRT64 `make test`, Windows JVM smoke, release build, or PE audit is claimed. Exact-HEAD Windows Actions and user-side UCRT64 verification remain required.

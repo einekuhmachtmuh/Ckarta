@@ -149,6 +149,12 @@ public final class CkartaRuntime
 				catch (RuntimeException exception)
 				{
 					status = -1;
+					System.err.printf(
+							"CKARTA_JAVA_TASK_EXCEPTION request=%d type=%s message=%s%n",
+							requestHandle,
+							exception.getClass().getName(),
+							String.valueOf(exception.getMessage()));
+					exception.printStackTrace(System.err);
 				}
 
 				int publishStatus = publishCompletion(queueHandle,
@@ -162,6 +168,11 @@ public final class CkartaRuntime
 		}
 		catch (RejectedExecutionException exception)
 		{
+			System.err.printf(
+					"CKARTA_JAVA_TASK_REJECTED request=%d type=%s message=%s%n",
+					requestHandle,
+					exception.getClass().getName(),
+					String.valueOf(exception.getMessage()));
 			int publishStatus = publishCompletion(queueHandle,
 					requestHandle, ownerToken, lifetimeToken, 1L, 0L, -2);
 			if (publishStatus != 0 && publishStatus != 2)

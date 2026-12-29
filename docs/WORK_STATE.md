@@ -41,6 +41,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Completion queue concurrent producer/capacity/blocked producer wakeup/close。
 - HTTP parser/chunked/input/request-body/response serialization。
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
+- Java `NativeRequest` metadata layout/range validation and read-only buffer views。
 - JNI/JVM smoke：Windows JDK 21 dynamic JVM load、兩筆 async dispatch、IOCP software completion、orderly stop。
 
 ## 6. Explicitly pending
@@ -54,9 +55,11 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 
 ## 7. Verification status
 
-本次修正處理了使用者回報的 `ck_runtime_t.create_java_vm` 欄位缺漏，並修正 build script 中未定義的 `JAVAC_WIN`／`JAVA_WIN` 變數引用。此為 source-level correction，尚不代表編譯或測試成功。
+使用者回報的 `make test` failure 已定位為 `NativeRequest` metadata length validation bug：Java 端讀取三個 big-endian length 欄位後，錯誤地以剩餘長度比較包含 12-byte header 的總長度公式。合法 request 因此拋出 `IllegalArgumentException`；Java worker 將其轉為 `status=-1`，native completion router 再將已匹配 request identity 的 failure 映射為 `-2`。這不是 IOCP notification loss 或 request identity mismatch。
 
-本次編輯環境沒有 MSYS2 UCRT64 compiler 或 Windows runtime，因此尚未執行編譯、native/Java tests 或 JVM smoke；不能標記 passed。Windows Actions 必須對本次確切 HEAD 實際執行後才可更新狀態。
+已修正為在讀取 length 欄位前保存原始 metadata remaining length，並加入 `NativeRequestTest` 覆蓋合法 metadata、各欄位 slice、connection-close flag、caller buffer position 與負長度 rejection。Java worker 現於 server stderr 記錄 request identity、exception type/message 與 stack trace；executor rejection 另有 request-scoped diagnostic。Throwable 不跨 JNI，也不傳給 client。
+
+目前編輯環境是 Linux，`MSYSTEM`／`MINGW_PREFIX` 未設定，compiler 是 Linux `/usr/bin/gcc`，不是產品要求的 MSYS2 UCRT64 toolchain。因此沒有執行或宣稱 UCRT64 `make test`、Windows JVM smoke、release build 或 PE audit 通過。新 HEAD 的 Windows Actions 與使用者端 UCRT64 驗證仍是必要 gate。
 
 ## 8. Next gates
 

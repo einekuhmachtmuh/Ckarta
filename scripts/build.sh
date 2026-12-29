@@ -183,7 +183,8 @@ if [[ "$MODE" == "debug" ]]; then
   for source in \
     "$ROOT/tests/java/CkartaAsyncContextTest.java" \
     "$ROOT/tests/java/CkartaServletAsyncContextTest.java" \
-    "$ROOT/tests/java/CkartaServletRequestAsyncTest.java"; do
+    "$ROOT/tests/java/CkartaServletRequestAsyncTest.java" \
+    "$ROOT/tests/java/NativeRequestTest.java"; do
     [[ -f "$source" ]] || fail "missing Java test source: $source"
     JAVA_TEST_SOURCES_WIN+=("$(cygpath -aw "$source")")
   done
@@ -213,6 +214,8 @@ if [[ "$MODE" == "debug" ]]; then
     org.ckarta.servlet.CkartaServletAsyncContextTest
   MSYS2_ARG_CONV_EXCL='*' "$JAVA" -ea -cp "$JAVA_TEST_CP_WIN" \
     org.ckarta.servlet.CkartaServletRequestAsyncTest
+  MSYS2_ARG_CONV_EXCL='*' "$JAVA" -ea -cp "$JAVA_TEST_CP_WIN" \
+    org.ckarta.connector.NativeRequestTest
 
   MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$CONFIG_FILE_WIN"
 fi

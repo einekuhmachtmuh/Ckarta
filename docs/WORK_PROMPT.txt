@@ -38,6 +38,8 @@ EXECUTION AND VERIFICATION
 3. Validate changes at the level their risk requires: compile/build, unit/integration tests, protocol/security/fuzz tests, compatibility/TCK, runtime, parity, or reproducible benchmarks. Do not claim an unrun check.
 4. Distinguish source read, static inspection, build, test, runtime, parity, and performance evidence. Mark unverified items UNKNOWN, PENDING, or BLOCKED.
 5. Review the actual diff, changed paths, links, duplicated rules, authority conflicts, and cross-document consistency. Read back the committed contents.
+6. For every build, test, or runtime failure, preserve the complete command and stdout/stderr, identify the first failing stage, and record the relevant toolchain/runtime versions. Trace the earliest cause through exception, JNI, native, and OS error translations rather than treating a wrapper exit code as the root cause.
+7. Debug/error paths MUST retain exception type, message, cause/stack, native or OS error context, and correlation identity in server-side diagnostics before translating to a stable cross-layer result. Do not silently discard exceptions or expose internal diagnostics to clients. Follow `docs/EXCEPTION_HANDLING_RESEARCH.md`; cover both the success path and the relevant failure/cleanup path with tests.
 
 HANDOFF
 1. Update the true owner document(s), DOCUMENT_MAP if routes changed, and WORK_STATE if current state/gates changed.

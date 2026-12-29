@@ -39,7 +39,8 @@ public final class NativeRequest
 		}
 
 		ByteBuffer header = metadata.asReadOnlyBuffer().order(ByteOrder.BIG_ENDIAN);
-		if (header.remaining() == 0)
+		int metadataLength = header.remaining();
+		if (metadataLength == 0)
 		{
 			methodLength = 0;
 			targetLength = 0;
@@ -49,7 +50,7 @@ public final class NativeRequest
 			this.data = data.asReadOnlyBuffer();
 			return;
 		}
-		if (header.remaining() < 13)
+		if (metadataLength < 13)
 		{
 			throw new IllegalArgumentException("invalid native request metadata");
 		}
@@ -59,7 +60,7 @@ public final class NativeRequest
 		protocolLength = header.getInt();
 		if (methodLength < 0 || targetLength < 0 || protocolLength < 0
 				|| 13L + methodLength + targetLength + protocolLength
-					!= header.remaining())
+					!= metadataLength)
 		{
 			throw new IllegalArgumentException("invalid native request metadata");
 		}

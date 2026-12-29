@@ -94,6 +94,7 @@ Java tests：
 - `CkartaAsyncContextTest`
 - `CkartaServletAsyncContextTest`
 - `CkartaServletRequestAsyncTest`
+- `NativeRequestTest`（metadata layout、range validation、buffer views）。
 
 最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。
 

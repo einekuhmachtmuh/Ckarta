@@ -1,29 +1,28 @@
-# Last Work Report — repair typed JNI Invocation pointer
+# Last Work Report — repair NativeRequest metadata validation
 
 Date: 2026-12-29
 Branch: UCRT64-dev
+Baseline: `1d933dd0ed304cf09e256ab96faaf1b8c41455c7`
 
 ## User-reported failure
 
-The UCRT64 compiler reported that `ck_runtime_t` had no member `create_java_vm` at the function-pointer size assertion, pointer copy, unload, and JVM creation call sites.
+`make test` reached the JNI/JVM smoke after the three Java async API tests, then printed a successful request identity match with `status=-1`. The native completion router returned `-2`, and the smoke exited with failure.
 
-## Diagnosis
+## Root cause
 
-`ck_jni_runtime.c` consistently treats `create_java_vm` as per-runtime state: it receives the address from `GetProcAddress`, calls it to create the JVM, and clears it during unload. The corresponding `struct ck_runtime` declaration in `ck_jni_runtime.h` omitted the member. Removing those uses or introducing a process-global pointer would break the existing runtime ownership model.
+C encodes metadata as three big-endian 32-bit lengths, the method/target/protocol bytes, and one connection-close flag. Java `NativeRequest` read the three lengths before comparing the total expected size against `header.remaining()`. That remaining value had already decreased by 12 bytes, while the expected-size formula still included the 12-byte length header. Valid native metadata was rejected with `IllegalArgumentException`.
 
-OpenJDK 21.0.8-ga declares `JNI_CreateJavaVM(JavaVM **pvm, void **penv, void *args)` with `JNICALL`; its Windows `jni_md.h` defines `JNICALL` as `__stdcall`. The Ckarta function-pointer typedef now matches that signature and calling convention.
-
-A further static inspection found a separate build-script defect: `scripts/build.sh` defined `JAVAC`/`JAVA` but referenced undefined `JAVAC_WIN`/`JAVA_WIN` later. With `set -u`, those references would abort the build after the native compile stage.
+The Java worker converted that exception to `status=-1` without diagnostics. The native router successfully matched request/owner/lifetime/cycle identity, classified the status as a request failure, and returned `-2`. This was not an IOCP notification or routing-identity failure.
 
 ## Changes
 
-- Added `ck_jni_create_java_vm_fn_t` and the `create_java_vm` member to `ck_runtime_t`.
-- Invalidated the function pointer before releasing the JVM module.
-- Corrected all Java compiler/launcher references to use the variables actually defined by the build script.
-- Updated BUILD_SYSTEM, THREAD_MODEL and WORK_STATE to describe the function-pointer type, ownership and lifetime; appended WORK_LOG and replaced this report.
+- Snapshot the original metadata remaining length before consuming the three length fields and use that snapshot for total-size validation.
+- Add `tests/java/NativeRequestTest.java` for valid metadata, slices, close flag, caller buffer position and negative-length rejection; register it in the debug build.
+- Log request-correlated Java exception class/message/stack on the async worker failure path and identify executor rejection separately. Diagnostics remain on server stderr; Throwable is not passed through JNI.
+- Extend WORK_PROMPT with durable requirements to preserve complete failure output, diagnose the earliest failing stage, and retain exception/OS/JNI context. Update WORK_STATE, BUILD_SYSTEM, JNI_ABI and WORK_LOG.
 
 ## Verification
 
-Static source and document inspection only. This environment has no MSYS2 UCRT64 compiler or Windows runtime. No compile, native/Java tests, JVM bootstrap, release build, or PE dependency audit is claimed as successful.
+Static source-path tracing established the cause and mapping. The environment available for this edit is Linux: `MSYSTEM` and `MINGW_PREFIX` are unset and GCC is `/usr/bin/gcc`; it is not the required MSYS2 UCRT64 environment. No UCRT64 `make test`, Windows JVM smoke, release build, or PE audit is claimed as passed.
 
-The Windows Actions workflow must run against this exact commit. The next local verification is `make clean && make test` in an MSYS2 UCRT64 shell with Windows JDK 21. If `make test` reports another failure, preserve the full output beginning with the first failing command.
+Next gate: run `make clean && make test && make release && make clean` in MSYS2 UCRT64 with Windows JDK 21, then inspect the complete output and exact-head Windows Actions result.

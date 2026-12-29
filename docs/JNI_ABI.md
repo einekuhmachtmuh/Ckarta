@@ -44,7 +44,9 @@ C 實作用 atomic CAS 保證競爭 cancellation 不重複取得 terminal owners
 
 metadata wire view 格式固定為：`u32 method_length | u32 target_length | u32 protocol_length | method bytes | target bytes | protocol bytes | u8 connection_close_required`；u32 使用 network/big-endian order。Java 不取得 `ck_http_request_t` 或其 span pointer。
 
-目前 handoff slice 的 Java runtime 只驗證 method=GET、protocol=HTTP/1.1、target 非空且沒有 `Connection: close`，並將 body/metadata 作 read-only DirectByteBuffer view。這是 canonical request handoff smoke contract，不是完整 `HttpServletRequest` 實作。
+目前 handoff slice 的 Java runtime 只驗證 method=GET、protocol=HTTP/1.1、target 非空且沒有 `Connection: close`，並將 body/metadata 作 read-only DirectByteBuffer view。總長度驗證必須以讀取三個長度欄位前的原始 metadata remaining length 為基準；欄位讀取後的 remaining length 已扣除 12-byte length header。這是 canonical request handoff smoke contract，不是完整 `HttpServletRequest` 實作。
+
+`tests/java/NativeRequestTest.java` 覆蓋上述 metadata layout、length validation、buffer slice 與 connection-close flag。
 
 ## 5. C struct → Java object
 

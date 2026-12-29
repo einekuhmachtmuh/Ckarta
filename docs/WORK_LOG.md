@@ -180,3 +180,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Defined the first implementation slice as WSAStartup/WSACleanup ownership, socket-associated IOCP, listener ownership, AcceptEx posting, SO_UPDATE_ACCEPT_CONTEXT, and exact-once accept-operation retirement. WSARecv/WSASend and HTTP transport remain subsequent slices.
 - User reports that the preceding requested smoke tests all passed. Exact tested HEAD/commands/raw outputs were not provided in this session; this entry does not claim independent reproduction.
 - No source or test code changed in this audit slice. No new Windows build, loopback test, or runtime test was run here.
+
+
+## 2026-12-30 — Implement standalone Winsock IOCP AcceptEx lifecycle slice
+
+- Added c/net/ck_iocp_listener.[ch]: Winsock 2.2 initialization/cleanup ownership, a dedicated IOCP, an IPv4 overlapped listener, AcceptEx extension-function lookup, per-operation OVERLAPPED/address storage, submission accounting, IOCP completion dequeue, SO_UPDATE_ACCEPT_CONTEXT, accepted-socket association, and explicit socket close/accounting.
+- Serialized listener AcceptEx submission, listener close, and completion-side accepted-socket context update with one listener critical section. A successful accept that loses the race to listener shutdown is discarded rather than using a closed/reused listening SOCKET.
+- Added tests/net/ck_iocp_listener_test.c for loopback accept, accepted peer inspection, listener close with a pending accept, completion retirement, and runtime drain.
+- Added the module to the build source set, linked Mswsock/Winsock libraries, and wired the loopback test into debug build execution.
+- This is an isolated IPv4 listener/AcceptEx slice; no WSARecv/WSASend, HTTP network integration, production IOCP worker pool, or JVM shutdown integration is implemented.
+- No Windows compiler/runtime is available in this editing environment. The new source and loopback test are uncompiled and unexecuted here; UCRT64 verification is required before proceeding.

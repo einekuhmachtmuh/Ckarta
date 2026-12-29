@@ -12,6 +12,7 @@ typedef struct ck_net_runtime
 	HANDLE completion_port;
 	volatile LONG outstanding_operations;
 	volatile LONG open_sockets;
+	volatile LONG active_listeners;
 	int initialized;
 	int winsock_initialized;
 } ck_net_runtime_t;
@@ -44,6 +45,8 @@ typedef struct ck_net_accept_operation
 int ck_net_runtime_init(ck_net_runtime_t *runtime);
 int ck_net_runtime_destroy(ck_net_runtime_t *runtime);
 
+/* If cleanup of a failed open cannot close its SOCKET, listener remains
+ * initialized/closing and must be closed and destroyed by the caller. */
 int ck_net_listener_open(ck_net_runtime_t *runtime,
 		ck_net_listener_t *listener, const SOCKADDR_IN *address,
 		int backlog);

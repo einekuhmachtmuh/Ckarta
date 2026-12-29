@@ -25,7 +25,7 @@
 - JNI runtime 使用 `_beginthreadex`、Win32 thread handles、CRITICAL_SECTION/CONDITION_VARIABLE。
 - JVM 從 `JAVA_HOME\bin\server\jvm.dll` 透過 `LoadLibraryExW`／`GetProcAddress` 動態載入；`ck_runtime_t` 保存符合 JNI `JNICALL` signature 的 `ck_jni_create_java_vm_fn_t`，並在 module unload 前清空。避免 Linux JNI linker/rpath。
 - Completion queue 是 64-record bounded ring；ring 用 CRITICAL_SECTION 保護，producer backpressure 使用 CONDITION_VARIABLE；獨立 IOCP 以不同 completion key 發布 data/close packets。
-- 新增 standalone IPv4 Winsock listener module：WSAStartup/WSACleanup ownership、socket-associated IOCP、AcceptEx extension lookup/submission、stable accept OVERLAPPED/buffer、SO_UPDATE_ACCEPT_CONTEXT、accepted socket association、pending-operation/socket counters 與 close/drain guards。尚未整合進 production runtime。
+- 新增 standalone IPv4 Winsock listener module：WSAStartup/WSACleanup ownership、socket-associated IOCP、AcceptEx extension lookup/submission、stable accept OVERLAPPED/buffer、SO_UPDATE_ACCEPT_CONTEXT、accepted socket association、AcceptEx pending-operation/socket/listener counters 與 close/drain guards。尚未整合進 production runtime。
 - Queue close packet 不會被計為 data record；wait API 只回報 data packet count。
 - JNI `dispatchAsync` descriptor 與 Java method 的三個 long + 兩個 ByteBuffer 參數一致。
 - HTTP parser、chunked framing、input/body FIFO、response transaction/header serialization 保留為 transport-independent components。

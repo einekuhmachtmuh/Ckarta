@@ -177,7 +177,7 @@ Windows 端仍尚未實作；Linux 的 epoll + eventfd + bounded native completi
 - shutdown／cancellation correctness
 
 
-## 8. Current executable decision
+## 10. Current executable decision
 
 本階段已選擇 Linux `eventfd(EFD_CLOEXEC | EFD_NONBLOCK)` 作為第一個可執行 notification backend；completion records 由 runtime-owned bounded mutex-protected ring queue 保存，Java executor 以 registered JNI publisher 直接寫入 native queue。`eventfd` 只負責 wake-up/count，不攜帶 request identity；通知可 coalesce。queue producer 在 queue lock 內完成 record publication 與 notification signal，Java producer 使用 close-aware `push_wait()` 進行 bounded backpressure。這是 Linux executable backend，不是跨平台最終選型。
 
@@ -187,7 +187,7 @@ SEDA 的 explicit queue + load conditioning 與本設計的 bounded completion q
 
 Michael/Scott 1996 的 non-blocking queue work 仍僅作替代設計參考；本階段選 mutex-protected bounded queue，因為 ownership、reclamation、shutdown drain 與 overflow 語意比 lock-free micro-optimization 更優先。來源：https://doi.org/10.1145/248052.248106
 
-## 10. UCRT64 build/runtime boundary
+## 11. UCRT64 build/runtime boundary
 
 Windows UCRT64 implementation 應將 IOCP 當成 native completion queue，而非在 Windows 模擬 Linux `eventfd` readable descriptor。Application-owned completion 可使用 `PostQueuedCompletionStatus`，但必須與 kernel-generated overlapped-I/O completion 分清 operation type、identity、ownership、cancellation 與 terminal outcome。
 

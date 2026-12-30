@@ -106,6 +106,7 @@ fi
 COMMON_FLAGS=(
   -std=c11
   -Wall -Wextra -Wpedantic -Werror
+  -fstack-protector-strong
   -D_WIN32_WINNT=0x0602
   -DWIN32_LEAN_AND_MEAN
   -DUNICODE -D_UNICODE
@@ -113,7 +114,7 @@ COMMON_FLAGS=(
   -I"$JAVA_HOME_UNIX/include/win32"
   "${OPT_FLAGS[@]}"
 )
-LINK_FLAGS=(-static-libgcc -lmswsock -lws2_32)
+LINK_FLAGS=(-static-libgcc -Wl,--dynamicbase -Wl,--high-entropy-va -Wl,--nxcompat -lmswsock -lws2_32)
 
 PRODUCT_SOURCES=(
   c/core/main.c

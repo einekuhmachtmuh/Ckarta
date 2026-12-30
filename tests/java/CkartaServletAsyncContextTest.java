@@ -3,8 +3,12 @@ package org.ckarta.servlet;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -67,6 +71,34 @@ public final class CkartaServletAsyncContextTest
 				type.getClassLoader(),
 				new Class<?>[] { type },
 				(proxy, method, args) -> defaultValue(method.getReturnType())));
+	}
+
+
+	private static boolean listenerLockAvailableDuringCallback(
+			CkartaServletInputStream stream)
+	{
+		try
+		{
+			Field field = CkartaServletInputStream.class.getDeclaredField("listenerLock");
+			field.setAccessible(true);
+			Object monitor = field.get(stream);
+			CountDownLatch acquired = new CountDownLatch(1);
+			Thread contender = new Thread(() ->
+			{
+				synchronized (monitor)
+				{
+					acquired.countDown();
+				}
+			}, "ckarta-listener-lock-probe");
+			contender.setDaemon(true);
+			contender.start();
+			return acquired.await(1, TimeUnit.SECONDS);
+		}
+		catch (ReflectiveOperationException | InterruptedException error)
+		{
+			Thread.currentThread().interrupt();
+			throw new AssertionError("could not inspect listener callback lock", error);
+		}
 	}
 
 	private static void assertTrue(boolean value, String message)
@@ -269,12 +301,16 @@ public final class CkartaServletAsyncContextTest
 		AtomicInteger dataCallbacks = new AtomicInteger();
 		AtomicInteger allDataCallbacks = new AtomicInteger();
 		AtomicReference<Throwable> streamError = new AtomicReference<>();
+		AtomicBoolean dataCallbackLockFree = new AtomicBoolean();
+		AtomicBoolean allDataCallbackLockFree = new AtomicBoolean();
 		stream.setReadListener(new ReadListener()
 		{
 			@Override
 			public void onDataAvailable() throws IOException
 			{
 				dataCallbacks.incrementAndGet();
+				dataCallbackLockFree.set(
+						listenerLockAvailableDuringCallback(stream));
 				ByteBuffer buffer = ByteBuffer.allocate(3);
 				int initialPosition = buffer.position();
 				int initialLimit = buffer.limit();
@@ -288,6 +324,8 @@ public final class CkartaServletAsyncContextTest
 			public void onAllDataRead()
 			{
 				allDataCallbacks.incrementAndGet();
+				allDataCallbackLockFree.set(
+						listenerLockAvailableDuringCallback(stream));
 			}
 
 			@Override
@@ -299,6 +337,10 @@ public final class CkartaServletAsyncContextTest
 		assertEquals(1, dataCallbacks.get(), "initial data callback");
 		assertEquals(1, allDataCallbacks.get(), "all-data callback");
 		assertTrue(streamError.get() == null, "unexpected stream error");
+		assertTrue(dataCallbackLockFree.get(),
+				"onDataAvailable must run without listenerLock");
+		assertTrue(allDataCallbackLockFree.get(),
+				"onAllDataRead must run without listenerLock");
 
 		BodySource waitingSource = new BodySource("xyz".getBytes(StandardCharsets.US_ASCII));
 		waitingSource.available = false;
@@ -343,6 +385,7 @@ public final class CkartaServletAsyncContextTest
 		CkartaServletInputStream errored =
 				new CkartaServletInputStream(errorSource, executor, true);
 		AtomicReference<Throwable> errorCallback = new AtomicReference<>();
+		AtomicBoolean errorCallbackLockFree = new AtomicBoolean();
 		errored.setReadListener(new ReadListener()
 		{
 			@Override
@@ -359,10 +402,14 @@ public final class CkartaServletAsyncContextTest
 			public void onError(Throwable throwable)
 			{
 				errorCallback.set(throwable);
+				errorCallbackLockFree.set(
+						listenerLockAvailableDuringCallback(errored));
 			}
 		});
 		errorSource.fail(new IOException("boom"));
 		assertTrue(errorCallback.get() != null, "error callback expected");
+		assertTrue(errorCallbackLockFree.get(),
+				"onError must run without listenerLock");
 		assertTrue("boom".equals(errorCallback.get().getMessage()), "source error must propagate");
 		errorSource.fail(new IOException("later"));
 		assertTrue("boom".equals(errorCallback.get().getMessage()), "terminal error must be stable");

@@ -233,6 +233,116 @@ static void test_connection_close_submit_race(ck_net_runtime_t *runtime,
 	}
 }
 
+
+static void test_completed_io_close_retirement_ordering(
+	ck_net_runtime_t *runtime, ck_net_listener_t *listener,
+	const SOCKADDR_IN *local_address)
+{
+	unsigned int iteration;
+
+	for (iteration = 0; iteration < 16U; iteration++)
+	{
+		ck_net_connection_t connection;
+		SOCKET client_socket = INVALID_SOCKET;
+		SOCKET accepted_socket = INVALID_SOCKET;
+		SOCKET unclosed_accept_socket = INVALID_SOCKET;
+		ck_net_iocp_completion_t receive_completion;
+		ck_net_iocp_completion_t send_completion;
+		ck_net_io_result_t io_result;
+		ck_net_operation_kind_t kind;
+		char client_byte = 'C';
+		char server_byte = 'S';
+		unsigned int i;
+		int receive_dequeued = 0;
+		int send_dequeued = 0;
+
+		memset(&connection, 0, sizeof(connection));
+		memset(&receive_completion, 0, sizeof(receive_completion));
+		memset(&send_completion, 0, sizeof(send_completion));
+
+		assert(ck_net_listener_post_accept(listener,
+				&unclosed_accept_socket) == 0);
+		assert(unclosed_accept_socket == INVALID_SOCKET);
+		client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+				NULL, 0, WSA_FLAG_OVERLAPPED);
+		assert(client_socket != INVALID_SOCKET);
+		assert(connect(client_socket, (const SOCKADDR *)local_address,
+				(int)sizeof(*local_address)) == 0);
+		wait_for_accept(runtime, listener, &accepted_socket);
+		assert(ck_net_connection_init(runtime, &connection,
+				accepted_socket) == 0);
+		accepted_socket = INVALID_SOCKET;
+
+		/* Both operations must complete successfully before the close. */
+		assert(ck_net_connection_post_receive(&connection)
+				== CK_NET_SUBMISSION_PENDING);
+		assert(ck_net_connection_post_send(&connection,
+				&server_byte, 1U) >= CK_NET_SUBMISSION_PENDING);
+		assert(send(client_socket, &client_byte, 1, 0) == 1);
+
+		/*
+		 * Dequeue both completion packets but deliberately do not retire
+		 * their OVERLAPPED records yet. The subsequent closesocket must not
+		 * rewrite already-successful completion results as cancellation.
+		 */
+		for (i = 0; i < 2U; i++)
+		{
+			ck_net_iocp_completion_t completion;
+
+			assert(ck_net_iocp_wait(runtime, 5000, &completion) == 1);
+			assert(completion.completion_key == (ULONG_PTR)runtime);
+			assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+			if (kind == CK_NET_OPERATION_RECEIVE)
+			{
+				assert(!receive_dequeued);
+				receive_completion = completion;
+				receive_dequeued = 1;
+			}
+			else
+			{
+				assert(kind == CK_NET_OPERATION_SEND);
+				assert(!send_dequeued);
+				send_completion = completion;
+				send_dequeued = 1;
+			}
+		}
+		assert(receive_dequeued && send_dequeued);
+
+		assert(ck_net_connection_close(&connection) == 0);
+		assert(connection.socket == INVALID_SOCKET);
+		assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
+
+		assert(ck_net_connection_retire(&receive_completion, &io_result) == 1);
+		assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
+		assert(io_result.error == ERROR_SUCCESS);
+		assert(!io_result.cancelled_by_close);
+		assert(!io_result.peer_eof);
+		assert(io_result.bytes_transferred == 1U);
+		assert(io_result.buffer != NULL);
+		assert(io_result.buffer[0] == client_byte);
+		assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
+		ck_net_io_result_release(&io_result);
+
+		assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
+		assert(ck_net_connection_retire(&send_completion, &io_result) == 1);
+		assert(io_result.kind == CK_NET_OPERATION_SEND);
+		assert(io_result.error == ERROR_SUCCESS);
+		assert(!io_result.cancelled_by_close);
+		assert(io_result.bytes_transferred == 1U);
+		assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
+		ck_net_io_result_release(&io_result);
+
+		assert(InterlockedCompareExchange(
+				&connection.outstanding_operations, 0, 0) == 0);
+		assert(InterlockedCompareExchange(
+				&connection.active_results, 0, 0) == 0);
+		assert(InterlockedCompareExchange(
+				&runtime->outstanding_operations, 0, 0) == 0);
+		assert(ck_net_connection_destroy(&connection) == 0);
+		close_client(&client_socket);
+	}
+}
+
 static void send_http_receive(ck_net_runtime_t *runtime,
 	ck_net_connection_t *connection, SOCKET client_socket,
 	ck_net_http_input_t *reader, const char *bytes, size_t length)
@@ -845,6 +955,8 @@ int main(void)
 
 	/* Race both submit directions against duplicate concurrent closes. */
 	test_connection_close_submit_race(&runtime, &listener, &local_address);
+	test_completed_io_close_retirement_ordering(
+			&runtime, &listener, &local_address);
 	test_http_input_bridge(&runtime, &listener, &local_address);
 	test_http_output_bridge(&runtime, &listener, &local_address);
 

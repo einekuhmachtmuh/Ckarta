@@ -2,6 +2,8 @@ package org.ckarta.servlet;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -60,6 +62,9 @@ public final class CkartaServletInputStream extends ServletInputStream
 	private final AtomicReference<ReadListener> listener = new AtomicReference<>();
 	private final AtomicReference<IOException> terminalError = new AtomicReference<>();
 	private final Object listenerLock = new Object();
+	private final Object callbackQueueLock = new Object();
+	private final Deque<Runnable> callbackQueue = new ArrayDeque<>();
+	private boolean callbackQueueRunning;
 	private volatile boolean nonBlocking;
 	private volatile boolean readyPermit;
 	private volatile boolean waitingForData;
@@ -113,6 +118,8 @@ public final class CkartaServletInputStream extends ServletInputStream
 			throw new IllegalStateException("input stream is not active");
 		}
 
+		boolean finished;
+		boolean ready;
 		synchronized (listenerLock)
 		{
 			if (!this.listener.compareAndSet(null, readListener))
@@ -120,21 +127,25 @@ public final class CkartaServletInputStream extends ServletInputStream
 				throw new IllegalStateException("ReadListener is already set");
 			}
 			nonBlocking = true;
-			boolean finished = source.isFinished();
-			boolean ready = !finished && source.isReady();
+			finished = source.isFinished();
+			ready = !finished && source.isReady();
 			waitingForData = !finished && !ready;
+		}
 
-			source.setReadInterest(() -> scheduleDataAvailable(false));
-			source.setErrorInterest(this::notifyBodyError);
+		/*
+		 * Register interests after releasing listenerLock. A source is allowed
+		 * to notify synchronously when readiness/error is already observable.
+		 */
+		source.setErrorInterest(this::notifyBodyError);
+		source.setReadInterest(() -> scheduleDataAvailable(false));
 
-			if (finished || (!ready && source.isFinished()))
-			{
-				scheduleAllDataRead();
-			}
-			else if (ready || source.isReady())
-			{
-				scheduleDataAvailable(true);
-			}
+		if (finished || (!ready && source.isFinished()))
+		{
+			scheduleAllDataRead();
+		}
+		else if (ready || source.isReady())
+		{
+			scheduleDataAvailable(true);
 		}
 	}
 
@@ -306,9 +317,65 @@ public final class CkartaServletInputStream extends ServletInputStream
 				"non-blocking read requires isReady() to return true");
 	}
 
+	private void enqueueCallback(Runnable callback)
+	{
+		boolean startDrain;
+		synchronized (callbackQueueLock)
+		{
+			callbackQueue.addLast(callback);
+			startDrain = !callbackQueueRunning;
+			if (startDrain)
+			{
+				callbackQueueRunning = true;
+			}
+		}
+		if (startDrain)
+		{
+			dispatchNextCallback();
+		}
+	}
+
+	private void dispatchNextCallback()
+	{
+		Runnable callback;
+		synchronized (callbackQueueLock)
+		{
+			callback = callbackQueue.pollFirst();
+			if (callback == null)
+			{
+				callbackQueueRunning = false;
+				return;
+			}
+		}
+
+		try
+		{
+			callbackExecutor.execute(() ->
+			{
+				try
+				{
+					callback.run();
+				}
+				finally
+				{
+					dispatchNextCallback();
+				}
+			});
+		}
+		catch (RuntimeException error)
+		{
+			synchronized (callbackQueueLock)
+			{
+				callbackQueue.clear();
+				callbackQueueRunning = false;
+			}
+			throw error;
+		}
+	}
+
 	private void scheduleDataAvailable(boolean initial)
 	{
-		if (closed || listener.get() == null)
+		if (closed || listener.get() == null || terminalError.get() != null)
 		{
 			return;
 		}
@@ -320,29 +387,35 @@ public final class CkartaServletInputStream extends ServletInputStream
 		{
 			return;
 		}
-		callbackExecutor.execute(this::invokeDataAvailable);
+		try
+		{
+			enqueueCallback(this::invokeDataAvailable);
+		}
+		catch (RuntimeException error)
+		{
+			callbackScheduled.set(false);
+			throw error;
+		}
 	}
 
 	private void invokeDataAvailable()
 	{
 		try
 		{
-			ReadListener current = listener.get();
+			ReadListener current;
+			synchronized (listenerLock)
+			{
+				current = listener.get();
+			}
 			if (closed || current == null || terminalError.get() != null)
 			{
 				return;
 			}
+
 			waitingForData = false;
 			callbackActive = true;
 			readyPermit = true;
-			synchronized (listenerLock)
-			{
-				current = listener.get();
-				if (!closed && current != null && terminalError.get() == null)
-				{
-					current.onDataAvailable();
-				}
-			}
+			current.onDataAvailable();
 		}
 		catch (Throwable error)
 		{
@@ -372,25 +445,26 @@ public final class CkartaServletInputStream extends ServletInputStream
 		{
 			return;
 		}
-		callbackExecutor.execute(() ->
+		enqueueCallback(() ->
+		{
+			ReadListener currentListener;
+			synchronized (listenerLock)
 			{
-				synchronized (listenerLock)
-				{
-					ReadListener currentListener = listener.get();
-					if (closed || currentListener == null || terminalError.get() != null)
-					{
-						return;
-					}
-					try
-					{
-						currentListener.onAllDataRead();
-					}
-					catch (Throwable error)
-					{
-						notifyBodyError(error);
-					}
-				}
-			});
+				currentListener = listener.get();
+			}
+			if (closed || currentListener == null || terminalError.get() != null)
+			{
+				return;
+			}
+			try
+			{
+				currentListener.onAllDataRead();
+			}
+			catch (Throwable error)
+			{
+				notifyBodyError(error);
+			}
+		});
 	}
 
 	private void scheduleError()
@@ -400,26 +474,27 @@ public final class CkartaServletInputStream extends ServletInputStream
 		{
 			return;
 		}
-		callbackExecutor.execute(() ->
+		enqueueCallback(() ->
+		{
+			ReadListener currentListener;
+			synchronized (listenerLock)
 			{
-				synchronized (listenerLock)
-				{
-					ReadListener currentListener = listener.get();
-					IOException error = terminalError.get();
-					if (closed || currentListener == null || error == null)
-					{
-						return;
-					}
-					try
-					{
-						currentListener.onError(error);
-					}
-					catch (Throwable ignored)
-					{
-						/* Terminal error remains authoritative. */
-					}
-				}
-			});
+				currentListener = listener.get();
+			}
+			IOException error = terminalError.get();
+			if (closed || currentListener == null || error == null)
+			{
+				return;
+			}
+			try
+			{
+				currentListener.onError(error);
+			}
+			catch (Throwable ignored)
+			{
+				/* Terminal error remains authoritative. */
+			}
+		});
 	}
 
 	@Override

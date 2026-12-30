@@ -269,7 +269,7 @@ int main(void)
 					&& io_result.error != ERROR_CONNECTION_ABORTED))
 			{
 				fprintf(stderr,
-						"CK_NET_CANCEL_RECEIVE_STATUS error=%lu bytes=%lu peer_eof=%d\\n",
+						"CK_NET_CANCEL_RECEIVE_STATUS error=%lu bytes=%lu peer_eof=%d\n",
 						(unsigned long)io_result.error,
 						(unsigned long)io_result.bytes_transferred,
 						io_result.peer_eof);

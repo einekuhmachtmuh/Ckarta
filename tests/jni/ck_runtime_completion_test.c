@@ -11,9 +11,7 @@ static jint JNICALL mock_destroy_java_vm(JavaVM *vm)
 	return mock_destroy_result;
 }
 
-static const struct JNIInvokeInterface_ mock_jni_invoke = {
-	.DestroyJavaVM = mock_destroy_java_vm
-};
+static struct JNIInvokeInterface_ mock_jni_invoke;
 
 static void init_running_request(ck_request_t *request, uint64_t request_id)
 {
@@ -40,6 +38,8 @@ int main(void)
 	ck_completion_record_t completion;
 	int shutdown_result;
 
+	memset(&mock_jni_invoke, 0, sizeof(mock_jni_invoke));
+	mock_jni_invoke.DestroyJavaVM = mock_destroy_java_vm;
 	memset(&runtime, 0, sizeof(runtime));
 	InitializeCriticalSection(&runtime.lock);
 	InitializeConditionVariable(&runtime.condition);

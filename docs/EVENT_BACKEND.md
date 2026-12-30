@@ -78,3 +78,10 @@ Standalone HTTP ingress passed Windows UCRT64 run 1197; standalone HTTP egress p
 
 
 The loopback regression also races one WSARecv submission and one WSASend submission against two concurrent closes over 16 fresh connections. Each submission must either be accepted and retired exactly once or be rejected after close; no operation/result reference may remain when the owner is destroyed. This is bounded race coverage, not exhaustive scheduler proof or the future global network drain.
+
+
+## Completed-before-close retirement regression
+
+The IOCP listener loopback test adds 16 iterations in which one RECEIVE and one SEND both complete successfully and their completion packets are dequeued before the connection owner calls closesocket. The test deliberately delays operation retirement until after close, then checks that both original ERROR_SUCCESS results and their data remain intact, that the connection cannot be destroyed while operation/result references remain, and that destruction succeeds only after both results are released.
+
+This targets the distinct ordering where I/O has completed and is already dequeued but the owner has not yet retired the operation. It complements pending-operation close/cancellation coverage; it does not simulate freeing or reusing OVERLAPPED storage, exhaust all scheduler interleavings, or implement production/global shutdown drain.

@@ -26,3 +26,20 @@ NEW → COMMITTED → FINISHED
 ## Current limits
 
 The output adapter is a standalone/tested slice, not called by a production listener or IOCP worker. It does not implement response header collection/validation, transfer coding, interim 1xx responses, TLS output or the Servlet response facade. The loopback egress test verifies a small serialized response and final SEND result retirement; it does not force partial-send completion or backpressure. Production status mapping, close policy, error handling and global drain remain pending.
+
+
+## Response-header security requirements
+
+The current response transaction exposes no arbitrary application-controlled header setter. The inspected serializer emits only core-generated status/framing fields; this review therefore does not establish a present response-splitting vulnerability.
+
+Any future response-header, status-reason or redirect-header API is a security boundary:
+
+- Only the core HTTP serializer may emit status-line and field-line delimiters. Applications must not append raw header blocks or concatenate unvalidated strings into the serialized header region.
+- Validate field names against the HTTP token grammar and values against the HTTP field-value grammar (RFC 9110 §§5.1 and 5.5). Reject CR, LF, NUL and prohibited control octets after application transformations/decoding; do not emit obsolete folded field lines.
+- Validate the complete response header set before committing or submitting its first byte. Invalid metadata transitions the response to FAILED; it must not emit a partial header followed by a second response.
+- Add wire-level tests for literal and percent-decoded CR/LF, embedded NUL/control octets, invalid field names/values and attempted injected status/header lines. Assert that no injected line reaches the wire.
+- Keep core-generated status and framing fields authoritative; application metadata must not conflict with the response transaction's framing.
+
+RFC 9112 §11.1 discusses response splitting/CRLF injection and recommends restricting CR/LF emission in the header section to the core protocol implementation. RFC 9110 §§5.1 and 5.5 define field-name and field-value syntax. Verified references are listed in docs/REFERENCE_SOURCES.md:
+https://www.rfc-editor.org/rfc/rfc9112.html
+https://www.rfc-editor.org/rfc/rfc9110.html

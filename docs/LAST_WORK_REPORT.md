@@ -55,3 +55,41 @@ The low-level `c/net/ck_iocp_worker.[ch]` implementation exists and is included 
 5. Keep fuzzing, sanitizer-toolchain verification, clean-machine runtime validation and reproducible Windows benchmarks as separate gates.
 
 Next-session startup: `WORKING_RULES` → `docs/WORK_PROMPT.txt` → `docs/DOCUMENT_MAP.md` → `docs/WORK_STATE.md`, then re-check live Git and CI.
+# Last Work Report — 2026-12-30
+
+## 1. Target and starting state
+
+- Repository: einekuhmachtmuh/Ckarta, branch UCRT64-dev.
+- Product target: Windows x64 / MSYS2 UCRT64 / UCRT / Win32 / Winsock / IOCP, Windows OpenJDK 21. Linux/main is not an acceptance gate.
+- Session starting HEAD: a0d7b95ef257261008ddf0864fe0a8a394f598ad.
+- Starting Windows UCRT64 baseline: Actions run #1214 (ID 52684228625) passed on that exact HEAD.
+
+## 2. Implemented source/test changes
+
+- Commit f4c848ce7b31ea062b7cc9fc45640b6825cf215b adds a 16-iteration IOCP loopback regression in which a successful RECEIVE and SEND are both dequeued before closesocket and retired afterward. It checks successful completion data/status remain intact and operation/result references prevent premature connection destruction. The same commit moves all Servlet ReadListener callbacks outside listenerLock.
+- Commit cbf1cabe1f555c68a5c2e285320375938e908668 adds a serialized per-stream callback queue, a multi-thread callback-overlap regression, an atomic exactly-once BodySource.close gate, and a competing-close regression.
+- Callback dispatch keeps the callback-queue lock and listener state lock out of application code. Readiness/error-interest registration is also outside listenerLock to tolerate synchronous source notification.
+
+## 3. Security assessment and documentation
+
+- Most user-listed areas already have canonical mandatory contracts: Winsock/IOCP operation and buffer lifetime/cancellation/drain; HTTP request framing and borrowed-span lifetime; C11 memory-order/multi-field invariants; JNI thread/reference/queue lifetime; and config/error cleanup.
+- A concrete Servlet lock-boundary defect was found and fixed: application callbacks were invoked while listenerLock was held. The source now uses serialized callback delivery outside internal locks, and tests check lock availability and non-overlap.
+- The Servlet input-stream close race was fixed with an atomic one-time close gate.
+- The current HTTP response serializer has no arbitrary application-controlled response-header setter, so this review does not establish a current response-splitting vulnerability. A future response-header API is now required to reject CR/LF/NUL/prohibited control octets and validate the entire field set before sending any response bytes. Verified RFC sources are listed in REFERENCE_SOURCES.md.
+- No same-object AsyncContext reactivation flaw was confirmed in the scoped review: terminal arbitration is once-only and cycle binding is invalidated after terminal processing. Production Context reuse, request/owner identity and full Servlet lifecycle still require integration tests.
+
+## 4. UCRT64 verification
+
+- Run #1215 (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52686490833), exact code HEAD f4c848ce7b31ea062b7cc9fc45640b6825cf215b, completed successfully. UCRT64 environment setup/verification, Debug Build and test, Release build, Clean and post-job cleanup all passed.
+- Run #1216 (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52686730069), exact code HEAD cbf1cabe1f555c68a5c2e285320375938e908668, was still in progress when this report was written. Its additional Java callback serialization and concurrent-close tests must not be described as passed until the run concludes.
+- No local MSYS2 UCRT64/Windows environment is available in this editing session. No local Windows compile, Java execution, IOCP loopback, PE audit or PowerShell runtime probe is claimed.
+
+## 5. Remaining gates
+
+1. Integrate the standalone listener, connection owner, worker pool and HTTP ingress/egress adapters into production listener/dispatcher plus a generation-protected connection registry. Propagate request ID, owner token, lifetime token and cycle ID through HTTP-to-Servlet.
+2. Add deterministic partial-send/backpressure coverage, production HTTP status/connection-close mapping, response-header validation API and Servlet response facade.
+3. Implement global network completion drain and integrate network shutdown with process/JVM shutdown order.
+4. Implement TLS handshake/data plane, certificate/key handling, SNI/Host/client-certificate identity binding, Servlet routing/security constraints and Servlet 6.1 TCK.
+5. Keep parser/protocol fuzzing, sanitizer-toolchain validation, clean-Windows deployment and reproducible performance benchmarks as separate gates.
+
+Next-session startup: WORKING_RULES → docs/WORK_PROMPT.txt → docs/DOCUMENT_MAP.md → docs/WORK_STATE.md, then re-check live Git and CI.

@@ -56,3 +56,15 @@ https://jakarta.ee/specifications/servlet/6.1/
 https://jakarta.ee/specifications/servlet/6.1/apidocs/jakarta.servlet/jakarta/servlet/servletinputstream
 
 Nginx 1.30.4 and Tomcat 11.0.25 implementation references are pinned in docs/REFERENCE_SOURCES.md.
+
+
+## 8. Callback synchronization and close requirements
+
+- Use a per-stream serialized callback queue even when the supplied Executor can run tasks concurrently. Callbacks for one ReadListener must not overlap.
+- Never invoke onDataAvailable, onAllDataRead or onError while holding listenerLock, a source lock, a connection/owner lock, or the callback-queue lock. Update state and snapshot the listener under the relevant lock, then release the lock before calling application code.
+- Register source readiness/error interests outside listenerLock. A BodySource may synchronously notify that readiness or a terminal error is already observable during registration.
+- Preserve callback ordering across readiness and terminal events. A late readiness notification must not schedule a data callback after a terminal error has been published.
+- Stream close/cancellation is idempotent. Concurrent callers must share one retirement owner; BodySource.close is invoked at most once. Keep source and borrowed-span storage alive until every in-progress read/callback has stopped using it.
+- Tests must check lock availability from another thread during each callback, inject a terminal error while onDataAvailable is blocked on a multi-thread Executor, and race close calls while asserting exactly-once BodySource.close.
+
+The standalone Java tests now exercise callback lock availability, serialized callbacks, stable terminal errors, and exactly-once source close. Their Windows UCRT64 evidence is recorded in WORK_STATE.md. They do not prove a production native body-source binding or Servlet 6.1 TCK compatibility.

@@ -220,3 +220,17 @@ Ckarta 只有在以下證據完成後，才能對外宣稱達到相應安全基�
 ## CGI/FastCGI 模組化安全邊界
 
 CGI/FastCGI module 不屬核心安全邊界之外的「免費功能」；啟用後必須額外套用 executable／upstream allowlist、resource limit、timeout、environment、working-directory、client-disconnect cancellation 與 process／socket lifecycle 驗證。核心在未啟用時不得初始化不必要的 CGI execution state。
+
+
+## Response splitting and future response-header APIs
+
+The current response serializer emits only core-generated status/framing fields and has no arbitrary application-controlled response-header setter. The reviewed source does not establish a current response-splitting vulnerability. Treat every future response-header, reason-phrase or redirect-header API as a security boundary:
+
+- Only the core serializer may emit HTTP status-line/header-line syntax; do not expose raw header-block concatenation to applications.
+- Validate field names and values using RFC 9110 §§5.1 and 5.5. Reject CR, LF, NUL and prohibited control octets after all application transformations/decoding; do not emit obsolete folded lines.
+- Validate the complete header set before committing or submitting any header bytes. Invalid metadata must fail the response transaction without emitting a partial response.
+- Add wire-level regression tests for literal/percent-decoded CR/LF, NUL/control octets, malformed field names/values and attempted injected status/header lines.
+
+RFC 9112 §11.1 discusses response splitting/CRLF injection and recommends limiting CR/LF emission in the header section to the core protocol implementation. See docs/HTTP_RESPONSE_STATE.md and the verified specifications in docs/REFERENCE_SOURCES.md:
+https://www.rfc-editor.org/rfc/rfc9112.html
+https://www.rfc-editor.org/rfc/rfc9110.html

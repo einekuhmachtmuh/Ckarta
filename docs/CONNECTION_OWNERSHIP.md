@@ -62,3 +62,8 @@ The current slice implements the native Winsock runtime, listener ownership, soc
 ## Implemented listener boundary
 
 The standalone listener owns the listening SOCKET and every pending AcceptEx operation until completion retirement. A successful accept is context-updated and associated with the network IOCP using the runtime pointer as completion key before its SOCKET is transferred to `ck_net_connection_init`. The connection owner serializes receive/send submission and closesocket under one lock. It permits one receive and one serialized send chain, owns a 16 KiB receive buffer and a copied send buffer capped at 1 MiB, and retains final results until explicit release. Its generation and outstanding-operation/result counters prevent stale completion publication and premature destruction. The loopback test drives WSARecv/WSASend through this owner rather than using an untracked WSARecv probe.
+
+
+## Additional completed-before-close regression
+
+A further 16-iteration loopback test dequeues one successful RECEIVE and one successful SEND completion before calling close, then retires both afterward. It verifies that close does not rewrite already-dequeued success results, that active operation/result references block destruction, and that final release permits exactly-once destruction. This complements the pending-operation cancellation test; it does not simulate freeing/reusing OVERLAPPED storage, exhaust all scheduler interleavings, or verify global network shutdown drain.

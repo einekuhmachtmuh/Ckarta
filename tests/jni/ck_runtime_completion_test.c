@@ -110,9 +110,41 @@ int main(void)
 	init_running_request(&requests[2], 103);
 
 	memset(&completion, 0, sizeof(completion));
-	completion.request_id = 101;
-	completion.owner_token = requests[0].descriptor.owner_token;
+	completion.request_id = requests[0].descriptor.request_id;
+	completion.owner_token = requests[0].descriptor.owner_token + 1U;
 	completion.lifetime_token = requests[0].descriptor.lifetime_token;
+	completion.cycle_id = 1;
+	completion.status = 0;
+	assert(ck_completion_queue_push(&runtime.completion_queue,
+			&completion) == 0);
+	assert(ck_runtime_poll_completion(&runtime, requests, 3) == -3);
+	assert(ck_request_state(&requests[0]) == CK_REQUEST_RUNNING);
+	assert(runtime.shutdown_requested == 0);
+
+	completion.owner_token = requests[0].descriptor.owner_token;
+	completion.lifetime_token = requests[0].descriptor.lifetime_token + 1U;
+	assert(ck_completion_queue_push(&runtime.completion_queue,
+			&completion) == 0);
+	assert(ck_runtime_poll_completion(&runtime, requests, 3) == -3);
+	assert(ck_request_state(&requests[0]) == CK_REQUEST_RUNNING);
+	assert(runtime.shutdown_requested == 0);
+
+	completion.lifetime_token = requests[0].descriptor.lifetime_token;
+	completion.request_id++;
+	assert(ck_completion_queue_push(&runtime.completion_queue,
+			&completion) == 0);
+	assert(ck_runtime_poll_completion(&runtime, requests, 3) == -3);
+	assert(ck_request_state(&requests[0]) == CK_REQUEST_RUNNING);
+	assert(runtime.shutdown_requested == 0);
+
+	completion.request_id = requests[0].descriptor.request_id;
+	completion.cycle_id++;
+	assert(ck_completion_queue_push(&runtime.completion_queue,
+			&completion) == 0);
+	assert(ck_runtime_poll_completion(&runtime, requests, 3) == -3);
+	assert(ck_request_state(&requests[0]) == CK_REQUEST_RUNNING);
+	assert(runtime.shutdown_requested == 0);
+
 	completion.cycle_id = 1;
 	completion.status = -1;
 	assert(ck_completion_queue_push(&runtime.completion_queue,

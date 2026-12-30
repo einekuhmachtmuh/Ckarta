@@ -855,7 +855,20 @@ int ck_runtime_shutdown(ck_runtime_t *runtime)
 	if (wait_result != WAIT_OBJECT_0)
 	{
 		wait_error = GetLastError();
-		return -(int)(wait_error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : wait_error);
+		if (wait_error == ERROR_SUCCESS)
+		{
+			wait_error = ERROR_GEN_FAILURE;
+		}
+		fprintf(stderr,
+				"CKARTA_SHUTDOWN_JOIN_ERROR wait=%lu os_error=%lu\\n",
+				(unsigned long)wait_result, (unsigned long)wait_error);
+		EnterCriticalSection(&runtime->lock);
+		if (runtime->shutdown_status == 0)
+		{
+			runtime->shutdown_status = -(int)wait_error;
+		}
+		LeaveCriticalSection(&runtime->lock);
+		return -(int)wait_error;
 	}
 	(void)CloseHandle(thread);
 

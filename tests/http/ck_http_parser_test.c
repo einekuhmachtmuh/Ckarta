@@ -289,6 +289,7 @@ static void test_request_target_form_rules(void)
 	expect_bad("GET * HTTP/1.1\r\nHost: x\r\n\r\n");
 	expect_bad("CONNECT / HTTP/1.1\r\nHost: x\r\n\r\n");
 	expect_bad("CONNECT example.test: HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("CONNECT example.test:65536 HTTP/1.1\r\nHost: x\r\n\r\n");
 	expect_bad("GET /bad[segment] HTTP/1.1\r\nHost: x\r\n\r\n");
 	assert(parse_one(options_asterisk, sizeof(options_asterisk) - 1,
 			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);

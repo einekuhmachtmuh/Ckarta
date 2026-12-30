@@ -73,6 +73,8 @@ int main(void)
 
 	runtime.vm = (JavaVM *)(uintptr_t)1U;
 	runtime.shutdown_complete = 1;
+	assert(ck_runtime_init(&runtime, "must-not-reinitialize")
+			== -ERROR_INVALID_PARAMETER);
 	ck_runtime_destroy(&runtime);
 	assert(runtime.sync_initialized == 1);
 	assert(runtime.completion_queue_initialized == 1);

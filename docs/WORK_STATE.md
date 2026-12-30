@@ -56,7 +56,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 ## 6. Explicitly pending
 
 - Production IOCP worker pool/sharding, multi-connection dispatch, global network completion drain, and integration with process/JVM shutdown.
-- Broader closesocket-vs-success races across repeated/multiple operations、late completion/stale-generation tests, multi-connection peer disconnect and global network shutdown drain remain pending. One same-connection simultaneous receive/send cancellation case passed run 1061; one abortive peer-reset case passed run 1076.
+- Broader closesocket-vs-success races across repeated/multiple operations, multi-connection peer disconnect and global network shutdown drain remain pending. The new single stale-generation completion regression is awaiting the exact current Windows CI result. One same-connection simultaneous receive/send cancellation case passed run 1061; one abortive peer-reset case passed run 1076.
 - Standalone network connection owner validates completion key and connection generation, but request/owner/lifetime tokens are not yet integrated into network completions; production dispatch must validate cross-layer identities.
 - Protocol upgrade and TLS are not implemented; their state/identity rules are recorded as preconditions in cancellation/security documents.
 - IPv6/dual-stack listener policy; the current standalone AcceptEx slice is IPv4-only.
@@ -95,13 +95,13 @@ GitHub Actions run 1076 (ID `52661807794`) passed the peer-reset regression. Run
 
 ## 9. Next gates
 
-1. Expand standalone connection-owner tests for repeated/multiple pending operations, additional close-vs-success schedules, stale-generation rejection, multi-connection peer disconnect and exact-once retirement under concurrency. The bootstrap/dispatch join-failure tests and partial-JVM-teardown model are verified in run 1158.
-2. Expand standalone connection-owner coverage for repeated/multiple pending operations, additional close-vs-success schedules, stale-generation rejection, multi-connection peer disconnect and exact-once retirement under concurrency.
-3. Integrate request/owner/lifetime identity tokens into production network completion handling.
+1. Verify the newly added stale-generation completion regression on the exact current Windows UCRT64 HEAD. It deliberately advances the live connection generation before retiring one dequeued receive completion and expects `ERROR_INVALID_DATA`, slot retirement and exactly-once result release; do not count it as passing until its run completes.
+2. Expand standalone connection-owner tests for repeated/multiple pending operations, additional close-vs-success schedules, multi-connection peer disconnect and exact-once retirement under concurrency. The bootstrap/dispatch join-failure tests and partial-JVM-teardown model are verified in run 1158.
+3. Integrate request/owner/lifetime identity tokens into production network completion handling; the standalone owner currently checks only its completion key and connection generation.
 4. Integrate completed Winsock receive spans with HTTP parser/input state and response output cursors; test framing, pipelining, backpressure, response status and close behavior.
 5. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
-6. Implement the TLS listener/handshake/data path using the selected OpenSSL shared DLLs, default-on configuration, certificate/key loading, SNI/Host/client-certificate binding and TLS regression suite. The current build only prepares conditional DLL deployment; no TLS engine is implemented.
-7. Implement Servlet routing/security constraints and run the Servlet 6.1 TCK. Fuzzing, sanitizer profile, isolated-PATH/clean-machine deployment and reproducible Windows benchmarks remain separate verification gates.
+6. Implement the TLS listener/handshake/data path using the selected OpenSSL shared DLLs, default-on configuration, certificate/key loading, SNI/Host/client-certificate binding and TLS regression suite. The debug import probe verifies app-local DLL deployment; no production TLS engine is implemented.
+7. Implement Servlet routing/security constraints and run the Servlet 6.1 TCK. Fuzzing, sanitizer profile, clean-machine deployment and reproducible Windows benchmarks remain separate verification gates.
 
 ## 10. HTTP/1.1 parser hardening — core verified; integration follow-ups pending
 
@@ -149,4 +149,4 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - This branch still contains no TLS implementation, production listener, TLS handshake, certificate lifecycle, SNI/Host binding or TLS-to-HTTP stream integration. OpenSSL DLL staging is a build rule, not evidence of functional TLS. The dedicated dynamic-import probe and app-local loading/PE-closure verification passed Windows UCRT64 run 1158.
 - The repository has no `build.h`. Runtime DLL copying belongs to the canonical build implementation `scripts/build.sh`, not a C header; `docs/BUILD_SYSTEM.md` owns the exact behavior.
 - Additional JNI test coverage now injects failures at the separate bootstrap-init and dispatch-worker wait sites. The partial teardown mock records stopped admission, started executor shutdown, one released internal resource and a still-active native publisher after `JNI_ERR`; that runtime and callback binding remain pinned. A separate mock VM validates the successful `JNI_OK` path. This remains a deterministic model and cannot reproduce internal HotSpot teardown races.
-- The bootstrap/dispatch join-failure tests, partial-JVM-teardown model, OpenSSL import probe, app-local pair staging, recursive import-closure audit and System32-only child PATH launch were verified by Windows UCRT64 Actions run 1158. The final branch HEAD is three documentation-only commits beyond that tested code/build/test commit; no source/build/test files changed afterward.
+- The bootstrap/dispatch join-failure tests, partial-JVM-teardown model, OpenSSL import probe, app-local pair staging, recursive import-closure audit and System32-only child PATH launch were verified by Windows UCRT64 Actions run 1158. A subsequent test-only stale-generation regression was added to `tests/net/ck_iocp_listener_test.c`; its exact-head Windows UCRT64 run is pending. The other post-1158 changes to README, reference sources, working tree, work state and handoff report are documentation-only.

@@ -230,6 +230,11 @@ if [[ "$MODE" == "debug" ]]; then
   stage_openssl_runtime "$OPENSSL_PROBE" "0"
   bash "$ROOT/scripts/audit_pe_dependencies.sh" \
     "$OPENSSL_PROBE" "$JAVA_HOME_UNIX/bin/server/jvm.dll"
+  WINDOWS_ROOT="${WINDIR:-${SystemRoot:-${SYSTEMROOT:-}}}"
+  [[ -n "$WINDOWS_ROOT" ]] || fail "WINDIR/SystemRoot is required for the OpenSSL load probe"
+  SYSTEM32_UNIX="$(cygpath -au "$WINDOWS_ROOT")/System32"
+  PATH="$SYSTEM32_UNIX" "$OPENSSL_PROBE"
+  printf 'CKARTA_OPENSSL_APP_LOCAL_LOAD_OK image=%s path_scope=System32\n' "$OPENSSL_PROBE"
 
   compile_test config-load tests/config_load_test.c c/config/ck_config.c
   compile_test error tests/error/ck_error_test.c c/error/ck_error.c

@@ -68,6 +68,7 @@ enum ck_runtime_test_wait_site
 
 void ck_runtime_test_fail_next_wait(enum ck_runtime_test_wait_site site,
 		DWORD error);
+HANDLE ck_runtime_test_take_failed_wait_handle(void);
 jint ck_runtime_test_destroy_jvm(ck_runtime_t *runtime);
 int ck_runtime_test_bind_completion_queue(ck_completion_queue_t *queue);
 void ck_runtime_test_unbind_completion_queue(ck_completion_queue_t *queue);

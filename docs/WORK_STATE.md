@@ -29,7 +29,7 @@
 - Queue close packet 不會被計為 data record；wait API 只回報 data packet count。
 - JNI `dispatchAsync` descriptor 與 Java method 的三個 long + 兩個 ByteBuffer 參數一致。
 - HTTP parser、chunked framing、input/body FIFO、response transaction/header serialization 保留為 transport-independent components。
-- HTTP/1.1 parser hardening 已新增：field-value control/octet gate、exact-SP request-line parsing、ASCII URI-target validation、唯一 Host 與 IP-literal validation、嚴格 Content-Length/Transfer-Encoding list、CL+TE 拒絕、chunk-extension grammar、嚴格 chunk CRLF/trailer checks；input layer 保留 414/501 結果。後續 review 另補上 null zero-length body feed 的安全處理，以及 chunked decoder 的 terminal failure state；這些 follow-up 的 exact-HEAD Windows CI 尚待完成。
+- HTTP/1.1 parser hardening 已新增：field-value control/octet gate、exact-SP request-line parsing、ASCII URI-target validation、唯一 Host 與 IP-literal validation、嚴格 Content-Length/Transfer-Encoding list、CL+TE 拒絕、chunk-extension grammar、嚴格 chunk CRLF/trailer checks；input layer 保留 414/501 結果。後續 review 另補上 null zero-length body feed 的安全處理、chunked decoder 的 terminal failure state，以及只有 message_complete 才能進入 next request 的 input reset guard；最新 guard 的 exact-HEAD Windows CI 尚待完成。
 
 ## 4. Removed/retired Linux transport
 
@@ -43,7 +43,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Request lifecycle；request error/terminal races（Win32 threads）。
 - Completion queue concurrent producer/capacity/blocked producer wakeup/close。
 - HTTP parser/chunked/input/request-body/response serialization。
-- 新增 HTTP parser security regressions：NUL/CTL/bare CR/LF/DEL、Host 缺失/重複/格式、request-line SP/HTAB/backslash/%-escape、CL 空值/逗號/overflow、TE list/duplicate chunked/non-final chunked/CL+TE、414/501 propagation、chunk extension 與 data/trailer CRLF。Follow-up tests cover terminal chunked failure reuse and `(NULL, 0)` body feeds for both Content-Length and chunked framing.
+- 新增 HTTP parser security regressions：NUL/CTL/bare CR/LF/DEL、Host 缺失/重複/格式、request-line SP/HTAB/backslash/%-escape、CL 空值/逗號/overflow、TE list/duplicate chunked/non-final chunked/CL+TE、414/501 propagation、chunk extension 與 data/trailer CRLF。Follow-up tests cover terminal chunked failure reuse, `(NULL, 0)` body feeds for both Content-Length and chunked framing, and rejection of next-request reuse after malformed chunked framing.
 - Winsock IOCP listener/connection loopback test：AcceptEx、accepted socket context/association、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、submit disposition (`PENDING` vs immediate success)、pending WSARecv cancellation、raw Win32 completion status + `cancelled_by_close` classification、operation/result busy guards、listener close with pending accept；GitHub Actions run 980 passed environment verification、debug build/tests、release build 與 clean。
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
 - Java `NativeRequest` metadata layout/range validation and read-only buffer views。
@@ -96,5 +96,6 @@ Run 976–979 的失敗原因與更正軌跡見上文及 `docs/WORK_LOG.md`。Ru
 - The input layer carries 414/501 enum outcomes, but actual HTTP response serialization and close behavior are not integrated into the production Winsock path.
 - Core parser/chunked/input commit `9f2b4584b4aa68b449f287304dc5b08dac684ca7` passed Windows UCRT64 Actions run 986 (ID `52648898130`): environment verification, Build and test, Release build and Clean generated build all succeeded. Debug and release PE audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
 - Run 985 had failed because the chunked input test fixture omitted the now-required Host field; the fixture correction passed in run 986. Run 988 also passed all steps after temporary failure diagnostics were added; those diagnostics have since been removed.
-- Follow-up changes now make zero-length `(NULL, 0)` input safe, make chunked decoder errors terminal while preserving the failure result, and document borrowed body-span lifetime. These changes have not yet passed an exact-HEAD Windows UCRT64 workflow; acceptance remains pending.
+- Follow-up commit `5031d10f96a879a185870e7186c9aea72e3b5412` passed Windows UCRT64 Actions run 1003 (ID `52650530588`): environment verification, Build and test, Release build and Clean generated build all passed. It covers null zero-length body feeds, terminal chunked decoder failures and borrowed-span lifetime documentation.
+- A further input-layer guard now permits `ck_http_input_next_request` only after `message_complete`, with a regression proving malformed chunked framing cannot be reset and reused. The current exact HEAD is `9ce58c7b57de5b9d748b338e3ac2e6c22ebccb3c`; its Windows UCRT64 CI is pending and is the required acceptance gate.
 - Neither the core run nor the follow-up changes verify production HTTP response status serialization/connection-close behavior, because Winsock is not yet wired to the HTTP state machines.

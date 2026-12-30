@@ -114,6 +114,8 @@ static int valid_request_target(ck_http_span_t s)
 	return 1;
 }
 
+static int valid_request_target_form(ck_http_span_t method, ck_http_span_t target);
+
 static int parse_request_line(const char *buffer,size_t end,
 	ck_http_request_t *request,int *target_long)
 {
@@ -129,7 +131,9 @@ static int parse_request_line(const char *buffer,size_t end,
 	if(target_end==target_start||target_end==end)return 0;
 	if(target_end-target_start>CK_HTTP_MAX_TARGET_BYTES){*target_long=1;return 0;}
 	target.data=buffer+target_start;target.length=target_end-target_start;
-	if(!valid_request_target(target))return 0;
+	if(!valid_request_target(target)
+			||!valid_request_target_form(
+				(ck_http_span_t){buffer,method_end},target))return 0;
 	version_start=target_end+1;
 	if(version_start>=end||end-version_start!=sizeof("HTTP/1.1")-1
 			||memcmp(buffer+version_start,"HTTP/1.1",sizeof("HTTP/1.1")-1)!=0)return 0;
@@ -279,6 +283,79 @@ static int valid_host(ck_http_span_t s)
 		if(s.data[i]<'0'||s.data[i]>'9')return 0;
 	return 1;
 }
+static int span_equal_exact(ck_http_span_t span, const char *literal)
+{
+	size_t length = strlen(literal);
+	return span.length == length && memcmp(span.data, literal, length) == 0;
+}
+
+static int valid_connect_authority(ck_http_span_t target)
+{
+	ck_http_span_t host;
+	size_t port_start;
+
+	if (!target.length) return 0;
+	if (target.data[0] == '[')
+	{
+		size_t close = 1;
+		while (close < target.length && target.data[close] != ']') close++;
+		if (close == target.length || close + 1 >= target.length
+				|| target.data[close + 1] != ':') return 0;
+		host.data = target.data;
+		host.length = close + 1;
+		port_start = close + 2;
+	}
+	else
+	{
+		size_t colon = 0;
+		while (colon < target.length && target.data[colon] != ':') colon++;
+		if (colon == 0 || colon == target.length) return 0;
+		for (size_t i = colon + 1; i < target.length; i++)
+			if (target.data[i] == ':') return 0;
+		host.data = target.data;
+		host.length = colon;
+		port_start = colon + 1;
+	}
+	if (!valid_host(host) || port_start == target.length) return 0;
+	for (size_t i = port_start; i < target.length; i++)
+		if (target.data[i] < '0' || target.data[i] > '9') return 0;
+	return 1;
+}
+
+static int valid_absolute_uri_scheme(ck_http_span_t target)
+{
+	size_t position = 0;
+	unsigned char first;
+
+	if (!target.length) return 0;
+	first = (unsigned char)target.data[position++];
+	if (!((first >= 'A' && first <= 'Z')
+			|| (first >= 'a' && first <= 'z'))) return 0;
+	while (position < target.length && target.data[position] != ':')
+	{
+		unsigned char c = (unsigned char)target.data[position++];
+		if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+				|| (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'))
+			return 0;
+	}
+	return position < target.length;
+}
+
+static int valid_request_target_form(ck_http_span_t method, ck_http_span_t target)
+{
+	if (span_equal_exact(target, "*"))
+		return span_equal_exact(method, "OPTIONS");
+	if (span_equal_exact(method, "CONNECT"))
+		return valid_connect_authority(target);
+	if (target.length && target.data[0] == '/')
+	{
+		for (size_t i = 0; i < target.length; i++)
+			if (target.data[i] == '[' || target.data[i] == ']') return 0;
+		return 1;
+	}
+	return valid_absolute_uri_scheme(target);
+}
+
 static int parse_host_header(const ck_http_request_t *r)
 {
 	size_t count=0;

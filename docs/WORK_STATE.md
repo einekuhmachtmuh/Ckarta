@@ -170,7 +170,7 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 
 ## 14. IOCP worker-test link correction and concurrency-security review
 
-- Previous HEAD `5f90480c2f4ccddda346a221d944a5836966f663` failed Windows UCRT64 Actions run 1208 while linking `iocp-worker`. The test called five public `ck_net_connection_*` APIs implemented in `c/net/ck_iocp_connection.c`, but `scripts/build.sh` omitted that translation unit. PE import-closure and OpenSSL app-local probes passed before the linker error; native tests did not run after the failure.
+- Previous HEAD `5f90480c2f4ccddda346a221d944a5836966f663` failed Windows UCRT64 Actions run 1208 while linking `iocp-worker`. The test called five public `ck_net_connection_*` APIs implemented in `c/net/ck_iocp_connection.c`. That file was already present in the product PRODUCT_SOURCES; the defect was that the test's separate compile_test source list omitted it. PE import-closure and OpenSSL app-local probes passed before the linker error; native tests did not run after the failure.
 - Commit `9846f00b2c16d0bc11d6bd8c4d2e66811628871c` adds `c/net/ck_iocp_connection.c` to the test link inputs. No API, ABI, or implementation function changed. At the time this section was first recorded, Actions run 1209 was still in progress; its later complete success is recorded in section 15.
 - Added concurrency-security rules to `docs/rules/RUNTIME_ENGINEERING.md` and `docs/THREAD_MODEL.md`, with evidence and exact URLs in `docs/REFERENCE_SOURCES.md` and a security cross-reference in this file.
 - Reviewed Apache httpd CVE-2019-0217 (threaded `mod_auth_digest` identity race), Tomcat CVE-2024-50379/56337 (same-resource concurrent access and incomplete mitigation), and Tomcat CVE-2024-52317 (HTTP/2 request/response recycling mix-up). The repository's Tomcat 11.0.25 reference is newer than affected releases; Ckarta does not yet implement HTTP/2. No Ckarta exposure is inferred.
@@ -183,3 +183,9 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - The Debug log shows the full `make test` target completed with `CKARTA_BUILD_OK mode=debug`; the build script links `iocp-worker` and then executes `build/debug/tests/iocp-worker.exe` in that target. The same run completed the Release build and its PE audit with `CKARTA_BUILD_OK mode=release`.
 - The fix therefore has Windows UCRT64 CI evidence for both linking and executing the worker test, not only compiler success. The run does not establish production listener/worker dispatch or global network drain.
 - Documentation-only HEAD `102ba9eb8904efb63b1fd4ff47346befe2726278` triggered run 1210; its status is tracked separately and does not change the code/test revision verified by run 1209.
+
+## 16. Build-failure scope clarification and documentation CI
+
+- scripts/build.sh already listed c/net/ck_iocp_connection.c in the product PRODUCT_SOURCES array. The failure was confined to the separately enumerated compile_test iocp-worker inputs; adding the same translation unit there fixed the test executable's unresolved references.
+- Documentation run 1210 (ID 52683508079, HEAD 102ba9eb8904efb63b1fd4ff47346befe2726278) completed successfully. Runs 1211 (ID 52683937966), 1212 (ID 52684001763) and 1213 (ID 52684114604) were queued/in progress at the last check; their conclusions remain unverified here.
+- The source/build fix is verified by run 1209. Documentation-only commits do not substitute for source-level production integration or expand the worker test's coverage beyond its explicit two-worker loopback schedule.

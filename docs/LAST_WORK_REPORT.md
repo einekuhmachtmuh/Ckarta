@@ -12,7 +12,7 @@
 
 - Windows UCRT64 Actions run #1208 failed at the `iocp-worker` executable link inside `make test`.
 - `tests/net/ck_iocp_worker_test.c` calls `ck_net_connection_init`, `ck_net_connection_post_receive`, `ck_net_connection_post_send`, `ck_net_connection_close`, and `ck_net_connection_destroy`. These functions are declared in `c/net/ck_iocp_connection.h` and implemented in `c/net/ck_iocp_connection.c`.
-- The `iocp-worker` `compile_test` invocation in `scripts/build.sh` included `ck_iocp_listener.c` and `ck_iocp_worker.c` but omitted `ck_iocp_connection.c`. This missing translation unit explains every reported undefined reference. The listener source already supplies the runtime APIs needed by the connection owner; no additional source dependency was identified.
+- The product PRODUCT_SOURCES array already included c/net/ck_iocp_connection.c. The separate iocp-worker compile_test invocation in scripts/build.sh listed ck_iocp_listener.c and ck_iocp_worker.c but omitted ck_iocp_connection.c. Because each test executable has its own explicit source list, the product source array did not satisfy this test's linker inputs. This precisely explains all five undefined references. The listener source supplies the runtime APIs needed by the connection owner; no additional source dependency was identified.
 - Commit [`9846f00b2c16d0bc11d6bd8c4d2e66811628871c`](https://github.com/einekuhmachtmuh/Ckarta/commit/9846f00b2c16d0bc11d6bd8c4d2e66811628871c) adds only that required source to the worker-test link input. No API, ABI, declaration, definition or product behavior changed.
 - Original failure: [Actions run #1208](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52680561241). The PE import-closure and OpenSSL app-local probe passed before the linker error; native tests did not run after failure.
 - Fixed build/test verification: [Actions run #1209](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52682938648), exact source/test HEAD `9846f00b...`. Environment verification, Debug Build and test, Release build, Clean and all post-job cleanup passed. The Debug `make test` target runs `build/debug/tests/iocp-worker.exe`, so the repaired test was executed. Release PE audits also passed.
@@ -41,7 +41,7 @@ The low-level `c/net/ck_iocp_worker.[ch]` implementation exists and is included 
 ## 5. Current verification limits
 
 - Run #1209 is the completed Windows UCRT64 evidence for the code correction and worker test.
-- Documentation-only commit `102ba9eb8904efb63b1fd4ff47346befe2726278` triggered Actions run #1210; its run status must be checked live before handoff.
+- Documentation-only commit `102ba9eb8904efb63b1fd4ff47346befe2726278` triggered Actions run #1210, which completed successfully through all workflow steps. Later documentation-only status-reconciliation commits triggered runs #1211, #1212 and #1213; these were active/queued at the most recent check and must be checked live before handoff. They do not change the source/test revision verified by run #1209.
 - This editing environment cannot execute MSYS2 UCRT64, Windows PE loading or PowerShell. No local Windows build is claimed.
 - PowerShell isolated-PATH runtime validation and independent clean-Windows-machine deployment validation remain outstanding.
 - A finite worker loopback test validates its tested schedules, not all scheduler interleavings or production load.

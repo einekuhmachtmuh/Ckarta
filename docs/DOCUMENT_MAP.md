@@ -119,6 +119,8 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 | Source comparison/upstream implementation | REFERENCE_SOURCES, FUNCTION_TRACE, HOT_PATH_REVIEW, relevant upstream source pinned to its actual commit |
 | JNI/thread performance | JNI_COST_MODEL, OPENJDK_21U_SOURCE_AUDIT, THREAD_BENCHMARK_PLAN |
 | Security change | SECURITY_BASELINE, HTTP_FRAMING_POLICY, relevant parser/connection contracts, security tests |
+| TLS product contract / data-plane architecture | PROJECT_CONTRACTS, ARCHITECTURE, DESIGN_DECISIONS, SECURITY_BASELINE |
+| OpenSSL linking, DLL staging, PE dependency closure, and packaging | BUILD_SYSTEM, PROJECT_CONTRACTS, REFERENCE_SOURCES |
 | Markdown documents, tables, code fences, links, or LaTeX expressions | MARKDOWN_LATEX_RULES.txt and the affected canonical owner |
 | C/Java identifiers, source/test file names, packages, or JNI-bound names | NAMING_CONVENTIONS.txt, JNI_ABI.md, and all affected declarations/callers |
 | Code/document simplification | WORKING_RULES, docs/rules/DOCUMENT_CONTROL.md, CODE_SIMPLICITY_AND_PERFORMANCE.md |

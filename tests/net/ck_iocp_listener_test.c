@@ -1,6 +1,7 @@
 #include "../../c/net/ck_iocp_connection.h"
 
 #include <assert.h>
+#include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,6 +36,198 @@ static void wait_for_accept(ck_net_runtime_t *runtime,
 	assert(ck_net_accept_retire(operation, completion.error,
 			accepted_socket) == 0);
 	assert(*accepted_socket != INVALID_SOCKET);
+}
+
+typedef enum ck_net_test_race_action
+{
+	CK_NET_TEST_RACE_POST_RECEIVE = 1,
+	CK_NET_TEST_RACE_POST_SEND = 2,
+	CK_NET_TEST_RACE_CLOSE = 3
+} ck_net_test_race_action_t;
+
+typedef struct ck_net_test_race_worker
+{
+	HANDLE start_event;
+	ck_net_connection_t *connection;
+	ck_net_test_race_action_t action;
+	char send_byte;
+	DWORD wait_result;
+	int result;
+} ck_net_test_race_worker_t;
+
+static unsigned __stdcall run_connection_race_worker(void *argument)
+{
+	ck_net_test_race_worker_t *worker =
+			(ck_net_test_race_worker_t *)argument;
+
+	worker->wait_result = WaitForSingleObject(worker->start_event, 5000);
+	if (worker->wait_result != WAIT_OBJECT_0)
+	{
+		return 1;
+	}
+
+	switch (worker->action)
+	{
+		case CK_NET_TEST_RACE_POST_RECEIVE:
+			worker->result = ck_net_connection_post_receive(
+					worker->connection);
+			break;
+		case CK_NET_TEST_RACE_POST_SEND:
+			worker->result = ck_net_connection_post_send(
+					worker->connection, &worker->send_byte, 1);
+			break;
+		case CK_NET_TEST_RACE_CLOSE:
+			worker->result = ck_net_connection_close(worker->connection);
+			break;
+		default:
+			worker->result = -ERROR_INVALID_PARAMETER;
+			return 1;
+	}
+	return 0;
+}
+
+static void test_connection_close_submit_race(ck_net_runtime_t *runtime,
+	ck_net_listener_t *listener, const SOCKADDR_IN *local_address)
+{
+	static const ck_net_test_race_action_t actions[4] =
+	{
+		CK_NET_TEST_RACE_POST_RECEIVE,
+		CK_NET_TEST_RACE_POST_SEND,
+		CK_NET_TEST_RACE_CLOSE,
+		CK_NET_TEST_RACE_CLOSE
+	};
+	unsigned int iteration;
+
+	for (iteration = 0; iteration < 16U; iteration++)
+	{
+		ck_net_connection_t connection;
+		ck_net_test_race_worker_t workers[4];
+		HANDLE thread_handles[4];
+		HANDLE start_event;
+		SOCKET client_socket = INVALID_SOCKET;
+		SOCKET accepted_socket = INVALID_SOCKET;
+		SOCKET unclosed_accept_socket = INVALID_SOCKET;
+		ck_net_iocp_completion_t completion;
+		ck_net_io_result_t io_result;
+		ck_net_operation_kind_t kind;
+		unsigned int i;
+		int receive_accepted;
+		int send_accepted;
+		int receive_retired = 0;
+		int send_retired = 0;
+		int completion_count = 0;
+
+		memset(&connection, 0, sizeof(connection));
+		memset(workers, 0, sizeof(workers));
+		memset(thread_handles, 0, sizeof(thread_handles));
+
+		assert(ck_net_listener_post_accept(listener,
+				&unclosed_accept_socket) == 0);
+		assert(unclosed_accept_socket == INVALID_SOCKET);
+		client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+				NULL, 0, WSA_FLAG_OVERLAPPED);
+		assert(client_socket != INVALID_SOCKET);
+		assert(connect(client_socket, (const SOCKADDR *)local_address,
+				(int)sizeof(*local_address)) == 0);
+		wait_for_accept(runtime, listener, &accepted_socket);
+		assert(ck_net_connection_init(runtime, &connection,
+				accepted_socket) == 0);
+		accepted_socket = INVALID_SOCKET;
+
+		start_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+		assert(start_event != NULL);
+		for (i = 0; i < 4U; i++)
+		{
+			uintptr_t thread_handle;
+
+			workers[i].start_event = start_event;
+			workers[i].connection = &connection;
+			workers[i].action = actions[i];
+			workers[i].send_byte = 'R';
+			workers[i].wait_result = WAIT_FAILED;
+			workers[i].result = -ERROR_GEN_FAILURE;
+			thread_handle = _beginthreadex(NULL, 0,
+					run_connection_race_worker, &workers[i], 0, NULL);
+			assert(thread_handle != 0);
+			thread_handles[i] = (HANDLE)thread_handle;
+		}
+
+		assert(SetEvent(start_event));
+		assert(WaitForMultipleObjects(4, thread_handles, TRUE, 5000)
+				== WAIT_OBJECT_0);
+		for (i = 0; i < 4U; i++)
+		{
+			assert(workers[i].wait_result == WAIT_OBJECT_0);
+			assert(CloseHandle(thread_handles[i]));
+		}
+		assert(CloseHandle(start_event));
+
+		assert(workers[2].result == 0);
+		assert(workers[3].result == 0);
+		receive_accepted = workers[0].result >= 0;
+		send_accepted = workers[1].result >= 0;
+		assert(receive_accepted
+				|| workers[0].result == -WSAESHUTDOWN);
+		assert(send_accepted
+				|| workers[1].result == -WSAESHUTDOWN);
+		assert(ck_net_connection_post_receive(&connection)
+				== -WSAESHUTDOWN);
+		assert(ck_net_connection_post_send(&connection,
+				&workers[1].send_byte, 1) == -WSAESHUTDOWN);
+		assert(connection.closing);
+		assert(connection.socket == INVALID_SOCKET);
+
+		completion_count = receive_accepted + send_accepted;
+		for (i = 0; i < (unsigned int)completion_count; i++)
+		{
+			assert(ck_net_iocp_wait(runtime, 5000, &completion) == 1);
+			assert(completion.completion_key == (ULONG_PTR)runtime);
+			assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+			assert(kind == CK_NET_OPERATION_RECEIVE
+					|| kind == CK_NET_OPERATION_SEND);
+			assert(ck_net_connection_retire(&completion, &io_result) == 1);
+			assert(io_result.kind == kind);
+			if (kind == CK_NET_OPERATION_RECEIVE)
+			{
+				assert(receive_accepted);
+				assert(!receive_retired);
+				assert(io_result.cancelled_by_close);
+				assert(io_result.error == ERROR_OPERATION_ABORTED
+						|| io_result.error == ERROR_CONNECTION_ABORTED);
+				receive_retired = 1;
+			}
+			else
+			{
+				assert(send_accepted);
+				assert(!send_retired);
+				if (io_result.cancelled_by_close)
+				{
+					assert(io_result.error == ERROR_OPERATION_ABORTED
+							|| io_result.error == ERROR_CONNECTION_ABORTED);
+				}
+				else
+				{
+					assert(io_result.error == ERROR_SUCCESS);
+					assert(io_result.bytes_transferred == 1);
+				}
+				send_retired = 1;
+			}
+			ck_net_io_result_release(&io_result);
+		}
+
+		assert(receive_retired == receive_accepted);
+		assert(send_retired == send_accepted);
+		assert(ck_net_iocp_wait(runtime, 0, &completion) == 0);
+		assert(InterlockedCompareExchange(
+				&connection.outstanding_operations, 0, 0) == 0);
+		assert(InterlockedCompareExchange(&connection.active_results,
+				0, 0) == 0);
+		assert(InterlockedCompareExchange(
+				&runtime->outstanding_operations, 0, 0) == 0);
+		assert(ck_net_connection_close(&connection) == 0);
+		assert(ck_net_connection_destroy(&connection) == 0);
+		close_client(&client_socket);
+	}
 }
 
 int main(void)
@@ -376,6 +569,9 @@ int main(void)
 	}
 	assert(InterlockedCompareExchange(&runtime.active_connections, 0, 0)
 			== 0);
+
+	/* Race both submit directions against duplicate concurrent closes. */
+	test_connection_close_submit_race(&runtime, &listener, &local_address);
 
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
 	cancel_client = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,

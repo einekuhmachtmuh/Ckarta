@@ -65,7 +65,27 @@ https://docs.oracle.com/javase/specs/jvms/se21/html/
 JNI Specification 21:
 https://docs.oracle.com/en/java/javase/21/docs/specs/jni/
 
-## 4. Jakarta Servlet 6.1
+## 4. HTTP normative specifications
+
+### RFC 9112 — HTTP/1.1
+
+Authors/editors: R. Fielding, M. Nottingham, and J. Reschke. IETF Standards Track, June 2022.
+
+Official RFC:
+https://www.rfc-editor.org/rfc/rfc9112.html
+
+Ckarta HTTP request-line, message parsing, connection management, field syntax, transfer coding and message framing must be checked against this specification. The project-specific stricter framing choices are recorded in `docs/HTTP_FRAMING_POLICY.md`.
+
+### RFC 9110 — HTTP Semantics
+
+Authors/editors: R. Fielding, M. Nottingham, and J. Reschke. IETF Standards Track, June 2022.
+
+Official RFC:
+https://www.rfc-editor.org/rfc/rfc9110.html
+
+Use for method semantics shared across HTTP versions, including CONNECT's requirement for a non-empty, valid destination port (Section 9.3.6).
+
+## 5. Jakarta Servlet 6.1
 
 Jakarta Servlet 6.1 是 Ckarta 的 compatibility target。官方頁面列出 Servlet 6.1 的 minimum Java SE version 為 17，並提供 specification、API、TCK 與 6.1.0 API artifact。
 
@@ -78,7 +98,7 @@ https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.pdf
 Javadocs:
 https://jakarta.ee/specifications/servlet/6.1/apidocs/
 
-## 5. 固定 reference implementations
+## 6. 固定 reference implementations
 
 ### Nginx
 
@@ -128,7 +148,7 @@ https://httpd.apache.org/download
 
 Apache httpd 2.4.68 目前作為外部固定研究來源，不加入 `third_party` submodule。
 
-## 6. Java Servlet API dependency
+## 7. Java Servlet API dependency
 
 Jakarta Servlet API：6.1.0
 Maven coordinates：`jakarta.servlet:jakarta.servlet-api:6.1.0`
@@ -139,7 +159,7 @@ https://central.sonatype.com/artifact/jakarta.servlet/jakarta.servlet-api/6.1.0
 
 Ckarta 目前只使用 API artifact 作為 compile/test boundary，不把它視為 Servlet implementation。版本固定與 checksum verification 由 build system 管理；下載失敗不得以未驗證 artifact 替代。
 
-## 7. Linux io_uring
+## 8. Linux io_uring
 
 Official API / UAPI references：
 https://man7.org/linux/man-pages/man7/io_uring.7.html
@@ -162,7 +182,7 @@ https://arxiv.org/abs/2411.16254
 
 io_uring academic evidence is architecture/performance context only; Ckarta performance claims require Ckarta-versioned benchmark evidence.
 
-## 8. Event-driven concurrency evidence
+## 9. Event-driven concurrency evidence
 
 Matt Welsh, David Culler, Eric Brewer, "SEDA: An Architecture for Well-Conditioned, Scalable Internet Services", ACM SIGOPS Operating Systems Review 35(5), 230–243 (2001), DOI 10.1145/502059.502057.
 https://doi.org/10.1145/502059.502057
@@ -172,7 +192,7 @@ SEDA is research evidence for explicit stage boundaries, queues and overload man
 Nickolai Zeldovich, Alexander Yip, Frank Dabek, Robert T. Morris, David Mazières, Frans Kaashoek, "Multiprocessor Support for Event-Driven Programs", USENIX Annual Technical Conference (2003), pp. 239–252.
 https://www.usenix.org/conference/2003-usenix-annual-technical-conference/multiprocessor-support-event-driven-programs
 
-## 9. Research and reproducibility policy
+## 10. Research and reproducibility policy
 
 Research、benchmark 與 compatibility evidence 應記錄至少：
 
@@ -187,7 +207,7 @@ Research、benchmark 與 compatibility evidence 應記錄至少：
 
 不得使用未固定 upstream branch 作為正式 benchmark 基線。引用 upstream source 必須指出用途與 revision，不得以一行相似程式碼直接推導 semantic equivalence。
 
-## 10. Third-party source modification
+## 11. Third-party source modification
 
 `third_party/nginx` 與 `third_party/tomcat` 預設唯讀。若日後確實需要 patch upstream source，必須記錄原因、upstream revision、可重現 patch、license/copyright impact 與驗證測試。
 

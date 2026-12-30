@@ -23,7 +23,8 @@
 
 ## Verification boundary
 
-- Source/header/test/doc diff and readback: PENDING until commit.
-- Exact-commit Windows UCRT64 Actions: PENDING.
+- The first source/test attempt `bbcc076edc1cdcf2597630f99b145f247a5c27b1` failed Debug tests in Actions run #1296 / ID `52791687718`: the test closed a client `SOCKET` after `ck_net_runtime_destroy()` had called `WSACleanup()`. The correction moves both test client closes before runtime teardown; the failed run is not counted as successful verification.
+- Source/header/test/doc diff and readback for the correction: PENDING until commit.
+- Exact-commit Windows UCRT64 Actions for the corrected HEAD: PENDING.
 - No local MSYS2 UCRT64 build/test, sanitizer or fuzz run was performed in this environment.
 - Even a passing loopback test verifies the specific consumer schedules only. It does not establish process-wide global network drain, production `main()` startup, all-owner teardown, TLS, Servlet dispatch or process/JVM shutdown ordering.

@@ -305,6 +305,8 @@ static void ck_net_consumer_http_ingress_and_cancel(void)
 	assert(WaitForSingleObject(waiter.done_event, 5000) == WAIT_OBJECT_0);
 	assert(waiter.wait_result == 1);
 	ck_net_consumer_drain_until_idle(&consumer);
+	assert(closesocket(client) == 0);
+	client = INVALID_SOCKET;
 
 	ck_net_consumer_stop_runtime(&runtime, &registry, &listener, &consumer,
 			&workers, &dispatch, 1);
@@ -312,8 +314,6 @@ static void ck_net_consumer_http_ingress_and_cancel(void)
 	assert(CloseHandle(waiter_thread));
 	assert(CloseHandle(waiter.entered_event));
 	assert(CloseHandle(waiter.done_event));
-	assert(closesocket(client) == 0);
-	client = INVALID_SOCKET;
 	puts("CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK");
 	puts("CKARTA_IOCP_CONNECTION_CONSUMER_HTTP_INGRESS_CANCEL_OK");
 }
@@ -458,9 +458,10 @@ static void ck_net_consumer_drain_waits_for_body_ack(void)
 	assert(ck_net_iocp_connection_consumer_ack_body(&consumer, &handle) == 0);
 
 	ck_net_consumer_drain_until_idle(&consumer);
+	assert(closesocket(client) == 0);
+	client = INVALID_SOCKET;
 	ck_net_consumer_stop_runtime(&runtime, &registry, &listener, &consumer,
 			&workers, &dispatch, 1);
-	assert(closesocket(client) == 0);
 	puts("CKARTA_IOCP_CONNECTION_CONSUMER_DRAIN_BODY_ACK_OK");
 }
 

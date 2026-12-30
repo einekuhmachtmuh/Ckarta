@@ -24,7 +24,7 @@ struct ck_runtime
 	HANDLE bootstrap_thread;
 	CRITICAL_SECTION lock;
 	CONDITION_VARIABLE condition;
-	/* Borrowed; must remain valid until ck_runtime_shutdown() completes. */
+	/* Borrowed; must remain valid until the bootstrap thread has exited. */
 	const char *class_path;
 	int bootstrap_done;
 	int bootstrap_status;
@@ -40,6 +40,10 @@ struct ck_runtime
 typedef struct ck_runtime ck_runtime_t;
 
 int ck_runtime_init(ck_runtime_t *runtime, const char *class_path);
+/*
+ * The runtime, request objects, and any borrowed body buffers must outlive
+ * the submission thread. If its join fails, retain them until process exit.
+ */
 int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime, ck_request_t *requests,
 		size_t request_count);
 int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,

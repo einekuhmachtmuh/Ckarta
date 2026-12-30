@@ -271,6 +271,13 @@ static void test_transfer_encoding_list_validation(void)
 		assert(parse_one(unsupported,sizeof(unsupported)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_NOT_IMPLEMENTED);
 	}
 }
+static void test_http_0_9_is_unsupported(void)
+{
+	/* HTTP/0.9 request lines have no version token and never enter dispatch. */
+	expect_bad("GET /legacy\r\n\r\n");
+	expect_bad("HEAD /legacy\r\n\r\n");
+}
+
 static void test_request_target_form_rules(void)
 {
 	ck_http_parser_t parser;
@@ -317,6 +324,7 @@ int main(void)
 	test_request_line_separator_and_target_validation();
 	test_content_length_empty_trailing_and_overflow();
 	test_transfer_encoding_list_validation();
+	test_http_0_9_is_unsupported();
 	test_request_target_form_rules();
 	return 0;
 }

@@ -18,11 +18,11 @@
 - Windows JDK JNI include path 使用 `include` + `include/win32`；不得使用 `include/linux`。
 - Windows Actions workflow 使用 Windows 2022、MSYS2 UCRT64、Windows JDK 21，僅觸發 UCRT64-dev。
 - Build target 是 JNI/software-completion smoke + transport-independent HTTP core，不是完整 Web server。
-- Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags。Debug/release PE audit 均驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）；run 1059/1061 通過。Release 另有 isolated-PATH PowerShell runtime probe。
+- Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags。Debug/release PE audit 均驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）；run 1059/1061/1076/1077/1078 通過。Release 另有 isolated-PATH PowerShell runtime probe。
 
 ## 3. Implemented source slices
 
-- JNI runtime 使用 `_beginthreadex`、Win32 thread handles、CRITICAL_SECTION/CONDITION_VARIABLE。Java completion callback 不再接收 native queue pointer；C 端以 process-singleton SRWLOCK binding 解析 bounded queue，且只有 DestroyJavaVM 成功後才 unbind。若 JVM destruction 失敗，closed queue/JVM module 會保留，destroy path fail-closed 以避免 late publisher UAF。
+- JNI runtime 使用 `_beginthreadex`、Win32 thread handles、CRITICAL_SECTION/CONDITION_VARIABLE。Java completion callback 不再接收 native queue pointer；C 端以 process-singleton SRWLOCK binding 解析 bounded queue，且只有 DestroyJavaVM 成功後才 unbind。若 DestroyJavaVM 或 bootstrap-thread join 失敗，closed queue/JVM module/runtime lock/borrowed class-path storage 都保留；main 的 config/runtime/request storage 改為 static duration，不能再透過 stack return 或 config cleanup 失效。
 - JVM 從 `JAVA_HOME\bin\server\jvm.dll` 透過 `LoadLibraryExW`／`GetProcAddress` 動態載入；`ck_runtime_t` 保存符合 JNI `JNICALL` signature 的 `ck_jni_create_java_vm_fn_t`，並在 module unload 前清空。避免 Linux JNI linker/rpath。
 - Completion queue 是 64-record bounded ring；ring 用 CRITICAL_SECTION 保護，producer backpressure 使用 CONDITION_VARIABLE；獨立 IOCP 以不同 completion key 發布 data/close packets。
 - 新增 standalone IPv4 Winsock listener 與 connection-owner modules：WSAStartup/WSACleanup、socket-associated IOCP、AcceptEx、共用 operation-kind header、runtime completion key、tracked WSARecv、serialized WSASend chain/partial-send continuation、owned buffers、connection generation、closesocket cancellation、operation/result counters 與 destruction guards。尚未整合進 production runtime/worker pool。
@@ -44,7 +44,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Completion queue concurrent producer/capacity/blocked producer wakeup/close。
 - HTTP parser/chunked/input/request-body/response serialization。
 - 新增 HTTP parser security regressions：NUL/CTL/bare CR/LF/DEL、Host 缺失/重複/格式、request-line SP/HTAB/backslash/%-escape、CL 空值/逗號/overflow、TE list/duplicate chunked/non-final chunked/CL+TE、414/501 propagation、chunk extension 與 data/trailer CRLF。Follow-up tests cover request-target form/method association, terminal chunked failure reuse, `(NULL, 0)` body feeds for both Content-Length and chunked framing, and rejection of next-request reuse after malformed chunked framing.
-- Winsock IOCP listener/connection loopback test：AcceptEx、accepted socket context/association、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、submit disposition (`PENDING` vs immediate success)、pending WSARecv cancellation、raw Win32 completion status + `cancelled_by_close` classification、operation/result busy guards、listener close with pending accept；新增同一 connection receive+send 同時 outstanding 的正常完成及 close 後雙 completion exactly-once retirement 測試，GitHub Actions run 1061 已通過。Run 980 是較早的 cancellation baseline。
+- Winsock IOCP listener/connection loopback test：AcceptEx、accepted socket context/association、tracked WSARecv data、256 KiB WSASend transfer、graceful peer EOF、remote abortive peer reset、submit disposition (`PENDING` vs immediate success)、pending WSARecv cancellation、raw Win32 completion status + `cancelled_by_close` classification、operation/result busy guards、listener close with pending accept；同一 connection receive+send 同時 outstanding 的正常完成及 close 後雙 completion exactly-once retirement 測試通過 run 1061；peer reset/EOF/local cancellation 三態分界通過 run 1076。
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
 - Java `NativeRequest` metadata layout/range validation and read-only buffer views。
 - JNI/JVM smoke：Windows JDK 21 dynamic JVM load、兩筆 async dispatch、IOCP software completion、orderly stop。
@@ -52,13 +52,13 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 ## 6. Explicitly pending
 
 - Production IOCP worker pool/sharding, multi-connection dispatch, global network completion drain, and integration with process/JVM shutdown.
-- Broader closesocket-vs-success races across repeated/multiple operations、late completion/stale-generation tests, multi-connection peer disconnect and global network shutdown drain remain pending. One same-connection simultaneous receive/send cancellation case now passes run 1061.
+- Broader closesocket-vs-success races across repeated/multiple operations、late completion/stale-generation tests, multi-connection peer disconnect and global network shutdown drain remain pending. One same-connection simultaneous receive/send cancellation case passed run 1061; one abortive peer-reset case passed run 1076.
 - Standalone network connection owner validates completion key and connection generation, but request/owner/lifetime tokens are not yet integrated into network completions; production dispatch must validate cross-layer identities.
 - Protocol upgrade and TLS are not implemented; their state/identity rules are recorded as preconditions in cancellation/security documents.
 - IPv6/dual-stack listener policy; the current standalone AcceptEx slice is IPv4-only.
 - HTTP network input/output integration; the standalone connection owner exists but is not integrated with the HTTP state machines.
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
-- PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；static PE import-closure 與 DllCharacteristics mitigation audits 在 run 1059/1061 的 debug/release builds 均成功。
+- PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；static PE import-closure 與 DllCharacteristics mitigation audits 在 run 1059/1061/1076/1077/1078 的 debug/release builds 均成功。
 - Fuzz/sanitizer、reproducible Windows benchmarks。
 
 ## 7. Verification status
@@ -73,7 +73,7 @@ GitHub Actions 對該 baseline 的 run `52551936399` 在 `Verify UCRT64 environm
 
 Run 976–979 的失敗原因與更正軌跡見上文及 `docs/WORK_LOG.md`。Run 980 已通過全部 Windows UCRT64 workflow steps；本次取消狀態修正有實際 Windows CI 證據。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
 
-GitHub Actions run 1059（ID `52657364472`，commit `1a1360875d18ffc39f495518e4f4a23e0b585415`）通過 environment verification、Debug Build and test、Release build、Clean；涵蓋 pointer-free JNI queue binding、fatal completion status test、HTTP/0.9 rejection tests、stack protector 及 PE mitigation audit。其後新增 simultaneous receive/send cancellation test；run 1061（ID `52657987940`，commit `d8f3319b456c8b1447b58d4208c2778a659f93e0`）再次通過所有 steps，包含該 cancellation test。Run 1063（ID `52658710347`，commit `138e4c67664f739c31bdbf06953f3a31d76a3c4c`）通過所有 steps，並擴充 fatal-status test，明確斷言 runtime 設置 shutdown_requested=1 與 shutdown_status=-ERROR_INVALID_DATA。所有三個 run 的 debug/release PE audit 均報告 flags=00000160，PE import closure roots=2。
+GitHub Actions run 1059（ID `52657364472`，commit `1a1360875d18ffc39f495518e4f4a23e0b585415`）通過 environment verification、Debug Build and test、Release build、Clean；涵蓋 pointer-free JNI queue binding、fatal completion status test、HTTP/0.9 rejection tests、stack protector 及 PE mitigation audit。Run 1061（ID `52657987940`，commit `d8f3319b456c8b1447b58d4208c2778a659f93e0`）通過所有 steps，包含 simultaneous receive/send cancellation。Run 1063（ID `52658710347`，commit `138e4c67664f739c31bdbf06953f3a31d76a3c4c`）通過所有 steps，fatal-status test 斷言 runtime 設置 shutdown_requested=1 與 shutdown_status=-ERROR_INVALID_DATA。Run 1076（ID `52661807794`，commit `7167ddd5410c6d35f998facffce210fc27bf44c7`）通過 peer-reset 改正後的 Debug tests、Release build 與 Clean；Run 1077（ID `52661892439`，commit `481f26d9b5f9a21aaa1734b1049ee3b4cd105e23`）及 run 1078（ID `52661948688`，commit `3a33bcef4f05eb3a999681013055e8a8c241f4a5`）通過 runtime-storage lifetime 修正與所有 tests。所有 run 的 debug/release PE audit 均報告 flags=00000160，PE import closure roots=2。
 
 ## 8. Winsock/IOCP audit outcome
 
@@ -115,8 +115,17 @@ GitHub Actions run 1059（ID `52657364472`，commit `1a1360875d18ffc39f495518e4f
 - R6: current chunked decoder already enforces bounded extension syntax, exact CRLF for data/trailer termination, and terminal failure state; existing tests cover malformed extension/CRLF and decoder reuse. No duplicate parser was added.
 - R7: parser only accepts HTTP/1.1; explicit GET/HEAD versionless HTTP/0.9 rejection tests passed run 1059 and 1061.
 - R8: Servlet security constraint merging, URL-pattern rules, method omissions and uncovered-method behavior are pre-implementation requirements; no current Servlet security-constraint implementation was found in the current build scope.
-- R9/R10: standalone connection owner retains operations/buffers and checks completion key/generation. Ordinary concurrent receive/send completion and one simultaneous receive/send cancellation/close retirement case passed run 1061. Broader close-vs-success races, peer disconnect, global drain and request/owner/lifetime token integration remain pending.
+- R9/R10: standalone connection owner retains operations/buffers and checks completion key/generation. Ordinary concurrent receive/send completion and one simultaneous receive/send cancellation/close retirement case passed run 1061. Graceful EOF, abortive peer reset and local close cancellation are distinct; the reset case passed run 1076 while preserving raw Win32 status 64. Broader close-vs-success races, peer disconnect, global drain and request/owner/lifetime token integration remain pending.
 - R11/R12/R13: protocol upgrade and TLS are not implemented. New state-object/cancellation, SNI/Host/client-certificate co-binding, truthful secure-protocol attributes and no-SecurityManager isolation constraints were added to canonical lifecycle/security/project-contract documents.
 - R14: UCRT64 build now requests stack protector plus PE HIGH_ENTROPY_VA/DYNAMIC_BASE/NX_COMPAT and checks corresponding DllCharacteristics bits. PIE/Full RELRO are ELF terms and are not claimed for PE. ASan/UBSan remain pending a separately verified Clang/LLVM build profile; not enabled or claimed in the GCC UCRT64 profile.
 
-All source/test/build changes in this security review have passed Windows UCRT64 run 1063. Documentation-only handoff updates follow that tested source HEAD. Sanitizer, PowerShell isolated-PATH, clean-machine runtime and production network integration remain unverified.
+All source/test/build changes in the peer-reset and runtime-storage-lifetime follow-up passed Windows UCRT64 run 1078. The current documentation-only HEAD has newer workflow runs pending; sanitizer, PowerShell isolated-PATH, clean-machine runtime and production network integration remain unverified.
+
+## 12. JNI bootstrap/runtime storage lifetime correction
+
+- Review found an actual use-after-free path not covered by the previous handoff: after DestroyJavaVM failure, ck_runtime_destroy refused to free the completion queue, but ck_runtime_init startup-failure rollback still unconditionally destroyed the queue/lock and cleared runtime. In addition, main originally held runtime/config/request objects on the stack; even a no-op ck_runtime_destroy could not keep that backing storage alive after main returned. Some shutdown-failure branches also freed the borrowed config.class_path while runtime remained pinned.
+- ck_runtime_init now confirms bootstrap-thread join before cleanup. A failed join records the error, requests shutdown and preserves the runtime/queue/lock/handle. After a successful join, it only calls ck_runtime_destroy when runtime->vm == NULL; a retained live VM prevents cleanup.
+- main gives config/runtime/request data static duration. All post-runtime error exits use cleanup_runtime_if_safe: destroy runtime first, then free the config/class-path allocation only if runtime synchronization was actually destroyed. This prevents both stack-lifetime invalidation and premature config cleanup.
+- ck_runtime_dispatch_async_smoke now allocates its worker record on the heap. If its join fails, it does not free the record and documents that the caller must retain runtime/request/body storage until process exit. This exceptional path intentionally leaks until process termination rather than risking worker UAF.
+- tests/jni/ck_runtime_completion_test.c verifies that ck_runtime_destroy preserves runtime/queue while vm != NULL and performs cleanup after the VM pointer is cleared. This is a guard test, not an injected DestroyJavaVM failure test.
+- Source/test changes passed Windows UCRT64 run 1077 (ID 52661892439) and run 1078 (ID 52661948688), both including Debug Build and test, Release build, Clean and PE audits. Direct fault injection of DestroyJavaVM failure and bootstrap/worker join failure remains pending; current CI verifies the guard and normal smoke teardown, not those rare host failures.

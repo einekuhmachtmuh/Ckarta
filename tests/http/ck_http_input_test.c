@@ -207,10 +207,10 @@ static void test_parser_statuses_survive_input_layer(void)
 static void test_zero_length_body_feed_is_safe(void)
 {
 	static const char content_length_header[] =
-		"POST / HTTP/1.1\\r\\nHost: x\\r\\nContent-Length: 5\\r\\n\\r\\n";
+		"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n";
 	static const char chunked_header[] =
-		"POST / HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n";
-	static const char chunked_body[] = "1\\r\\na\\r\\n0\\r\\n\\r\\n";
+		"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
+	static const char chunked_body[] = "1\r\na\r\n0\r\n\r\n";
 	ck_http_input_t input;
 	const unsigned char *body = NULL;
 	size_t body_length = 0;

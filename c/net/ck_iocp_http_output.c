@@ -19,9 +19,10 @@ int ck_net_http_output_prepare(ck_net_http_output_t *output,
 	size_t body_length;
 
 	if (output == NULL || response == NULL
-			|| InterlockedCompareExchange(&output->state, 0, 0)
-					!= CK_NET_HTTP_OUTPUT_IDLE
-			|| ck_http_response_state(response) != CK_HTTP_RESPONSE_FINISHED)
+			|| ck_http_response_state(response) != CK_HTTP_RESPONSE_FINISHED
+			|| InterlockedCompareExchange(&output->state,
+				CK_NET_HTTP_OUTPUT_PREPARING,
+				CK_NET_HTTP_OUTPUT_IDLE) != CK_NET_HTTP_OUTPUT_IDLE)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}

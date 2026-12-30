@@ -322,7 +322,20 @@ static int ck_net_accept_dispatch_publish_socket(
 		return cleanup_result == 0 ? result : cleanup_result;
 	}
 
+	/*
+	 * Serialize the value-handle notification against runtime shutdown.
+	 * If shutdown has already closed admission, retire the registry entry;
+	 * otherwise begin_shutdown must wait until the bounded notifier returns.
+	 */
+	result = ck_net_runtime_submission_enter(dispatch->runtime);
+	if (result != 0)
+	{
+		int cleanup_result = ck_net_accept_dispatch_cleanup_handle(
+				dispatch, &handle);
+		return cleanup_result == 0 ? result : cleanup_result;
+	}
 	result = dispatch->publish(dispatch->publish_context, &handle);
+	ck_net_runtime_submission_leave(dispatch->runtime);
 	if (result != 0)
 	{
 		if (result > 0)
@@ -423,6 +436,15 @@ static int ck_net_accept_dispatch_accept_completion(
 	{
 		ck_net_accept_dispatch_fail(dispatch, ERROR_INVALID_DATA);
 		result = -ERROR_INVALID_DATA;
+	}
+	else if (stopping)
+	{
+		/* A successful accept observed after shutdown is never published. */
+		result = ck_net_accept_dispatch_close_socket(dispatch, &accepted_socket);
+		if (result != 0)
+		{
+			ck_net_accept_dispatch_fail(dispatch, (DWORD)(-result));
+		}
 	}
 	else
 	{

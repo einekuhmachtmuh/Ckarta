@@ -9,10 +9,13 @@ typedef struct ck_net_accept_test_queue
 {
 	CRITICAL_SECTION lock;
 	HANDLE available_event;
+	HANDLE publish_entered_event;
+	HANDLE publish_release_event;
 	ck_net_connection_handle_t handles[8];
 	DWORD head;
 	DWORD count;
 	int reject;
+	int block_publish;
 } ck_net_accept_test_queue_t;
 
 static int ck_net_accept_test_publish(
@@ -21,6 +24,15 @@ static int ck_net_accept_test_publish(
 	ck_net_accept_test_queue_t *queue =
 			(ck_net_accept_test_queue_t *)opaque;
 
+	if (queue->block_publish)
+	{
+		(void)SetEvent(queue->publish_entered_event);
+		if (WaitForSingleObject(queue->publish_release_event, INFINITE)
+				!= WAIT_OBJECT_0)
+		{
+			return -ERROR_GEN_FAILURE;
+		}
+	}
 	if (queue->reject)
 	{
 		return -ERROR_NOT_ENOUGH_MEMORY;
@@ -44,13 +56,19 @@ static void ck_net_accept_test_queue_init(
 	memset(queue, 0, sizeof(*queue));
 	InitializeCriticalSection(&queue->lock);
 	queue->available_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	queue->publish_entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	queue->publish_release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 	assert(queue->available_event != NULL);
+	assert(queue->publish_entered_event != NULL);
+	assert(queue->publish_release_event != NULL);
 	queue->reject = reject;
 }
 
 static void ck_net_accept_test_queue_destroy(ck_net_accept_test_queue_t *queue)
 {
 	assert(CloseHandle(queue->available_event));
+	assert(CloseHandle(queue->publish_entered_event));
+	assert(CloseHandle(queue->publish_release_event));
 	DeleteCriticalSection(&queue->lock);
 }
 
@@ -112,6 +130,112 @@ static void ck_net_accept_test_retire_connection(
 	assert(ck_net_connection_close(connection) == 0);
 	assert(ck_net_connection_destroy(connection) == 0);
 	free(connection);
+}
+
+
+typedef struct ck_net_accept_test_shutdown
+{
+	ck_net_runtime_t *runtime;
+	HANDLE done_event;
+	int result;
+} ck_net_accept_test_shutdown_t;
+
+static unsigned __stdcall ck_net_accept_test_shutdown_main(void *opaque)
+{
+	ck_net_accept_test_shutdown_t *shutdown =
+			(ck_net_accept_test_shutdown_t *)opaque;
+
+	shutdown->result = ck_net_runtime_begin_shutdown(shutdown->runtime);
+	(void)SetEvent(shutdown->done_event);
+	return 0;
+}
+
+static void ck_net_accept_test_shutdown_publication_gate(void)
+{
+	ck_net_runtime_t runtime;
+	ck_net_listener_t listener;
+	ck_net_connection_registry_t registry;
+	ck_net_iocp_worker_pool_t workers;
+	ck_net_iocp_accept_dispatch_t dispatch;
+	ck_net_accept_test_queue_t queue;
+	ck_net_connection_handle_t handle;
+	ck_net_accept_test_shutdown_t shutdown;
+	SOCKADDR_IN bind_address;
+	SOCKADDR_IN local_address;
+	SOCKET client = INVALID_SOCKET;
+	uintptr_t thread_value;
+	HANDLE shutdown_thread;
+	DWORD wait_result;
+	DWORD elapsed = 0;
+
+	memset(&runtime, 0, sizeof(runtime));
+	memset(&listener, 0, sizeof(listener));
+	memset(&registry, 0, sizeof(registry));
+	memset(&workers, 0, sizeof(workers));
+	memset(&dispatch, 0, sizeof(dispatch));
+	memset(&bind_address, 0, sizeof(bind_address));
+	memset(&handle, 0, sizeof(handle));
+	memset(&shutdown, 0, sizeof(shutdown));
+
+	assert(ck_net_runtime_init(&runtime) == 0);
+	assert(ck_net_connection_registry_init(&registry, &runtime, 2) == 0);
+	bind_address.sin_family = AF_INET;
+	bind_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	bind_address.sin_port = 0;
+	assert(ck_net_listener_open(&runtime, &listener, &bind_address, 8) == 0);
+	assert(ck_net_listener_get_local_address(&listener, &local_address) == 0);
+	ck_net_accept_test_queue_init(&queue, 0);
+	queue.block_publish = 1;
+	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
+			ck_net_accept_test_publish, &queue, NULL, NULL) == 0);
+	assert(ck_net_iocp_worker_pool_start(&workers, &runtime, 1,
+			ck_net_iocp_accept_dispatch_completion, &dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
+	client = ck_net_accept_test_connect(&local_address);
+	assert(WaitForSingleObject(queue.publish_entered_event, 5000)
+			== WAIT_OBJECT_0);
+
+	shutdown.runtime = &runtime;
+	shutdown.done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(shutdown.done_event != NULL);
+	thread_value = _beginthreadex(NULL, 0,
+			ck_net_accept_test_shutdown_main, &shutdown, 0, NULL);
+	assert(thread_value != 0);
+	shutdown_thread = (HANDLE)thread_value;
+
+	while (InterlockedCompareExchange(&runtime.shutting_down, 0, 0) == 0
+			&& elapsed < 5000U)
+	{
+		Sleep(1);
+		elapsed++;
+	}
+	assert(InterlockedCompareExchange(&runtime.shutting_down, 0, 0) != 0);
+	assert(WaitForSingleObject(shutdown.done_event, 0) == WAIT_TIMEOUT);
+
+	assert(SetEvent(queue.publish_release_event));
+	assert(WaitForSingleObject(shutdown.done_event, 5000) == WAIT_OBJECT_0);
+	assert(shutdown.result == 0);
+	assert(WaitForSingleObject(shutdown_thread, 5000) == WAIT_OBJECT_0);
+	assert(CloseHandle(shutdown_thread));
+	assert(CloseHandle(shutdown.done_event));
+
+	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
+	ck_net_accept_test_take_handle(&queue, &handle);
+	assert(handle.generation != 0);
+	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
+	ck_net_accept_test_retire_connection(&registry, &handle);
+	if (client != INVALID_SOCKET)
+	{
+		assert(closesocket(client) == 0);
+	}
+	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
+	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
+	assert(ck_net_connection_registry_destroy(&registry) == 0);
+	assert(ck_net_runtime_destroy(&runtime) == 0);
+	ck_net_accept_test_queue_destroy(&queue);
+	puts("CKARTA_IOCP_ACCEPT_SHUTDOWN_PUBLICATION_GATE_OK");
 }
 
 static void ck_net_accept_test_success(void)
@@ -249,5 +373,6 @@ int main(void)
 {
 	ck_net_accept_test_success();
 	ck_net_accept_test_rejection_cleanup();
+	ck_net_accept_test_shutdown_publication_gate();
 	return 0;
 }

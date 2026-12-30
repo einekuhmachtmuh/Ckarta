@@ -50,8 +50,9 @@ typedef struct ck_net_iocp_accept_dispatch
  * Borrows listener/registry/runtime, all of which must already be initialized
  * for the same runtime and outlive this object. Storage must be zeroed first.
  * The notifier receives a value-only handle: return zero only after accepting
- * it into a bounded queue; on error, do not retain it. The notifier must not
- * block, call JNI, or execute Servlet/application code.
+ * it into a bounded queue; on error, do not retain it. The callback runs
+ * inside runtime admission, so begin_shutdown waits for it to return. It must
+ * be a bounded nonblocking enqueue; it must not call JNI or Servlet code.
  */
 int ck_net_iocp_accept_dispatch_init(
 		ck_net_iocp_accept_dispatch_t *dispatch,

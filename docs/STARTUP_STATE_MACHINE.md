@@ -44,13 +44,15 @@ RUNNING：允許 C event worker 收受請求並把 Servlet request 分派到 Jav
 
 任何狀態失敗都必須 fail closed（失敗關閉）。
 
-JVM 建立失敗：bootstrap thread 回報錯誤 → native cleanup → EXIT。
+JVM 建立失敗：bootstrap thread 回報錯誤 → 確認 thread 已 join → native cleanup → EXIT。
 
-Java container 失敗：停止 Java bootstrap → Destroy JVM → native cleanup → EXIT。
+Java container 失敗：停止 Java bootstrap → close completion admission → DestroyJavaVM → native cleanup → EXIT。
 
-Network 失敗：close listeners → stop Java container → 等待／取消 JNI-attached work → Destroy JVM → native cleanup → EXIT。
+Network 失敗：close listeners → stop Java container → 等待／取消 JNI-attached work → close completion admission → DestroyJavaVM → native cleanup → EXIT。
 
-rollback（回滾）操作必須可重入並具有 idempotent（冪等）語意。
+若 bootstrap-thread join 失敗，或 DestroyJavaVM 未成功，rollback 不得釋放任何可能仍被該 thread/JVM/callback 引用的 runtime、queue、lock、JVM module、class-path/configuration、request 或 borrowed buffer。這時只能記錄完整 OS/JNI error 並保留相關 storage 至 process termination；`ck_runtime_destroy()` 必須拒絕釋放仍有 live VM 或未確認 join 的 runtime。這是 fail-closed terminal path，不可假報 native cleanup 已完成。
+
+rollback（回滾）操作必須可重入並具有 idempotent（冪等）語意；但 idempotency 不授權在 owner lifetime 未結束時重複 free。
 
 ## 4. 停止
 
@@ -65,7 +67,7 @@ RUNNING
 
 先停止新 request admission（請求准入），再等待／取消既有 Servlet 工作與 AsyncContext；所有 JNI-attached native thread 必須在退出前完成 detach。
 
-`DestroyJavaVM()` 不能被當成任意背景清理動作；它會等待 non-daemon threads（非 daemon 執行緒）終止，因此 shutdown controller（停止控制器）必須先建立明確的 thread ownership 與 join 順序。
+`DestroyJavaVM()` 不能被當成任意背景清理動作；它會等待 non-daemon threads（非 daemon 執行緒）終止，因此 shutdown controller（停止控制器）必須先建立明確的 thread ownership 與 join 順序。 `DestroyJavaVM()` 失敗時不得 unbind completion publisher 或回收其 closed queue/runtime backing storage；只有成功返回且 bootstrap thread 已 join，才可進行最終 native cleanup。
 
 ## 5. Nginx 對照
 

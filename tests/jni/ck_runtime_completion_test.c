@@ -24,6 +24,9 @@ int main(void)
 	ck_completion_record_t completion;
 
 	memset(&runtime, 0, sizeof(runtime));
+	InitializeCriticalSection(&runtime.lock);
+	InitializeConditionVariable(&runtime.condition);
+	runtime.sync_initialized = 1;
 	assert(ck_completion_queue_init(&runtime.completion_queue) == 0);
 	runtime.completion_queue_initialized = 1;
 
@@ -65,8 +68,11 @@ int main(void)
 			== CK_RUNTIME_COMPLETION_FATAL);
 	assert(ck_request_state(&requests[2]) == CK_REQUEST_RUNNING);
 	assert(ck_request_error(&requests[2]) == NULL);
+	assert(runtime.shutdown_requested == 1);
+	assert(runtime.shutdown_status == -ERROR_INVALID_DATA);
 
 	ck_completion_queue_destroy(&runtime.completion_queue);
 	runtime.completion_queue_initialized = 0;
+	DeleteCriticalSection(&runtime.lock);
 	return 0;
 }

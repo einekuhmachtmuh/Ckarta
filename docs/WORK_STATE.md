@@ -69,6 +69,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
 - PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；current static PE audit scope is the Ckarta executable closure plus debug-only direct OpenSSL probe resolution, with no JDK JVM or OpenSSL internal closure traversal. DllCharacteristics mitigation checks remain enabled.
 - JNI `ck_call_start` startup-failure exception path still unbinds the completion publisher binding before the bootstrap owner closes the queue; this RT-2 teardown-order subfinding remains open.
+- End-to-end JNI saturation/rejection test that verifies the C request reaches `FAILED` with RESOURCE/503 remains pending; the current deterministic saturation test exercises the Java result without loading the native publisher.
 - Fuzz/sanitizer、reproducible Windows benchmarks。
 
 ## 7. Verification status
@@ -261,4 +262,6 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - The JNI bridge consumes the integer result. The native dispatch worker converts rejection into `CK_ERROR_CATEGORY_RESOURCE` / `CK_ERROR_CODE_RESOURCE_EXHAUSTED` / HTTP 503 and publishes the error through the native request state transition. Only accepted Java tasks publish asynchronous completion records.
 - Added deterministic Java regression coverage: hold the only executor worker, fill every queue slot, then dispatch and assert immediate rejection without a native publisher link.
 - The separate `ck_call_start` failure branch still unbinds the completion queue before the bootstrap path closes it; this remains an open teardown-order review item. This change does not close all of historical RT-2.
-- Exact-commit Windows UCRT64 CI and post-change source/test read-back: PENDING. No local UCRT64 execution is claimed for this change.
+- **Verification:** exact source/test commit `1bb9e498d3addf8ecb3f2cd56e52dc911c7df64a` passed Windows UCRT64 Actions [run #1234 / ID 52724758142](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52724758142). Environment verification, Debug `make test`, Release build, Clean, and all post-job cleanup completed successfully. The Debug log contains `CKARTA_JAVA_TASK_REJECTED`, `CKARTA_RUNTIME_LIFECYCLE_OK`, Servlet async API/request, native request, and smoke success markers; Debug/Release PE mitigation and import-closure audits passed.
+- **Test boundary:** the saturation regression runs the Java executor test without loading the native publisher, proving the rejection branch does not call `publishCompletion` on the submitter. The C JNI status mapping compiled in this workflow and the accepted JNI path ran in smoke, but a full end-to-end saturated JNI submission proving native `FAILED/RESOURCE/503` remains pending.
+- **Residual RT-2:** the `ck_call_start` exception path still unbinds the callback binding before bootstrap closes the queue. No local UCRT64 execution is claimed; rerun `make test` after syncing this source commit.

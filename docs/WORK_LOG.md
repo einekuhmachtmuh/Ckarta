@@ -610,3 +610,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Updated `JNI_ABI.md`, `CKARTA_FUNCTION_FLOW.md`, `ERROR_STATE_MATRIX.md`, `SECURITY_BASELINE.md`, and `WORK_STATE.md`.
 - The separate `ck_call_start` failure cleanup ordering remains open; this is a partial RT-2 correction only.
 - Verification before commit: transformation assertions and source/test read-back. Exact-commit Windows UCRT64 workflow remains pending; no local UCRT64 execution is claimed.
+
+## 2026-12-30 — Verify RT-2 executor rejection backpressure fix on Windows UCRT64
+
+- Exact source/test commit: `1bb9e498d3addf8ecb3f2cd56e52dc911c7df64a`.
+- GitHub Actions [run #1234 / ID 52724758142](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52724758142) completed with conclusion `success`.
+- Windows Server 2022 workflow passed UCRT64 environment verification, Debug `make test`, Release build, Clean, and all post-job cleanup.
+- Debug log contains `CKARTA_JAVA_TASK_REJECTED` and `CKARTA_RUNTIME_LIFECYCLE_OK`, along with the Servlet async API/request, native request, and smoke success markers. Debug/Release PE mitigation flags and import-closure audits passed.
+- The deterministic saturation regression holds the single Java executor worker, fills its bounded queue, and verifies that `dispatchAsync` returns the rejection result without calling the native completion publisher from the submitting Java thread. The C JNI integer-return call path and RESOURCE/503 mapping compile in this workflow; the accepted JNI dispatch path is exercised by smoke.
+- **Not yet proven end-to-end:** this Java saturation test runs without the native publisher loaded. A JNI integration test that saturates the executor through a native submission and observes `ck_request_t` transition to `FAILED` with RESOURCE/503 remains pending.
+- RT-2 is only partially addressed: the `ck_call_start` exception path still unbinds the queue before bootstrap closes it and requires a separate teardown-order review/test. No local MSYS2 UCRT64 execution of this commit is claimed.

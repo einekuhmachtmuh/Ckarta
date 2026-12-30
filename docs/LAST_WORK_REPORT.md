@@ -1,29 +1,30 @@
 # Ckarta implementation report — 2026-12-30
 
-## Branch and commits
+## Branch and source commits
 
-- Branch: `UCRT64-dev`.
-- RT-5 source/test commit: `443ac5d1d10e2fd6067a2920d3cea3f00ae9803a`.
-- The source commit is verified by Windows UCRT64 Actions run [#1232 / ID 52723491314](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52723491314).
-- No production HTTP/Servlet integration is claimed.
+- Branch: UCRT64-dev.
+- RT-5 state-publication commit: 443ac5d1d10e2fd6067a2920d3cea3f00ae9803a.
+- RT-2 executor-rejection commit: 1bb9e498d3addf8ecb3f2cd56e52dc911c7df64a.
+- Both exact source commits passed Windows UCRT64 Actions: [RT-5 run #1232](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52723491314) and [RT-2 run #1234](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52724758142).
+- The product scope remains JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection/worker loopback tests. Production HTTP dispatch/Servlet integration is pending.
 
 ## Implemented
 
-- Serialized JNI smoke runtime publication of `bootstrap_done`, `JavaVM *`, and `shutdown_status` with `runtime->lock`.
-- Captured `JavaVM *` at dispatch admission while reserving the active-worker lifetime reference; worker attach/detach uses this captured pointer.
-- Updated `THREAD_MODEL.md`, `SECURITY_BASELINE.md`, and `WORK_STATE.md`; appended verification to `WORK_LOG.md`.
+- RT-5: serialized JNI smoke runtime publication of bootstrap_done, JavaVM *, and shutdown_status with runtime->lock. Dispatch workers use the VM pointer captured at admission while an active-worker reservation pins its lifetime.
+- RT-2 (partial): changed internal Java dispatchAsync to return ACCEPTED (0) or REJECTED (1). A stopped/saturated executor no longer calls publishCompletion on the JNI submission caller. The native worker maps rejection to RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 through ck_request_fail.
+- Added a deterministic Java regression that occupies the sole executor worker, fills the bounded queue, and checks that rejection returns without invoking an unregistered native publisher.
+- Updated THREAD_MODEL.md, SECURITY_BASELINE.md, JNI_ABI.md, CKARTA_FUNCTION_FLOW.md, ERROR_STATE_MATRIX.md, WORK_STATE.md, and WORK_LOG.md.
 
 ## Verification
 
-- Exact commit passed Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21 workflow: environment verification, Debug `make test`, Release build, Clean, and all post-job cleanup.
-- Debug log includes Servlet async API/request, native request, runtime lifecycle and smoke success markers.
-- Debug and Release PE mitigation/import-closure audits passed; the OpenSSL app-local load probe passed.
-- Workflow scope remains JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection/worker loopback tests. Production HTTP dispatch/Servlet integration remains pending.
-- The user's supplied local `make test` output has no exact tested HEAD; no local verification of this new commit is claimed. Run `make test` locally after syncing `443ac5d`.
+- RT-5 exact source commit passed Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21: environment verification, Debug make test, Release build, Clean and post-job cleanup.
+- RT-2 exact source commit passed the same complete workflow. Its Debug log contains CKARTA_JAVA_TASK_REJECTED, CKARTA_RUNTIME_LIFECYCLE_OK, Servlet async API/request, native request, and smoke markers. Debug/Release PE mitigation and import-closure audits passed.
+- No local MSYS2 UCRT64 execution of these new commits is claimed. The local make test output supplied in chat has no exact tested HEAD; rerun make test after syncing the branch.
+- RT-2 test boundary: the queue-saturation regression runs without the native publisher loaded, so the Java rejection behavior is executed, but full native submission to request FAILED with RESOURCE/503 is not yet end-to-end tested.
 
 ## Remaining work
 
-- RT-2 and RT-6 require separate caller/lifetime analysis before implementation.
-- JAVA-9 remains partial; its public-entrypoint and task-`Error` paths remain open.
-- Production listener/worker wiring, cross-layer identity, global network drain, HTTP response integration, TLS, Servlet TCK, fuzz/sanitizer, reproducible benchmarks and clean-machine deployment remain open.
-- The next source slice should address one remaining shutdown/publication finding, with an associated deterministic Windows regression and canonical document updates.
+- RT-2 remains partial: ck_call_start failure still unbinds the completion callback before the bootstrap owner closes the queue; separately review/fix/test this teardown ordering. Add a native-submission saturation test for the RESOURCE/503 request-state transition.
+- RT-6 needs deterministic caller/lifetime analysis for the transient CK_REQUEST_FAILING state.
+- JAVA-9 public-static-entrypoint and task-Error paths remain open.
+- Production listener/worker wiring, cross-layer request identity, global network drain, HTTP response integration, TLS, Servlet TCK, fuzz/sanitizer, reproducible benchmarks and clean-machine deployment remain open.

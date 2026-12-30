@@ -140,6 +140,8 @@ Referrer-Policy
 Tomcat HttpHeaderSecurityFilter：
 https://tomcat.apache.org/tomcat-11.0-doc/api/org/apache/catalina/filters/HttpHeaderSecurityFilter.html
 
+Ckarta must not rely on Java SecurityManager as a sandbox or authorization boundary. Servlet 6.1 no longer references SecurityManager APIs; isolation and authorization must be explicit in the OS deployment boundary, native capability/ownership validation, and Servlet-defined security constraints.
+
 ## 10. Access control
 
 C：

@@ -61,6 +61,8 @@ int main(void)
 	int small_receive_completed = 0;
 	int small_send_completed = 0;
 	int small_client_received = 0;
+	int cancel_receive_retired = 0;
+	int cancel_send_retired = 0;
 	u_long nonblocking = 1;
 	char received_byte = 0;
 	int receive_count;
@@ -243,30 +245,62 @@ int main(void)
 				result);
 	}
 	assert(result == CK_NET_SUBMISSION_PENDING);
+	assert(ck_net_connection_post_send(&connection, &sent_byte, 1)
+			>= CK_NET_SUBMISSION_PENDING);
 	assert(ck_net_connection_close(&connection) == 0);
 	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
-	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
-	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
-	assert(kind == CK_NET_OPERATION_RECEIVE);
-	assert(ck_net_connection_retire(&completion, &io_result) == 1);
-	if (!io_result.cancelled_by_close
-			|| (io_result.error != ERROR_OPERATION_ABORTED
-			&& io_result.error != ERROR_CONNECTION_ABORTED))
+
+	/*
+	 * Both an outstanding receive and send must retire exactly once after
+	 * closesocket. The send may have won the close race; receive must cancel
+	 * because the peer has not sent any bytes.
+	 */
+	for (i = 0; i < 2U; i++)
 	{
-		fprintf(stderr,
-				"CK_NET_CANCEL_COMPLETION_STATUS error=%lu bytes=%lu peer_eof=%d key=%p runtime=%p generation=%lld\n",
-				(unsigned long)io_result.error,
-				(unsigned long)io_result.bytes_transferred,
-				io_result.peer_eof,
-				(void *)completion.completion_key,
-				(void *)&runtime,
-				(long long)connection.generation);
+		assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+		assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+		assert(ck_net_connection_retire(&completion, &io_result) == 1);
+		if (kind == CK_NET_OPERATION_RECEIVE)
+		{
+			assert(!cancel_receive_retired);
+			assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
+			if (!io_result.cancelled_by_close
+					|| (io_result.error != ERROR_OPERATION_ABORTED
+					&& io_result.error != ERROR_CONNECTION_ABORTED))
+			{
+				fprintf(stderr,
+						"CK_NET_CANCEL_RECEIVE_STATUS error=%lu bytes=%lu peer_eof=%d\\n",
+						(unsigned long)io_result.error,
+						(unsigned long)io_result.bytes_transferred,
+						io_result.peer_eof);
+			}
+			assert(io_result.cancelled_by_close);
+			assert(io_result.error == ERROR_OPERATION_ABORTED
+					|| io_result.error == ERROR_CONNECTION_ABORTED);
+			cancel_receive_retired = 1;
+		}
+		else
+		{
+			assert(kind == CK_NET_OPERATION_SEND);
+			assert(!cancel_send_retired);
+			assert(io_result.kind == CK_NET_OPERATION_SEND);
+			if (io_result.cancelled_by_close)
+			{
+				assert(io_result.error == ERROR_OPERATION_ABORTED
+						|| io_result.error == ERROR_CONNECTION_ABORTED);
+			}
+			else
+			{
+				assert(io_result.error == ERROR_SUCCESS);
+				assert(io_result.bytes_transferred == 1);
+			}
+			cancel_send_retired = 1;
+		}
+		assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
+		ck_net_io_result_release(&io_result);
 	}
-	assert(io_result.cancelled_by_close);
-	assert(io_result.error == ERROR_OPERATION_ABORTED
-			|| io_result.error == ERROR_CONNECTION_ABORTED);
-	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
-	ck_net_io_result_release(&io_result);
+	assert(cancel_receive_retired);
+	assert(cancel_send_retired);
 	assert(ck_net_connection_destroy(&connection) == 0);
 	close_client(&cancel_client);
 

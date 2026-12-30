@@ -162,6 +162,9 @@ if [[ "$MODE" == "debug" ]]; then
 
   compile_test config-load tests/config_load_test.c c/config/ck_config.c
   compile_test error tests/error/ck_error_test.c c/error/ck_error.c
+  compile_test jni-completion-status tests/jni/ck_runtime_completion_test.c \
+    c/jni/ck_jni_runtime.c c/jni/ck_request.c c/completion/ck_completion_queue.c \
+    c/error/ck_error.c c/http/ck_http_parser.c
   compile_test request-lifecycle tests/request_lifecycle_test.c \
     c/jni/ck_request.c c/error/ck_error.c c/http/ck_http_parser.c
   compile_test request-error-race tests/error/request_error_race_test.c \
@@ -200,6 +203,7 @@ if [[ "$MODE" == "debug" ]]; then
   fi
   "$TEST_DIR/error.exe"
   "$TEST_DIR/request-lifecycle.exe"
+  "$TEST_DIR/jni-completion-status.exe"
   "$TEST_DIR/request-error-race.exe"
   "$TEST_DIR/request-terminal-race.exe"
   "$TEST_DIR/completion-queue.exe"

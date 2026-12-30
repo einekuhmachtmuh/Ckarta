@@ -60,6 +60,8 @@ int main(void)
 			assert(bound_request.connection_generation == 97);
 			assert(ck_request_init_http_for_connection(&bound_request,
 					&parsed, NULL, 0, 94, 95, 96, 0) == -1);
+			assert(ck_request_init_http_for_connection(&bound_request,
+					&parsed, NULL, 0, 94, 95, 96, UINT64_MAX) == -1);
 		}
 
 		{

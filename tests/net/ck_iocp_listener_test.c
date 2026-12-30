@@ -602,6 +602,9 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	int retired;
 	int output_identity_checked = 0;
 	LONG64 result_generation;
+	uint64_t result_request_id;
+	uint64_t result_owner_token;
+	uint64_t result_lifetime_token;
 
 	memset(&connection, 0, sizeof(connection));
 	assert(ck_net_listener_post_accept(listener, &unclosed_accept_socket) == 0);
@@ -662,6 +665,9 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	assert(submission == CK_NET_SUBMISSION_PENDING
 			|| submission == CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY);
 	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_SUBMITTED);
+	assert(output.request_identity.request_id == request.descriptor.request_id);
+	assert(output.request_identity.owner_token == request.descriptor.owner_token);
+	assert(output.request_identity.lifetime_token == request.descriptor.lifetime_token);
 	assert(ck_net_http_output_submit(&output, &connection, &request)
 			== -ERROR_INVALID_PARAMETER);
 
@@ -691,7 +697,13 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 		if (!output_identity_checked)
 		{
 			result_generation = io_result.connection_generation;
+			result_request_id = io_result.request_id;
+			result_owner_token = io_result.owner_token;
+			result_lifetime_token = io_result.lifetime_token;
 			assert(result_generation == output.connection_generation);
+			assert(result_request_id == output.request_identity.request_id);
+			assert(result_owner_token == output.request_identity.owner_token);
+			assert(result_lifetime_token == output.request_identity.lifetime_token);
 			io_result.connection_generation = result_generation == 1
 					? 2 : result_generation - 1;
 			assert(ck_net_http_output_accept_result(&output, &io_result)
@@ -706,21 +718,21 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 					== -ERROR_INVALID_DATA);
 			assert(ck_net_http_output_state(&output)
 					== CK_NET_HTTP_OUTPUT_SUBMITTED);
-			io_result.request_id = output.request_identity.request_id;
+			io_result.request_id = result_request_id;
 
 			io_result.owner_token ^= UINT64_C(1);
 			assert(ck_net_http_output_accept_result(&output, &io_result)
 					== -ERROR_INVALID_DATA);
 			assert(ck_net_http_output_state(&output)
 					== CK_NET_HTTP_OUTPUT_SUBMITTED);
-			io_result.owner_token = output.request_identity.owner_token;
+			io_result.owner_token = result_owner_token;
 
 			io_result.lifetime_token ^= UINT64_C(1);
 			assert(ck_net_http_output_accept_result(&output, &io_result)
 					== -ERROR_INVALID_DATA);
 			assert(ck_net_http_output_state(&output)
 					== CK_NET_HTTP_OUTPUT_SUBMITTED);
-			io_result.lifetime_token = output.request_identity.lifetime_token;
+			io_result.lifetime_token = result_lifetime_token;
 			assert(io_result.operation != NULL);
 			output_identity_checked = 1;
 			printf("CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK\n");

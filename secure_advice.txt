@@ -1,0 +1,203 @@
+# Ckarta 程式碼安全與併發審查報告
+
+- **審查基準**：`einekuhmachtmuh/Ckarta`，分支 `UCRT64-dev`，commit `102ba9e`
+- **審查範圍**：已實作之 C 與 Java 原始碼（排除尚未實作的 roadmap 項目）
+- **驗證方式**：雙輪獨立交叉覆核；原生 C 項目以本機 UCRT64 GCC 連結未修改原始碼執行最小重現程式驗證（16 項已透過 PoC 實測確認）；Java 項目因本機未安裝 JDK，採逐行靜態審查
+- **結果摘要**：共 **32 項**確認問題（**High 13 / Medium 14 / Low 5**）
+
+---
+
+## High（13）
+
+### 1. `RT-1` — Dispatch worker join 失敗未 pin runtime 及 `dispatch_async_smoke` 與 shutdown 競態
+- **位置**：`c/jni/ck_jni_runtime.c:215-240, 438-483, 571-699, 972-984`；`c/core/main.c:58-68, 217-223`
+- **驗證**：PoC 實測確認
+- **問題**：
+  1. `ck_runtime_dispatch_async_smoke` 在 worker join 失敗路徑（L670-L695）未在 `ck_runtime_t` 記錄未回收 worker 狀態；若 worker 尚未 attach JVM，`DestroyJavaVM` 會回傳 `JNI_OK` 並清零 `vm`、`FreeLibrary(jvm.dll)`，後續 `ck_runtime_destroy`（L972-L984）僅檢查 `!sync_initialized || !shutdown_complete || vm != NULL`，會在 worker 仍存活時銷毀 `completion_queue`、`runtime->lock` 並釋放 `config.class_path`（違反 `THREAD_MODEL.md` Invariant #5/#8）。
+  2. `L642-L645` 檢查狀態後即釋放 `runtime->lock` 且未登記 active worker（亦未檢查 `sync_initialized`），與併發 `ck_runtime_shutdown` 存在 TOCTOU。
+- **建議修正**：新增 unjoined/active dispatch worker 計數或 pin 旗標，`ck_runtime_destroy` 在計數非零時拒絕回收；`dispatch_async_smoke` 須於鎖內檢查 `sync_initialized` 並登記 in-flight worker。
+
+### 2. `NET-1` — IOCP Worker Pool `active_workers` 啟動與結束競態（UAF）
+- **位置**：`c/net/ck_iocp_worker.c:24-32, 78, 129-155`；`c/net/ck_iocp_listener.c:117-159`
+- **驗證**：PoC 實測確認
+- **問題**：`ck_net_iocp_worker_pool_start` 在建立執行緒並離開 admission gate（L144）時未先遞增 `runtime->active_workers`；worker 直到進到 `ck_net_iocp_worker_main` L31（已於 L29 讀取 `pool->runtime->completion_port` 之後）才遞增，並於 L78 執行緒結束前即遞減。呼叫端若依賴 `ck_net_runtime_destroy` 的 `active_workers != 0` 保護（`ck_iocp_listener.c:125-134`），可在 worker 仍存取 `runtime` 時銷毀 IOCP handle 與鎖。
+- **建議修正**：在 `worker_pool_start` 的 admission gate 內於執行緒建立成功時遞增 `active_workers`，並延後至 `worker_pool_stop` 完成 `WaitForMultipleObjects` join 後才遞減。
+
+### 3. `NET-2` — `ck_net_connection_retire` 對錯誤 key / 過期 generation 未提前中止而修改活躍狀態
+- **位置**：`c/net/ck_iocp_connection.c:268-302, 336-340, 388-391`
+- **驗證**：PoC 實測確認
+- **問題**：L336-L340 偵測到 `completion_key` 或 `operation->generation` 不符時，僅設 `completion_error = ERROR_INVALID_DATA`，隨後仍落入 `ck_net_io_finish_locked`（L388），無條件清除現行連線的 `receive_active`/`send_active` 並遞減 `outstanding_operations`。這會破壞單一收發不變量，並可能使 `connection_destroy` 在仍有 in-flight `OVERLAPPED` 時放行銷毀。
+- **建議修正**：key 或 generation 不符時不應修改當前連線的 active 狀態與 `outstanding_operations`，應回傳錯誤/拒絕 retire 並與活躍連線狀態隔離。
+
+### 4. `HTTP-3` — `ck_http_request_body_read` SPSC 檢查順序競態導致 body 靜默截斷
+- **位置**：`c/http/ck_http_request_body.c:79, 102-121, 161, 171`
+- **驗證**：PoC 實測確認
+- **問題**：Consumer 於 L102 讀取 `head` 看到 `available == 0` 後，才在 L112/L116 讀取 `error`/`eof` 卻未重讀 `head`。若 Producer 在兩次讀取間寫入資料並呼叫 `mark_eof`，Consumer 會直接回傳 `CK_HTTP_REQUEST_BODY_READ_EOF` 並丟失緩衝區內既有位元組（可對照 `is_finished` L202-L203 先讀 `eof` 再檢 `available` 的順序）。
+- **建議修正**：先以 `memory_order_acquire` 讀取 `error`/`eof` 再讀取 `head`，或在看到 `eof`/`error` 後重讀 `head` 確認 `body_used(head, tail) == 0` 才回傳 EOF。
+
+### 5. `HTTP-2` — `204`/`304` 回應違反 RFC 9110/9112 framing（Response Smuggling 風險）
+- **位置**：`c/output/ck_http_response.c:6-9, 93-120, 136-188`；`c/net/ck_iocp_http_output.c:46-50`
+- **驗證**：PoC 實測確認
+- **問題**：允許對 `204` 與 `304` 寫入非空 body、`serialize_headers`（L177）對 `204` 無條件輸出禁止的 `Content-Length`（違反 RFC 9110 §8.6），且 `ck_net_http_output_prepare` 會將 body 位元組接續送出。依 RFC 9110 §15.3.5 / §15.4.5 與 RFC 9112 §6.3 Rule 1，代理與客戶端會在 `\r\n\r\n` 結束 `204`/`304`，後續 body 位元組在 keep-alive 連線上會被解讀為下一個回應。
+- **建議修正**：禁止 `204`/`304` 寫入或送出 message body，且 `204` 不得輸出 `Content-Length` 標頭。
+
+### 6. `HTTP-1` — Chunked 請求忽略 `Connection: close`
+- **位置**：`c/http/ck_http_parser.c:526-536`（L535）
+- **驗證**：PoC 實測確認
+- **問題**：L528 已由 `parse_connection_headers` 正確解析 `close`，但 L535 於 `if (has_te)` 分支硬編碼 `r->connection_close_required = 0;`，違反 RFC 9112 §9.6，可能造成與上游/代理的連線生命週期失步。
+- **建議修正**：將 L535 改為 `r->connection_close_required = close;`。
+
+### 7. `RT-4` — `ck_completion_queue_wait` 合併 `[DATA, CLOSE]` 與部分消費時永久死鎖
+- **位置**：`c/completion/ck_completion_queue.c:5-26, 79-110, 135-195, 197-225`
+- **驗證**：PoC 實測確認
+- **問題**：`GetQueuedCompletionStatusEx`（L158）一次取出 `[DATA, DATA, CLOSE]` 時回傳 `data_count`（L190-L194）並丟棄 `CLOSE_KEY`。若消費端僅 pop 部分項目（剩 `count > 0` 且 `closed == 1`），下次呼叫 `wait(UINT32_MAX)` 會跳過 L151（`closed && count == 0U`）且未檢查 `count > 0`，導致在空 IOCP 上永久阻塞。另 `close` 於 L213 先設 `closed = 1` 再 `PostQueuedCompletionStatus`（失敗後無法重試），`publish_locked` 回滾（L21-L25）亦未喚醒其他阻塞中的 producer。
+- **建議修正**：`wait()` 應在 `count > 0` 時立即返回可用數量，或在 `closed == 1` 時不再無限期阻塞；`close()` 應處理投遞失敗並允許重試；rollback 應喚醒等候中的 producer。
+
+### 8. `RT-3` — 併發呼叫 `ck_runtime_shutdown` 發生 `bootstrap_thread` 雙重 `CloseHandle`
+- **位置**：`c/jni/ck_jni_runtime.c:914-970`（L938, L961）
+- **驗證**：PoC 實測確認
+- **問題**：L938 在鎖內複製 `thread = runtime->bootstrap_thread` 後即釋放鎖，未以旗標或清除欄位宣告 join 擁有權；兩條執行緒併發進入時會對同一 `HANDLE` 重複等待並雙重呼叫 `CloseHandle`（L961）。
+- **建議修正**：在鎖內以原子狀態（例如 `shutdown_joining`）確保僅單一呼叫端執行 join 與 `CloseHandle`，其餘併發呼叫端等待 `shutdown_complete`。
+
+### 9. `JAVA-2` — `CkartaAsyncContext` `start()`/`addListener()` TOCTOU 及 `recycle()` 缺乏任務靜止等待
+- **位置**：`java/org/ckarta/servlet/CkartaAsyncContext.java:101-141, 173-180, 242-263`
+- **驗證**：靜態審查確認
+- **問題**：`start(Runnable)` 未追蹤執行中任務數，提交的 lambda 執行前也未重檢狀態；`recycle()` 僅做 `CAS(COMPLETED, RECYCLED)`，在 `start()` 任務尚在排隊或執行時即允許回收物件（違反 `THREAD_MODEL.md` Rule #4 與 `SECURITY_BASELINE.md` §12）。另 `addListener()` 與 `fireListenerOnce()` 存在 TOCTOU，後加入的 listener 可能靜默遺漏且未清理。
+- **建議修正**：追蹤 in-flight 任務計數，使 `recycle()` 僅在所有非同步任務靜止後才可成功；同步化 `addListener()` 與終止事件發送邊界。
+
+### 10. `JAVA-3` — `CkartaServletInputStream` 持鎖呼叫不可信 `ReadListener` 與 `BodySource`
+- **位置**：`java/org/ckarta/servlet/CkartaServletInputStream.java:116-139, 338-345, 377-392, 405-421`
+- **驗證**：靜態審查確認
+- **問題**：`synchronized (listenerLock)` 直接包覆 `onDataAvailable()`、`onAllDataRead()`、`onError()` 與 `source.setReadInterest()`/`setErrorInterest()`，應用程式回呼若與其他執行緒互動易引發 AB-BA 死鎖或重入狀態異常（違反 `THREAD_MODEL.md` Invariant #2 / Rule #5）。
+- **建議修正**：僅在狀態檢查與切換期間持有鎖，釋放鎖後再呼叫外部回呼，並以狀態機防止並發重入。
+
+### 11. `JAVA-4` — `CkartaServletInputStream.close()` 缺乏同步，允許雙重 `source.close()` 與併發 `read()`
+- **位置**：`java/org/ckarta/servlet/CkartaServletInputStream.java:66, 112-139, 168-195, 426-435`
+- **驗證**：靜態審查確認
+- **問題**：`closed` 為一般 `volatile boolean`，`close()` 的檢查與設定非原子操作，併發呼叫可雙重觸發 `source.close()`，且 `close()` 可能與執行中的 `source.read()` 同時操作底層原生資源。
+- **建議修正**：以 `AtomicBoolean.compareAndSet` 確保 `source.close()` 僅執行一次，並協調 `read()` 與 `close()` 的資源生命週期。
+
+### 12. `JAVA-5` — `CkartaServletInputStream` 非阻塞狀態機多項競態
+- **位置**：`java/org/ckarta/servlet/CkartaServletInputStream.java:67, 86-101, 206, 298-307, 309-423`
+- **驗證**：靜態審查確認
+- **問題**：
+  1. `isReady()` 在 `source.isReady()` 回傳 `false` 後才設 `waitingForData`（L97-L100）且未重檢，與 `onBodyReadable`（L315）競態造成遺失喚醒。
+  2. `invokeDataAvailable` 的例外處理在 `listenerLock` 之外（L338-L350），可能與 `onAllDataRead`（L377-L392）形成雙重終止回呼。
+  3. `callbackActive` 為全域布林（L67/L206/L300），可跨執行緒繞過 `readyPermit` 檢查，或在單次回呼內允許未呼叫 `isReady()` 的連續讀取。
+  4. `executor.execute` 拋出 `RejectedExecutionException` 時，已 CAS 設定的通知旗標未還原（L319-L323, L371-L375, L399-L403）。
+- **建議修正**：在設定 `waitingForData` 後重檢資料可用性；以原子終止狀態保證 `onAllDataRead`/`onError` 互斥；以 `ThreadLocal` 取代全域 `callbackActive` 並修正 `readyPermit` 檢查；在提交失敗時回滾通知旗標。
+
+### 13. `JAVA-9` — `CkartaRuntime` 關閉逾時即返回、請求卡死風險與 `public static` 控制面暴露
+- **位置**：`java/org/ckarta/bootstrap/CkartaRuntime.java:42-169`；`c/jni/ck_jni_runtime.c:261-295, 455-483, 584-624`
+- **驗證**：靜態審查確認（與 `RT-2` 相關）
+- **問題**：
+  1. `stop()`（L60-L87）在 5 秒逾時呼叫 `shutdownNow()` 後即返回，未確認 worker 已退出，若 worker 仍持有原生緩衝區或阻塞於 `publishCompletion`，後續原生 teardown 可能造成 UAF（違反 `THREAD_MODEL.md` Invariant #4/#5）。
+  2. `dispatchAsync` 在收到 `publishCompletion` 回傳 `2`（queue closed）時不拋例外（L149/L165），使 `ck_worker_main` 略過 `ck_request_fail()`；且 worker lambda 僅捕捉 `RuntimeException`（L136），遇 `Error` 會略過 `publishCompletion()` 導致原生請求卡在 `RUNNING`。
+  3. `start()`、`stop()`、`dispatchAsync()` 皆為 `public static`，在無 `SecurityManager` 環境下任何應用碼均可直接呼叫 `stop()`（DoS）或注入偽造 dispatch。
+- **建議修正**：收斂 JNI 入口可見性（改為 `private static` 或封裝於內部模組）；以 `finally` 確保異常/Error 皆發布完成事件；`stop()` 回傳明確狀態指示是否成功靜止。
+
+---
+
+## Medium（14）
+
+### 14. `RT-2` — `dispatchAsync` 拒絕路徑於提交執行緒同步阻塞 `publishCompletion`
+- **位置**：`c/jni/ck_jni_runtime.c:261-295, 297-355, 571-699`；`java/org/ckarta/bootstrap/CkartaRuntime.java:17, 47-54, 156-169`
+- **驗證**：靜態審查確認（與 `JAVA-9` 相關）
+- **問題**：`CkartaRuntime.dispatchAsync` 在 `RejectedExecutionException` 時於 C 提交執行緒同步呼叫 `publishCompletion`（`push_wait(INFINITE)`），違反 `JNI_ABI.md` §17；在 `dispatch_async_smoke` 一次提交超過 64–81 筆請求（64 格 ring + 16 格 Java queue）時會與呼叫端互等死鎖。另 `ck_call_start` 失敗路徑（L348）先 `unbind` 而未先 `close` completion queue，與自身鎖順序註解不一致。
+- **建議修正**：拒絕路徑直接回傳錯誤/拋出例外交由原生端處理，不在提交執行緒阻塞寫入 completion queue。
+
+### 15. `RT-5` — `ck_runtime_init` 無鎖讀取 `bootstrap_done` 與 `vm`/`shutdown_status` 資料競態
+- **位置**：`c/jni/ck_jni_runtime.c:227-234, 402, 411, 429, 435, 459-475, 584, 619, 643, 770-772, 840-856`
+- **驗證**：靜態審查確認
+- **問題**：L856 在釋放 `runtime->lock` 後讀取 `runtime->bootstrap_done`，若 `SleepConditionVariableCS` 錯誤設 `shutdown_requested = 1` 後 bootstrap 於 L855–L856 間完成並進入 teardown，`ck_runtime_init` 可能誤回 `0`。此外 `vm` 與 `shutdown_status` 在多處無鎖寫入/讀取，與持鎖存取形成 C11 data race（違反 `THREAD_MODEL.md` Invariant #1）。
+- **建議修正**：在 `runtime->lock` 內快照 `bootstrap_done` 並統一所有 `vm`/`shutdown_status` 存取的同步邊界。
+
+### 16. `RT-6` — `ck_request_fail` 過渡態 `CK_REQUEST_FAILING` 提前對外可見
+- **位置**：`c/jni/ck_request.c:173-177, 205-221, 225-239, 256-261`
+- **驗證**：靜態審查確認
+- **問題**：併發的 `finish`/`cancel`/`fail` 看到 `CK_REQUEST_FAILING` 時即回傳 `1`，此時 `request->error = *error` 與 release-store `CK_REQUEST_FAILED` 尚未完成，導致呼叫端觀測到 `ck_request_error() == NULL` 或過早回收 `ck_request_t`（違反 `docs/JNI_ABI.md` §3）。
+- **建議修正**：讓呼叫端明確區分過渡態，或等待 `CK_REQUEST_FAILED` 發布完成後才回報終止。
+
+### 17. `RT-7` — `ck_config_dump`（`-T`）未跳脫特殊字元
+- **位置**：`c/config/ck_config.c:105-137, 367-376`
+- **驗證**：PoC 實測確認
+- **問題**：`ck_config_dump` 直接以 `printf("class_path \"%s\";\n", ...)` 輸出解碼後的字串，未重新跳脫 `\`、`"`、`\n`、`\t`，導致合法 Windows 路徑（如 `C:\app\classes`）dump 後無法重新解析，且含引號與換行的設定值會在 `-T` 輸出中注入額外行。
+- **建議修正**：輸出引號字串前對 `\`、`"`、`\n`、`\t` 執行跳脫。
+
+### 18. `RT-8` — `ck_config_load_file` 多項輸入解析與長度驗證缺陷
+- **位置**：`c/config/ck_config.c:9, 80-168, 231-318`；`c/jni/ck_jni_runtime.c:393, 407-415`
+- **驗證**：PoC 實測確認
+- **問題**：
+  1. 末行含內嵌 `\0` 時，`fgets`+`strchr` 在 `\0` 停止且因 `feof(file)` 為真而靜默忽略後續內容（違反 `SECURITY_BASELINE.md` §5）。
+  2. 空引號 token（`""`）或行首 `;` 使 `ck_config_parse_token` 回傳 `-1` 但未寫入 `error` 緩衝區（`main.c:120` 會印空錯誤，未預先歸零的 library 呼叫端則會讀到未初始化記憶體）。
+  3. 結束引號後未強制要求空白/`;`/`#`（`"class_path""build/classes";` 可通過）。
+  4. 4078–4094 bytes 的 `class_path` 可通過 `-t` 驗證，但在 `ck_bootstrap_main` 組合 `-Djava.class.path=%s` 時超出 `option_string[4096]` 以 `JNI_EINVAL` 失敗。
+- **建議修正**：改用長度感知讀取拒絕 NUL 位元組；確保每個錯誤分支皆填寫 `error`；強制檢查 token 分隔符；統一 `class_path` 上限與 JVM 參數緩衝區容量。
+
+### 19. `NET-3` — 建立 Socket 未帶 `WSA_FLAG_NO_HANDLE_INHERIT`
+- **位置**：`c/net/ck_iocp_listener.c:201-202, 331-332`
+- **驗證**：PoC 實測確認（已實測確認不會導致 IOCP teardown 卡死，故列為 Medium）
+- **問題**：監聽與 AcceptEx socket 皆未設 `WSA_FLAG_NO_HANDLE_INHERIT`，以 `bInheritHandles = TRUE` 啟動的子行程會繼承活躍 socket，造成主行程關閉 socket 後 port 仍被佔用、客戶端 TCP 連線不斷線。
+- **建議修正**：於兩處 `WSASocketW` 旗標加入 `WSA_FLAG_NO_HANDLE_INHERIT`。
+
+### 20. `NET-4` — `active_callbacks` 與 `callbacks_idle_event` 非原子更新
+- **位置**：`c/net/ck_iocp_worker.c:62-75, 184-189`
+- **驗證**：靜態審查確認
+- **問題**：`InterlockedIncrement`/`ResetEvent` 與 `InterlockedDecrement`/`SetEvent` 分離執行，Worker A 延遲的 `SetEvent` 可覆寫 Worker B 的 `ResetEvent`，使 `worker_pool_stop` 過早喚醒並誤報 `-ERROR_BUSY`。
+- **建議修正**：以 `CRITICAL_SECTION` + `CONDITION_VARIABLE` 或 `WaitOnAddress` 保護 `active_callbacks` 歸零等待。
+
+### 21. `NET-5` — Partial `WSASend` 續傳繞過 `runtime->shutting_down` 閘門
+- **位置**：`c/net/ck_iocp_connection.c:359-378`（對照 `c/net/ck_iocp_listener.c:476-477`）
+- **驗證**：PoC 實測確認
+- **問題**：Partial send 續傳僅檢查 `connection->closing`，未檢查 `runtime->shutting_down`，`begin_shutdown` 之後慢速對端仍可持續觸發新的 `WSASend` 提交。
+- **建議修正**：續傳前透過 `ck_net_runtime_submission_enter` 或檢查 `runtime->shutting_down` 一併納入 shutdown 閘門。
+
+### 22. `HTTP-4` — Chunked decoder 接受 `chunk-ext` 後尾隨 BWS
+- **位置**：`c/http/ck_http_chunked.c:89-135`（L116, L128）
+- **驗證**：PoC 實測確認
+- **問題**：`parse_chunk_size` 在 `chunk-ext-name` 與 `chunk-ext-val` 後無條件呼叫 `skip_bws`，接受如 `1;a \r\n` 的尾隨空白，與 RFC 9112 §7.1.1 ABNF（以及自身 L110 拒絕 `1 \r\n` 的規則）不一致。
+- **建議修正**：僅在後續字元為 `=` 或 `;` 時消耗 BWS，若 `skip_bws` 抵達行尾則拒絕。
+
+### 23. `JAVA-1` — `CkartaAsyncContext.tryTerminate()` 狀態發布早於 `cycleBinding.invalidate()` 及 `ALREADY_CLAIMED` 競態
+- **位置**：`java/org/ckarta/servlet/CkartaAsyncContext.java:38-44, 182-239`（L197-L210, L227-L231）；`java/org/ckarta/servlet/CkartaAsyncCycleBinding.java:140-168`（L160-L163）
+- **驗證**：靜態審查確認
+- **問題**：
+  1. L227 先將狀態設為 `State.COMPLETED`，才在 L230 呼叫 `cycleBinding.invalidate()`，期間其他執行緒可完成 `recycle()` 並留下 `cycleBinding.isActive() == true` 的空窗。
+  2. 依 `docs/JNI_ABI.md` §20，`ALREADY_CLAIMED` 對應同事件重複宣告（`1 = ALREADY_SAME`），但 `tryTerminate()` 允許 `ALREADY_CLAIMED` 直接落入 Java CAS（L197-L210），使同事件後到執行緒可能搶贏 native 勝者的 Java CAS（例如併發 `error(e1)`/`error(e2)` 時替換例外），且公開介面 `TerminalDecision.ALREADY_CLAIMED` 未明載此同事件前提。
+- **建議修正**：在發布 `State.COMPLETED` 前完成 `cycleBinding.invalidate()`；對 `ALREADY_CLAIMED` 不應再次競搶 Java 終止轉換。
+
+### 24. `JAVA-6` — `NativeRequest` 忽略 `metadata.position()` 且接受負數 `handle`
+- **位置**：`java/org/ckarta/connector/NativeRequest.java:25, 43-73, 108-130`
+- **驗證**：靜態審查確認
+- **問題**：建構子依 `metadata.position()` 驗證長度，但僅保存 `metadata.asReadOnlyBuffer()` 而未 `.slice()`，後續存取器均自絕對位移 `0` 起算。目前 JNI 呼叫端（`NewDirectByteBuffer`）起始 position 為 `0`，但若公開建構子傳入非零 position / pooled `ByteBuffer`，將靜默讀到視窗外記憶體。另 L25 允許負數 `handle`，與 C 端 `request_id <= 0` 不符。
+- **建議修正**：建構子改存 `metadata.slice().asReadOnlyBuffer()`（並複製 byte order），且拒絕 `handle <= 0`。
+
+### 25. `JAVA-7` — `CkartaServletRequestAdapter.startAsync()` 失敗未回滾與重入暴露舊 context
+- **位置**：`java/org/ckarta/servlet/CkartaServletRequestAdapter.java:106-115, 155-195`
+- **驗證**：靜態審查確認
+- **問題**：`startAsync()` 在建構 `CkartaAsyncCycleBinding` 之前即設 `asyncStarted`/`asyncCycleStarted`，若註冊拋出例外未回滾，將永久毒化狀態；另完成後重呼 `startAsync()` 於 L155 短暫設 `asyncStarted = true` 再於 L163 清除，期間併發 `getAsyncContext()` 可取得已完成的舊 `asyncContext`。
+- **建議修正**：以 `try/catch` 回滾註冊失敗狀態，並在檢查已啟動過週期前避免將 `asyncStarted` 切換為 `true`。
+
+### 26. `JAVA-8` — `CkartaServletRequestAdapter` 未覆寫 `setRequest()` 且依賴可覆寫的 `isWrapperFor()`
+- **位置**：`java/org/ckarta/servlet/CkartaServletRequestAdapter.java:20, 82-97, 118-136`
+- **驗證**：靜態審查確認
+- **問題**：未覆寫 `ServletRequestWrapper.setRequest()`，外部程式碼可置換底層 request 以繞過 `isAsyncSupported()`、覆蓋安全傳輸相關屬性，或呼叫 `adapter.setRequest(adapter)` 造成 `StackOverflowError`；`acceptsAsyncRequest`/`Response` 亦依賴非 final 的 `isWrapperFor()`。
+- **建議修正**：覆寫 `setRequest()` 拒絕置換（或限制為不可變），並改以明確 unwrap 鏈驗證容器原始物件。
+
+### 27. `JAVA-10` — `AsyncListener` 執行時 `AsyncContext` 已非 `ACTIVE`，且 `createListener()` 使用 `setAccessible(true)`
+- **位置**：`java/org/ckarta/servlet/CkartaAsyncContext.java:210-263`；`java/org/ckarta/servlet/CkartaServletAsyncContext.java:100-176`；`java/org/ckarta/servlet/CkartaServletRequestAdapter.java:172-186`
+- **驗證**：靜態審查確認
+- **問題**：`tryTerminate()` 先切換 `state` 並執行 `terminalSink`（將 `asyncStarted` 設為 `false`，L183）才呼叫 `fireListenerOnce()`，導致 listener 內呼叫 `event.getAsyncContext().getRequest()`/`.getResponse()`/`.getTimeout()`/`.complete()` 均因 `checkActive()` 拋出 `IllegalStateException`（且被 L248 `catch (Throwable)` 連同 `Error` 一併吞掉）。另 `createListener()`（L111）使用 `getDeclaredConstructor()` + `setAccessible(true)`，繞過 private 建構子存取限制。
+- **建議修正**：依 Servlet 規格順序於終止定案前執行 `onTimeout`/`onError` listener，並區分 `onComplete` 存取規則；`createListener()` 改用 `getConstructor()`。
+
+---
+
+## Low（5）
+
+| 編號 | 摘要 | 位置 | 驗證 |
+|---|---|---|---|
+| `NET-6` | 跨模組契約不一致：`ck_net_connection_retire` 在 RECEIVE 錯誤時保留 `bytes_transferred > 0`，`ck_net_http_input_accept_receive` 拒收並回傳 `-ERROR_INVALID_DATA`（呼叫端仍保有 result 所有權）但未設 `reader->terminal = 1`，使 `next()` 持續回傳 `NEED_RECEIVE` | `c/net/ck_iocp_http_input.c:51-61`、`c/net/ck_iocp_connection.c:286-297, 383-389` | PoC 實測確認 |
+| `NET-7` | `ck_net_http_output_submit` 在 CAS 前無鎖讀取非原子 `output->buffer_length`（L63，與併發 `prepare` L51 競態），且失敗回滾使用無條件 `InterlockedExchange`（L75）而非 CAS | `c/net/ck_iocp_http_output.c:51-55, 58-78` | 靜態審查確認 |
+| `HTTP-5` | 解析器終止錯誤碼（414/431/501）在重入時被覆寫為 `BAD_REQUEST`；`ck_http_input_eof` 未檢查失敗狀態而誤回 `EOF_INCOMPLETE` | `c/http/ck_http_parser.c:579`、`c/http/ck_http_input.c:185-205` | PoC 實測確認 |
+| `HTTP-6` | `CK_HTTP_CHUNKED_MAX_TRAILER_BYTES` 存在 1-byte 邊界誤差（16385 > 16384 仍通過）；超過 `CK_HTTP_CHUNKED_MAX_TRAILERS` 回傳 `BAD_REQUEST` 而非 `TOO_LARGE` | `c/http/ck_http_chunked.c:323-353` | PoC 實測確認 |
+| `NET-8` | `ck_net_iocp_worker_pool_stop` 先快照 `first_error` 再 `CloseHandle`，錯誤在 `memset` 後遺失；`worker_pool_start`（及 `ck_jni_runtime.c:663, 830`）將 POSIX `errno` 混入 Win32 錯誤碼空間 | `c/net/ck_iocp_worker.c:138, 209-227` | 靜態審查確認 |

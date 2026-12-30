@@ -584,3 +584,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - This is CI evidence for the exact source/test commit. It does not establish production network dispatch, global network drain, Servlet TCK conformance or exhaustive scheduler coverage.
 - User-provided local `make test` output predates this change and applies to base HEAD `d808662b2cf3d043703833d8b784a02d264196f0`; local UCRT64 verification of the new source/test commit remains pending.
 
+## 2026-12-30 — Serialize JNI runtime state publication (RT-5)
+
+- Audited every `bootstrap_done`, `shutdown_status`, and `JavaVM *` access in `c/jni/ck_jni_runtime.c` against the runtime critical-section ownership and active-dispatch-worker lifetime.
+- `ck_runtime_init` now snapshots `bootstrap_done` before releasing `runtime->lock`. Bootstrap publishes the VM pointer under that lock. Dispatch admission captures the VM pointer while reserving an active worker; the worker uses the captured pointer, and its active reference remains held through detach/final VM access.
+- Shutdown-status first-error writes performed outside an existing locked region now use a helper that serializes the check-and-set; post-join VM/status reads use a lock-protected snapshot. JVM destruction clears the shared VM pointer under the lock.
+- Updated the current thread-model and security-baseline owners. No ABI, public API, document ownership, or production network integration changed.
+- Verification at commit preparation: transformation assertions and source-level access inventory/read-back only. Exact-commit Windows UCRT64 workflow is pending; no local MSYS2/UCRT64 compile or test is claimed.

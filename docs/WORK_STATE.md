@@ -246,3 +246,9 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - **User-side verification:** the supplied local `make test` output belongs to preceding HEAD `d808662b2cf3d043703833d8b784a02d264196f0`; rerun `make test` on the current source HEAD to establish local UCRT64 verification. No local MSYS2/Windows build is claimed here.
 - **Remaining:** this only hardens the JNI smoke completion path. Production network worker drain, global network completion drain, Java task error/ByteBuffer findings, Servlet TCK, fuzz/sanitizer and clean-machine deployment remain separate gates.
 
+## 22. JNI runtime state publication — RT-5
+
+- Updated the JNI smoke runtime so `bootstrap_done` is consumed as a lock-protected snapshot; `JavaVM *` is published, captured for each dispatch worker, and cleared under `runtime->lock`; workers retain their active-worker reservation through their final use of the captured VM pointer.
+- Moved shutdown-status updates that can race with dispatch/shutdown activity behind the runtime lock. Reads used after bootstrap join are captured while holding the same lock.
+- The historical RT-5 finding is addressed for this JNI smoke runtime only. Production network-runtime publication remains outside this implementation slice.
+- Exact-commit Windows UCRT64 CI and post-change source/test read-back: PENDING. No local UCRT64 execution is claimed for this change.

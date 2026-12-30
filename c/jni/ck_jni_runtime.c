@@ -13,6 +13,7 @@
 struct ck_worker_args
 {
 	ck_runtime_t *runtime;
+	JavaVM *vm;
 	ck_request_t *requests;
 	size_t request_count;
 	int result;
@@ -138,6 +139,17 @@ static void ck_runtime_publish_bootstrap(ck_runtime_t *runtime, int status)
 	LeaveCriticalSection(&runtime->lock);
 }
 
+static void ck_runtime_record_shutdown_status(ck_runtime_t *runtime,
+		int status)
+{
+	EnterCriticalSection(&runtime->lock);
+	if (runtime->shutdown_status == 0)
+	{
+		runtime->shutdown_status = status;
+	}
+	LeaveCriticalSection(&runtime->lock);
+}
+
 static int ck_runtime_load_jvm(ck_runtime_t *runtime)
 {
 	wchar_t java_home[32768];
@@ -223,8 +235,17 @@ static void ck_runtime_unload_jvm(ck_runtime_t *runtime)
 static jint ck_runtime_destroy_jvm(ck_runtime_t *runtime, JavaVM *vm)
 {
 	jint result;
+	int matches;
 
-	if (runtime == NULL || vm == NULL || runtime->vm != vm)
+	if (runtime == NULL || vm == NULL || !runtime->sync_initialized)
+	{
+		return JNI_ERR;
+	}
+
+	EnterCriticalSection(&runtime->lock);
+	matches = runtime->vm == vm;
+	LeaveCriticalSection(&runtime->lock);
+	if (!matches)
 	{
 		return JNI_ERR;
 	}
@@ -232,14 +253,13 @@ static jint ck_runtime_destroy_jvm(ck_runtime_t *runtime, JavaVM *vm)
 	result = (*vm)->DestroyJavaVM(vm);
 	if (result != JNI_OK)
 	{
-		if (runtime->shutdown_status == 0)
-		{
-			runtime->shutdown_status = (int)result;
-		}
+		ck_runtime_record_shutdown_status(runtime, (int)result);
 		return result;
 	}
 
+	EnterCriticalSection(&runtime->lock);
 	runtime->vm = NULL;
+	LeaveCriticalSection(&runtime->lock);
 	ck_native_completion_queue_unbind(&runtime->completion_queue);
 	ck_runtime_unload_jvm(runtime);
 	return JNI_OK;
@@ -248,11 +268,20 @@ static jint ck_runtime_destroy_jvm(ck_runtime_t *runtime, JavaVM *vm)
 #ifdef CKARTA_TEST_BUILD
 jint ck_runtime_test_destroy_jvm(ck_runtime_t *runtime)
 {
-	if (runtime == NULL || runtime->vm == NULL)
+	JavaVM *vm;
+
+	if (runtime == NULL || !runtime->sync_initialized)
 	{
 		return JNI_ERR;
 	}
-	return ck_runtime_destroy_jvm(runtime, runtime->vm);
+	EnterCriticalSection(&runtime->lock);
+	vm = runtime->vm;
+	LeaveCriticalSection(&runtime->lock);
+	if (vm == NULL)
+	{
+		return JNI_ERR;
+	}
+	return ck_runtime_destroy_jvm(runtime, vm);
 }
 
 int ck_runtime_test_bind_completion_queue(ck_completion_queue_t *queue)
@@ -440,7 +469,7 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	start_status = ck_runtime_load_jvm(runtime);
 	if (start_status != 0)
 	{
-		runtime->shutdown_status = start_status;
+		ck_runtime_record_shutdown_status(runtime, start_status);
 		ck_runtime_publish_bootstrap(runtime, start_status);
 		return 1;
 	}
@@ -449,7 +478,7 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 			"-Djava.class.path=%s", runtime->class_path);
 	if (option_length < 0 || (size_t)option_length >= sizeof(option_string))
 	{
-		runtime->shutdown_status = JNI_EINVAL;
+		ck_runtime_record_shutdown_status(runtime, JNI_EINVAL);
 		ck_runtime_publish_bootstrap(runtime, JNI_EINVAL);
 		ck_runtime_unload_jvm(runtime);
 		return 1;
@@ -467,13 +496,15 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	if (create_result != JNI_OK || vm == NULL || env == NULL)
 	{
 		start_status = create_result == JNI_OK ? JNI_ERR : (int)create_result;
-		runtime->shutdown_status = start_status;
+		ck_runtime_record_shutdown_status(runtime, start_status);
 		ck_runtime_publish_bootstrap(runtime, start_status);
 		ck_runtime_unload_jvm(runtime);
 		return 1;
 	}
 
+	EnterCriticalSection(&runtime->lock);
 	runtime->vm = vm;
+	LeaveCriticalSection(&runtime->lock);
 	start_status = ck_call_start(env, &runtime->completion_queue);
 
 	EnterCriticalSection(&runtime->lock);
@@ -511,21 +542,21 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	if (start_status == 0)
 	{
 		stop_status = ck_call_stop(env);
-		if (stop_status != 0 && runtime->shutdown_status == 0)
+		if (stop_status != 0)
 		{
-			runtime->shutdown_status = stop_status;
+			ck_runtime_record_shutdown_status(runtime, stop_status);
 		}
 	}
-	else if (runtime->shutdown_status == 0)
+	else
 	{
-		runtime->shutdown_status = start_status;
+		ck_runtime_record_shutdown_status(runtime, start_status);
 	}
 
 	{
 		int close_status = ck_completion_queue_close(&runtime->completion_queue);
-		if (close_status < 0 && runtime->shutdown_status == 0)
+		if (close_status < 0)
 		{
-			runtime->shutdown_status = close_status;
+			ck_runtime_record_shutdown_status(runtime, close_status);
 		}
 	}
 
@@ -563,10 +594,7 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 		stop_status = ck_call_await_stopped(env);
 		if (stop_status != 0)
 		{
-			if (runtime->shutdown_status == 0)
-			{
-				runtime->shutdown_status = stop_status;
-			}
+			ck_runtime_record_shutdown_status(runtime, stop_status);
 			fprintf(stderr,
 					"CKARTA_JAVA_EXECUTOR_STOP_ERROR status=%d; JVM retained\n",
 					stop_status);
@@ -697,7 +725,7 @@ static unsigned __stdcall ck_worker_main(void *argument)
 		goto worker_done;
 	}
 
-	result = (*runtime->vm)->AttachCurrentThread(runtime->vm,
+	result = (*worker->vm)->AttachCurrentThread(worker->vm,
 			(void **)&env, NULL);
 	if (result != JNI_OK)
 	{
@@ -732,7 +760,7 @@ static unsigned __stdcall ck_worker_main(void *argument)
 		}
 	}
 
-	if ((*runtime->vm)->DetachCurrentThread(runtime->vm) != JNI_OK
+	if ((*worker->vm)->DetachCurrentThread(worker->vm) != JNI_OK
 			&& worker->result == 0)
 	{
 		worker->result = -1;
@@ -762,6 +790,7 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 	DWORD wait_result;
 	DWORD wait_error;
 	int rejected;
+	JavaVM *vm;
 	int worker_result;
 	LONG handoff;
 
@@ -772,9 +801,10 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 	}
 
 	EnterCriticalSection(&runtime->lock);
+	vm = runtime->vm;
 	rejected = !runtime->sync_initialized || runtime->shutdown_requested
 			|| runtime->shutdown_complete || runtime->shutdown_joining
-			|| runtime->vm == NULL
+			|| vm == NULL
 			|| runtime->active_dispatch_workers == ULONG_MAX;
 	if (!rejected)
 	{
@@ -793,6 +823,7 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 		return -ERROR_NOT_ENOUGH_MEMORY;
 	}
 	worker->runtime = runtime;
+	worker->vm = vm;
 	worker->requests = requests;
 	worker->request_count = request_count;
 
@@ -953,6 +984,8 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 	DWORD wait_result;
 	DWORD wait_error;
 	int status;
+	int bootstrap_done;
+	JavaVM *vm;
 
 	if (runtime == NULL || class_path == NULL || class_path[0] == '\0'
 			|| runtime->sync_initialized)
@@ -979,8 +1012,10 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 		status = errno == 0 ? -ERROR_NOT_ENOUGH_MEMORY : -errno;
 		if (ck_completion_queue_destroy(&runtime->completion_queue) != 0)
 		{
+			EnterCriticalSection(&runtime->lock);
 			runtime->shutdown_complete = 1;
 			runtime->shutdown_status = status;
+			LeaveCriticalSection(&runtime->lock);
 			return status;
 		}
 		DeleteCriticalSection(&runtime->lock);
@@ -1004,9 +1039,10 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 		}
 	}
 	status = runtime->bootstrap_status;
+	bootstrap_done = runtime->bootstrap_done;
 	LeaveCriticalSection(&runtime->lock);
 
-	if (!runtime->bootstrap_done || status != 0)
+	if (!bootstrap_done || status != 0)
 	{
 		wait_result = ck_runtime_wait_for_single_object(runtime->bootstrap_thread,
 			INFINITE, CK_RUNTIME_WAIT_SITE_BOOTSTRAP_INIT);
@@ -1041,6 +1077,7 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 		}
 
 		(void)CloseHandle(runtime->bootstrap_thread);
+		EnterCriticalSection(&runtime->lock);
 		runtime->bootstrap_thread = NULL;
 		runtime->bootstrap_thread_started = 0;
 		runtime->shutdown_complete = 1;
@@ -1048,12 +1085,14 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 		{
 			status = runtime->shutdown_status;
 		}
+		vm = runtime->vm;
+		LeaveCriticalSection(&runtime->lock);
 
 		/*
 		 * DestroyJavaVM failure leaves vm, the closed queue, and its callback
 		 * binding live. Do not free or clear any of that storage on rollback.
 		 */
-		if (runtime->vm != NULL)
+		if (vm != NULL)
 		{
 			return status == 0 ? -1 : status;
 		}
@@ -1170,11 +1209,11 @@ int ck_runtime_shutdown(ck_runtime_t *runtime)
 
 void ck_runtime_destroy(ck_runtime_t *runtime)
 {
-	if (runtime == NULL || !runtime->sync_initialized
-			|| !runtime->shutdown_complete || runtime->vm != NULL)
+	if (runtime == NULL || !runtime->sync_initialized)
 		return;
 	EnterCriticalSection(&runtime->lock);
-	if (runtime->active_dispatch_workers != 0UL
+	if (!runtime->shutdown_complete || runtime->vm != NULL
+			|| runtime->active_dispatch_workers != 0UL
 			|| runtime->shutdown_joining)
 	{
 		LeaveCriticalSection(&runtime->lock);

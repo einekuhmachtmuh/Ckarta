@@ -20,6 +20,8 @@ JNI smoke dispatch reserves `active_dispatch_workers` under the runtime lock bef
 
 Bootstrap HANDLE ownership is exclusive. `ck_runtime_shutdown` sets `shutdown_joining` under the runtime lock before waiting/closing. A concurrent caller returns `ERROR_BUSY` rather than waiting on a HANDLE another caller may close; after the current owner completes or reports a wait failure, a later call can observe the stored result or retry the retained handle. These changes cover the JNI smoke submission worker and bootstrap thread only; the separate production IOCP worker-pool drain remains pending.
 
+Runtime publication is also serialized by `runtime->lock`: the bootstrap thread publishes `vm` before it publishes `bootstrap_done`; `ck_runtime_init` copies `bootstrap_done` while still holding the lock; and dispatch admission snapshots `vm` while reserving `active_dispatch_workers`. The worker uses only that captured `JavaVM *` and releases its active reference after its final VM/runtime access. Shutdown-status first-error updates outside an existing critical section use a lock-taking helper; readers take the same lock. No shared runtime status field may be reread after releasing the lock when a local snapshot is sufficient.
+
 Each native worker that calls `AttachCurrentThread` detaches on that same worker before exit. `JNIEnv*` is thread-local and must not be cached or passed between threads. `DestroyJavaVM` is called only after the submitting native worker has joined and Java stop has completed.
 
 ## Current synchronization primitives

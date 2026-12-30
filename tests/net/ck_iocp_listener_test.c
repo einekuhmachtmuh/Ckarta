@@ -50,6 +50,7 @@ int main(void)
 	SOCKADDR_IN accepted_local_address;
 	SOCKET client_socket = INVALID_SOCKET;
 	SOCKET cancel_client = INVALID_SOCKET;
+	SOCKET reset_client = INVALID_SOCKET;
 	SOCKET unclosed_accept_socket = INVALID_SOCKET;
 	SOCKET accepted_socket = INVALID_SOCKET;
 	int peer_length = (int)sizeof(peer_address);
@@ -63,6 +64,7 @@ int main(void)
 	int small_client_received = 0;
 	int cancel_receive_retired = 0;
 	int cancel_send_retired = 0;
+	LINGER reset_linger;
 	u_long nonblocking = 1;
 	char received_byte = 0;
 	int receive_count;
@@ -227,6 +229,39 @@ int main(void)
 	assert(ck_net_connection_close(&connection) == 0);
 	assert(ck_net_connection_destroy(&connection) == 0);
 	close_client(&client_socket);
+
+	/*
+	 * A peer abortive close is a transport failure, not a local close
+	 * cancellation and not a successful zero-byte EOF.
+	 */
+	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
+	reset_client = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, WSA_FLAG_OVERLAPPED);
+	assert(reset_client != INVALID_SOCKET);
+	assert(connect(reset_client, (const SOCKADDR *)&local_address,
+			(int)sizeof(local_address)) == 0);
+	wait_for_accept(&runtime, &listener, &accepted_socket);
+	assert(ck_net_connection_init(&runtime, &connection, accepted_socket) == 0);
+	accepted_socket = INVALID_SOCKET;
+	assert(ck_net_connection_post_receive(&connection)
+			== CK_NET_SUBMISSION_PENDING);
+	reset_linger.l_onoff = 1;
+	reset_linger.l_linger = 0;
+	assert(setsockopt(reset_client, SOL_SOCKET, SO_LINGER,
+			(const char *)&reset_linger, (int)sizeof(reset_linger)) == 0);
+	assert(closesocket(reset_client) == 0);
+	reset_client = INVALID_SOCKET;
+	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_RECEIVE);
+	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	assert(io_result.error == WSAECONNRESET);
+	assert(!io_result.cancelled_by_close);
+	assert(!io_result.peer_eof);
+	assert(io_result.bytes_transferred == 0);
+	ck_net_io_result_release(&io_result);
+	assert(ck_net_connection_close(&connection) == 0);
+	assert(ck_net_connection_destroy(&connection) == 0);
 
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
 	cancel_client = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,

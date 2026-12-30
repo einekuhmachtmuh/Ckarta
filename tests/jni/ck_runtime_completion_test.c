@@ -123,7 +123,7 @@ int main(void)
 	JavaVM partial_mock_vm = &mock_partial_jni_invoke;
 	JavaVM success_mock_vm = &mock_success_jni_invoke;
 	JavaVM mock_vm = &mock_jni_invoke;
-	ck_request_t requests[3];
+	ck_request_t requests[4];
 	ck_completion_record_t completion;
 	int shutdown_result;
 	int bootstrap_result;
@@ -153,6 +153,7 @@ int main(void)
 	init_running_request(&requests[0], 101);
 	init_running_request(&requests[1], 102);
 	init_running_request(&requests[2], 103);
+	init_running_request(&requests[3], 104);
 
 	memset(&completion, 0, sizeof(completion));
 	completion.request_id = requests[0].descriptor.request_id;
@@ -213,15 +214,31 @@ int main(void)
 	completion.request_id = 103;
 	completion.owner_token = requests[2].descriptor.owner_token;
 	completion.lifetime_token = requests[2].descriptor.lifetime_token;
-	completion.status = 7;
+	completion.status = CK_RUNTIME_COMPLETION_STATUS_FATAL_JAVA_ERROR;
 	assert(ck_completion_queue_push(&runtime.completion_queue,
 			&completion) == 0);
-	assert(ck_runtime_poll_completion(&runtime, requests, 3)
+	assert(ck_runtime_poll_completion(&runtime, requests, 4)
 			== CK_RUNTIME_COMPLETION_FATAL);
 	assert(ck_request_state(&requests[2]) == CK_REQUEST_RUNNING);
 	assert(ck_request_error(&requests[2]) == NULL);
 	assert(runtime.shutdown_requested == 1);
 	assert(runtime.shutdown_status == -ERROR_INVALID_DATA);
+	printf("CKARTA_JAVA_TASK_FATAL_STATUS_OK\n");
+
+	/* Unknown private ABI status remains a separate fatal protocol error. */
+	completion.request_id = requests[3].descriptor.request_id;
+	completion.owner_token = requests[3].descriptor.owner_token;
+	completion.lifetime_token = requests[3].descriptor.lifetime_token;
+	completion.status = 7;
+	assert(ck_completion_queue_push(&runtime.completion_queue,
+			&completion) == 0);
+	assert(ck_runtime_poll_completion(&runtime, requests, 4)
+			== CK_RUNTIME_COMPLETION_FATAL);
+	assert(ck_request_state(&requests[3]) == CK_REQUEST_RUNNING);
+	assert(ck_request_error(&requests[3]) == NULL);
+	assert(runtime.shutdown_requested == 1);
+	assert(runtime.shutdown_status == -ERROR_INVALID_DATA);
+	printf("CKARTA_UNKNOWN_COMPLETION_FATAL_STATUS_OK\n");
 
 	runtime.vm = (JavaVM *)(uintptr_t)1U;
 	runtime.shutdown_complete = 1;

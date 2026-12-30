@@ -17,6 +17,20 @@ public final class CkartaRuntime
 	private static final int EXECUTOR_QUEUE_CAPACITY = 16;
 	static final int DISPATCH_ACCEPTED = 0;
 	static final int DISPATCH_REJECTED = 1;
+	static final int DISPATCH_FATAL_JAVA_ERROR = Integer.MIN_VALUE;
+
+	@FunctionalInterface
+	interface DispatchWork
+	{
+		long run();
+	}
+
+	@FunctionalInterface
+	interface CompletionPublisher
+	{
+		int publish(long requestHandle, long ownerToken, long lifetimeToken,
+				long cycleId, long result, int status);
+	}
 
 	private static boolean matchesAscii(ByteBuffer source, String expected)
 	{
@@ -133,6 +147,76 @@ public final class CkartaRuntime
 	}
 
 	/**
+	 * Execute one accepted task, publishing exactly one completion status.
+	 * RuntimeException remains an application failure. Error is reported as
+	 * a fatal native-runtime condition and is rethrown after publication.
+	 */
+	static void executeTask(long requestHandle, long ownerToken,
+			long lifetimeToken, DispatchWork work, CompletionPublisher publisher)
+	{
+		long result = 0L;
+		int status = 0;
+		Error taskError = null;
+
+		try
+		{
+			result = work.run();
+		}
+		catch (RuntimeException exception)
+		{
+			status = -1;
+			System.err.printf(
+					"CKARTA_JAVA_TASK_EXCEPTION request=%d type=%s message=%s%n",
+					requestHandle,
+					exception.getClass().getName(),
+					String.valueOf(exception.getMessage()));
+			exception.printStackTrace(System.err);
+		}
+		catch (Error error)
+		{
+			status = DISPATCH_FATAL_JAVA_ERROR;
+			taskError = error;
+		}
+
+		int publishStatus;
+		try
+		{
+			publishStatus = publisher.publish(
+					requestHandle, ownerToken, lifetimeToken, 1L, result, status);
+		}
+		catch (RuntimeException | Error publishFailure)
+		{
+			if (taskError == null)
+			{
+				throw publishFailure;
+			}
+			if (publishFailure != taskError)
+			{
+				taskError.addSuppressed(publishFailure);
+			}
+			throw taskError;
+		}
+
+		if (publishStatus != 0 && publishStatus != 2)
+		{
+			IllegalStateException publishFailure = new IllegalStateException(
+					"native completion publication failed: " + publishStatus);
+			if (taskError != null)
+			{
+				taskError.addSuppressed(publishFailure);
+				throw taskError;
+			}
+			throw publishFailure;
+		}
+
+		if (taskError != null)
+		{
+			/* Do not swallow Error: native observes FATAL, executor sees Error. */
+			throw taskError;
+		}
+	}
+
+	/**
 	 * @return DISPATCH_ACCEPTED when the executor owns the task, or
 	 *         DISPATCH_REJECTED when the runtime is stopped or the bounded
 	 *         executor refuses the task. Rejection publishes no completion;
@@ -157,56 +241,38 @@ public final class CkartaRuntime
 
 		try
 		{
-			currentExecutor.execute(() ->
-			{
-				long result = 0L;
-				int status = 0;
-				try
-				{
-					NativeRequest request = new NativeRequest(
-							requestHandle,
-							metadata == null
-									? ByteBuffer.allocateDirect(0) : metadata,
-							data == null
-									? ByteBuffer.allocateDirect(0) : data);
-					if (request.metadata().remaining() != 0)
+			currentExecutor.execute(() -> executeTask(
+					requestHandle, ownerToken, lifetimeToken,
+					() ->
 					{
-						ByteBuffer target = request.targetBytes();
-						if (!matchesAscii(request.methodBytes(), "GET")
-								|| !matchesAscii(request.protocolBytes(), "HTTP/1.1")
-								|| target.remaining() < 1
-								|| request.connectionCloseRequired())
+						NativeRequest request = new NativeRequest(
+								requestHandle,
+								metadata == null
+										? ByteBuffer.allocateDirect(0) : metadata,
+								data == null
+										? ByteBuffer.allocateDirect(0) : data);
+						if (request.metadata().remaining() != 0)
 						{
-							throw new IllegalArgumentException(
-									"invalid native HTTP request metadata");
+							ByteBuffer target = request.targetBytes();
+							if (!matchesAscii(request.methodBytes(), "GET")
+									|| !matchesAscii(request.protocolBytes(), "HTTP/1.1")
+									|| target.remaining() < 1
+									|| request.connectionCloseRequired())
+							{
+								throw new IllegalArgumentException(
+										"invalid native HTTP request metadata");
+							}
 						}
-					}
 
-					result = request.handle() + request.data().remaining();
-					if (request.metadata().remaining() != 0)
-					{
-						result += request.targetBytes().remaining();
-					}
-				}
-				catch (RuntimeException exception)
-				{
-					status = -1;
-					System.err.printf(
-							"CKARTA_JAVA_TASK_EXCEPTION request=%d type=%s message=%s%n",
-							requestHandle,
-							exception.getClass().getName(),
-							String.valueOf(exception.getMessage()));
-					exception.printStackTrace(System.err);
-				}
-
-				int publishStatus = publishCompletion(
-					requestHandle, ownerToken, lifetimeToken, 1L, result, status);
-				if (publishStatus != 0 && publishStatus != 2)
-				{
-					throw new IllegalStateException(
-							"native completion publication failed: " + publishStatus);
-				}
-			});
+						long workResult = request.handle()
+								+ request.data().remaining();
+						if (request.metadata().remaining() != 0)
+						{
+							workResult += request.targetBytes().remaining();
+						}
+						return workResult;
+					},
+					CkartaRuntime::publishCompletion));
 		}
 		catch (RejectedExecutionException exception)
 		{

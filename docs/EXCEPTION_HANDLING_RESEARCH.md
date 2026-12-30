@@ -276,3 +276,11 @@ Catching a failure to preserve an already-linearized terminal result does not pe
 - Regression tests must prove that the same Throwable (including its cause/stack-bearing object) reaches the diagnostic handler and that the expected request identity is present. Tests must also ensure the terminal state remains exactly-once after callback failure.
 
 The current Java implementation now applies this policy to CkartaAsyncContext terminal sink/listener failures and async start tasks, CkartaServletAsyncContext AsyncListener IOExceptions, and CkartaServletInputStream source/ReadListener failures. The input stream exposes an injected reporter for production correlation; its legacy constructor intentionally logs that request identity is unbound until the network-to-Servlet BodySource integration exists. See `docs/WORK_STATE.md` and `docs/LAST_WORK_REPORT.md` for exact code commits and Windows UCRT64 run evidence.
+
+## 15. Accepted-task Java Error and fatal completion
+
+RuntimeException and Error are not interchangeable in the Ckarta task contract. An accepted task's RuntimeException is an application-level failure and maps to the existing completion status -1. An Error indicates a JVM/runtime or serious execution condition and must not be normalized into an application HTTP 500.
+
+The executor task boundary therefore attempts a value-only completion with the dedicated INT32_MIN status, then rethrows the same Error so the ThreadPoolExecutor does not silently treat the task as successful. Native completion polling recognizes only this named sentinel as the Java-task fatal signal, records a fatal diagnostic, requests controlled shutdown, and returns CK_RUNTIME_COMPLETION_FATAL; all other unknown status values remain private-ABI violations and use their generic fatal diagnostic. The request is not assigned a synthetic ordinary ck_error_t, because this process-level fatal outcome is not an HTTP application response.
+
+The completion callback may be unavailable during teardown or may itself fail. In that case the Java boundary preserves the original Error and, where possible, attaches the publication failure as suppressed. This is best-effort fatal notification, not a guarantee of successful cross-process recovery. The original Error remains observable by the executor's uncaught-exception handling.

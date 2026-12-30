@@ -195,3 +195,20 @@ terminal return contract：0=CLAIMED；1=ALREADY_SAME；2=ALREADY_DIFFERENT；�
 ## 21. Executor rejection integration regression
 
 The Debug test suite now includes a native executable that starts the same Windows JVM through `ck_runtime_init()` and invokes a test-only Java helper to block the single executor worker and fill all remaining bounded queue slots. It then submits a real `ck_request_t` through `ck_runtime_dispatch_async_smoke()`, exercising JNI `CallStaticIntMethod(dispatchAsync)` and the native rejection mapping. The assertions require `CK_REQUEST_FAILED`, `CK_ERROR_CATEGORY_RESOURCE`, `CK_ERROR_CODE_RESOURCE_EXHAUSTED`, HTTP 503, client-visible flag, phase 1, matching request ID, and an empty native completion queue. The helper releases the blocked executor task before runtime shutdown. This validates the JNI/software-completion smoke rejection path; it does not establish production listener/HTTP dispatch integration.
+
+## 22. JNI bootstrap method and task-Error contract
+
+The C bridge resolves these exact Java entry points using GetStaticMethodID:
+
+| Method | Required Java declaration | JNI descriptor |
+|---|---|---|
+| start | public static void start() | ()V |
+| stop | public static void stop() | ()V |
+| awaitStopped | public static boolean awaitStopped() | ()Z |
+| dispatchAsync | public static int dispatchAsync(long,long,long,ByteBuffer,ByteBuffer) | (JJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I |
+
+The registered publishCompletion(long,long,long,long,long,int) callback remains private static native int, descriptor (JJJJJI)I. CkartaRuntimeTest reflects all five declarations and checks visibility, modifiers, parameter types and return types; this protects the private JNI ABI from accidental Java visibility/signature drift.
+
+An accepted executor task that throws RuntimeException publishes status -1 (APPLICATION). A task that throws Error publishes CK_RUNTIME_COMPLETION_STATUS_FATAL_JAVA_ERROR (INT32_MIN) and then rethrows the original Error; a publication failure is attached as suppressed where possible and must not replace that original fatal error. C recognizes the sentinel as a process/JVM fatal condition, requests controlled runtime shutdown and returns CK_RUNTIME_COMPLETION_FATAL; it does not write an ordinary request-level HTTP 500 error record. Other unknown completion statuses remain a distinct private-ABI invariant violation. This path reports the fatal event; it does not claim that the failed request has a normal terminal HTTP response.
+
+The Java unit regression injects an AssertionError and verifies the exact fatal status reaches a fake publisher, the same Error object is rethrown, and a publisher failure cannot replace it. The C completion regression separately verifies the named fatal sentinel drives controlled shutdown while leaving the request RUNNING without an ordinary error record.

@@ -18,6 +18,8 @@ C main
    │            → PostQueuedCompletionStatus(data key)
    │            → GetQueuedCompletionStatusEx → pop/route completion record
    │            → native request terminal publication
+   │   └─ task Error: publish dedicated fatal status, rethrow original Error
+   │                  → native fatal diagnostic → controlled runtime shutdown
    └─ REJECTED: native request failure (RESOURCE/503); no completion publication
 → Java stop
 → close completion queue
@@ -53,3 +55,5 @@ Debug build includes config/error/request lifecycle and races, including a deter
 ## Explicitly not implemented
 
 Winsock initialization, SOCKET owner, listener, AcceptEx, WSARecv, WSASend, socket-attached IOCP, OVERLAPPED operation records, partial network transfer, cancellation/final completion drain, TLS, production connection pipeline, static/proxy service and full Servlet container/TCK.
+
+The Java bootstrap ABI is explicitly tested: start()V, stop()V, awaitStopped()Z and dispatchAsync(JJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I must be public static methods; publishCompletion(JJJJJI)I remains private static native. An accepted task RuntimeException publishes APPLICATION status -1; an accepted task Error attempts a dedicated INT32_MIN fatal completion, then rethrows the original Error. Native polling treats that sentinel as process-fatal and requests controlled shutdown rather than assigning an HTTP 500 to the request. The Java test covers the injected Error and publisher-failure precedence; the C completion test covers fatal sentinel classification.

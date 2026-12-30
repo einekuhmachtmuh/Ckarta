@@ -672,3 +672,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Earlier run #1239 for the first RT-6 commit failed during compilation because the regression test omitted `<stdio.h>` for `printf`. The declaration was added in the corrected commit; #1239 is recorded as a failed attempt, not as test evidence.
 - The passing regression pauses the real error publisher after the CAS to FAILING, verifies unreadable error state and losing terminal competitors, then checks the original error after FAILED publication. The hook remains test-build-only.
 - This CI does not prove exhaustive scheduler interleavings or production network/HTTP dispatch integration. No local MSYS2 UCRT64 run is claimed.
+
+## 2026-12-30 — Implement JAVA-9 Java task Error fatal path and entrypoint checks
+
+- Audited JNI lookup calls and confirmed exact entrypoint descriptors: start()V, stop()V, awaitStopped()Z, dispatchAsync(JJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I; publishCompletion(JJJJJI)I remains private static native.
+- Added reflection regression for the public/static visibility, parameter and return types of the four C-called entrypoints and the private/static/native modifiers of the registered completion callback.
+- Refactored accepted-task execution behind a package-private test seam. RuntimeException retains APPLICATION status -1; Error attempts publication with Integer.MIN_VALUE, then the identical Error is rethrown. If completion publication fails while propagating Error, the publisher failure is attached as suppressed (unless self-suppression) so it cannot replace the original Error.
+- Added C sentinel CK_RUNTIME_COMPLETION_STATUS_FATAL_JAVA_ERROR (INT32_MIN). Native completion polling emits a dedicated fatal Java-task diagnostic and requests controlled shutdown; the request remains RUNNING and no ordinary HTTP 500 error record is fabricated. The existing unknown-status fatal ABI path remains distinct and tested.
+- Added Java injected-AssertionError tests for fatal status, identity-preserving rethrow and publisher-failure precedence; extended the C completion test to check both the named Java fatal sentinel and a separate unknown status.
+- Updated JNI ABI, error matrix, exception research, function flow, build system, work state and work log.
+- Verification at commit preparation: guarded edits and source/test read-back only. Exact-commit Windows UCRT64 CI pending; no local Windows/MSYS2 execution is claimed.

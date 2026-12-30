@@ -10,6 +10,8 @@
 #include "../completion/ck_completion_queue.h"
 
 #define CK_RUNTIME_COMPLETION_FATAL (-4)
+/* Java task Error: report fatal completion, trigger controlled shutdown. */
+#define CK_RUNTIME_COMPLETION_STATUS_FATAL_JAVA_ERROR INT32_MIN
 
 typedef jint (JNICALL *ck_jni_create_java_vm_fn_t)(
 		JavaVM **pvm, void **penv, void *args);

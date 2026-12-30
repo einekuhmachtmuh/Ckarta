@@ -123,7 +123,7 @@ Java tests：
 - `CkartaServletAsyncContextTest`
 - `CkartaServletRequestAsyncTest`
 - `NativeRequestTest`（metadata layout、range validation、buffer views）。
-- `CkartaRuntimeTest`（executor saturation rejection and partial `start()` initialization rollback through stop/await termination）。
+- `CkartaRuntimeTest`（executor saturation rejection、partial `start()` rollback、JNI public-static method descriptors/modifiers，以及 task AssertionError 的 fatal completion／原始 Error rethrow regression）。
 - `CkartaRuntimeTestSupport`（test-only executor saturation/release controls used by the native JNI integration harness）。
 
 最後執行 JNI executor-rejection integration executable，以 Windows JDK 21 啟動 JVM、確定性填滿 Java executor，透過 native JNI worker 提交 request 並檢查 FAILED/RESOURCE/503 與零 completion publication；接著執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
@@ -176,3 +176,7 @@ The `iocp-worker` test target links `tests/net/ck_iocp_worker_test.c` with `c/ne
 ## Latest request-state regression verification
 
 The `request-failing-state` regression passed on exact commit `fcbb48e7da6c88ddce76232e50a9d70cbbc2d943` in Windows UCRT64 Actions [run #1240 / ID 52732589191](https://github.com/einekuhmachtmuh/Ckarta). The Debug log contains `CKARTA_REQUEST_FAILING_PUBLICATION_OK`; Debug tests, Release build, Clean and post-job cleanup all passed. This verifies the controlled FAILING publication window on the Windows runner, not every possible scheduler interleaving.
+
+## JAVA-9 task Error and JNI entrypoint regression
+
+The Java test suite reflects the JNI-called runtime methods and checks their public/static modifiers plus exact parameter and return types. It separately confirms publishCompletion remains private/static/native. An injected task AssertionError must be published as the INT32_MIN fatal completion sentinel, rethrown as the identical Error instance, and remain the primary thrown failure if native publication reports failure. The C jni-completion-status test verifies this sentinel requests controlled shutdown without creating an ordinary request error record. Exact Windows UCRT64 verification for this change is pending until its commit's workflow completes.

@@ -987,10 +987,20 @@ int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
 					 * completion ABI. Do not turn a runtime invariant failure
 					 * into an ordinary request-level HTTP 500.
 					 */
-					fprintf(stderr,
-							"CKARTA_FATAL_COMPLETION_STATUS request=%llu status=%d\n",
-							(unsigned long long)completion.request_id,
-							(int)completion.status);
+					if (completion.status
+							== CK_RUNTIME_COMPLETION_STATUS_FATAL_JAVA_ERROR)
+					{
+						fprintf(stderr,
+								"CKARTA_FATAL_JAVA_TASK_ERROR request=%llu\n",
+								(unsigned long long)completion.request_id);
+					}
+					else
+					{
+						fprintf(stderr,
+								"CKARTA_FATAL_COMPLETION_STATUS request=%llu status=%d\n",
+								(unsigned long long)completion.request_id,
+								(int)completion.status);
+					}
 					if (runtime->sync_initialized)
 					{
 						EnterCriticalSection(&runtime->lock);

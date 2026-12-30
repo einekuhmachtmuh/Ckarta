@@ -56,10 +56,11 @@ Java sources 以 `javac --release 21` 編譯。MSYS path 與 native Windows path
 
 - C11。
 - `-Wall -Wextra -Wpedantic -Werror`。
+- Stack protection: `-fstack-protector-strong` for product and debug-test C objects.
 - `_WIN32_WINNT=0x0602`、Unicode definitions。
 - Windows JDK 21 JNI include directories。
 - 不使用 `-pthread`、`include/linux`、POSIX socket headers、epoll/eventfd source 或 Linux link flags。
-- Winsock AcceptEx module links the documented MSWSock and Winsock import libraries (`-lmswsock -lws2_32`).
+- Winsock AcceptEx module links the documented MSWSock and Winsock import libraries (`-lmswsock -lws2_32`). The PE linker explicitly requests `--dynamicbase`, `--high-entropy-va` and `--nxcompat`; the PE audit checks `DllCharacteristics` for `DYNAMIC_BASE`, `HIGH_ENTROPY_VA` and `NX_COMPAT` on `ckarta.exe`.
 - CRT-using thread 使用 `_beginthreadex`；native synchronization 使用 documented Win32 APIs。
 
 ## 6. Current product source set
@@ -120,6 +121,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows
 ```
 
 該 probe 暫時將子程序的 `PATH` 限縮為 `%SystemRoot%\System32`，移除 `MSYSTEM`／`MINGW_PREFIX`，然後從 release executable directory 啟動 JNI/JVM smoke，並要求輸出 `CKARTA_SMOKE_OK`。它能檢查目前 Windows 主機是否意外依賴 MSYS2/UCRT64 PATH，但**不等同另一台未安裝 MSYS2 的 clean Windows machine 驗收**。最終 distribution 仍需在獨立 clean Windows x64 machine 驗證。
+
+The PE mitigation check is distinct from the recursive DLL import-closure audit. It inspects the executable's optional-header DllCharacteristics bits: HIGH_ENTROPY_VA (0x0020), DYNAMIC_BASE (0x0040) and NX_COMPAT (0x0100). These are the Windows PE/ASLR/DEP controls; Linux ELF labels such as PIE and Full RELRO are not applied or claimed as PE equivalents. The check does not establish Control Flow Guard (CFG), runtime exploit-protection policy, or equivalent hardening of every imported third-party DLL.
+
+ASan/UBSan are not enabled in the primary UCRT64 MinGW-w64 GCC profile because current project/toolchain evidence does not establish GCC MinGW sanitizer support. Keep sanitizer coverage as a separate pending toolchain gate; investigate a compatible Clang/LLVM Windows build profile without silently changing the product compiler contract. Never report sanitizer coverage until that profile is built and its tests are actually run.
 
 ## 9. Verification status
 

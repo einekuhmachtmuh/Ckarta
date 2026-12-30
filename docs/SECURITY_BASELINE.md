@@ -103,6 +103,10 @@ CI 應規劃 AddressSanitizer、UndefinedBehaviorSanitizer 等工具；實際工
 
 ## 8. TLS
 
+TLS is a core component of the C data plane. The default product configuration MUST enable a TLS listener. Missing/invalid certificate or key material must fail configuration validation or startup; it must not silently turn the default listener into plaintext HTTP. A plaintext endpoint, if explicitly supported, must be separately configured and must not be treated as a secure connection.
+
+The selected implementation is OpenSSL through the UCRT64 external shared DLLs. Exact PE import, application-local DLL deployment and runtime dependency closure rules belong to `docs/BUILD_SYSTEM.md`. The source implementation and production TLS listener are not yet present; this section specifies the target security contract, not current runtime behavior.
+
 TLS private key 必須：
 
 - 最小檔案權限

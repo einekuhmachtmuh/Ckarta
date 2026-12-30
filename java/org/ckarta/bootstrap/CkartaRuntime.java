@@ -144,8 +144,8 @@ public final class CkartaRuntime
 					exception.printStackTrace(System.err);
 				}
 
-				int publishStatus = publishCompletion(queueHandle,
-						requestHandle, ownerToken, lifetimeToken, 1L, result, status);
+				int publishStatus = publishCompletion(
+					requestHandle, ownerToken, lifetimeToken, 1L, result, status);
 				if (publishStatus != 0 && publishStatus != 2)
 				{
 					throw new IllegalStateException(

@@ -353,4 +353,4 @@ if [[ "$MODE" == "debug" ]]; then
 fi
 
 printf 'CKARTA_BUILD_OK mode=%s target=x86_64-w64-mingw32 jdk=21\n' "$MODE"
-printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection/worker/consumer loopback tests; production main/Servlet integration pending\n'
+printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection/worker/consumer/router loopback tests; production main/Servlet integration pending\n'

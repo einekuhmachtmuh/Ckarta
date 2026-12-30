@@ -27,6 +27,6 @@ The new test creates two distinct IPv4 listeners on one runtime/IOCP, one shared
 
 ## Verification boundary
 
-- This commit's exact source/test SHA and Windows UCRT64 Actions result must be recorded after CI completes; do not treat this router test as passed before that.
+- Exact source/test commit `749e053f2cd9a8725796111d6cc40923904c4655` passed Windows UCRT64 Actions [#1292 / ID 52784701751](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52784701751); the run's `head_sha` matches the commit and current branch HEAD. Environment verification, Debug Build and test, Release build, Clean, and all post-job cleanup steps succeeded. Both router markers appeared exactly once; the consumer, accept-dispatch and worker-lifetime markers also appeared exactly once. Debug and Release PE import-closure and mitigation audits passed.
 - No local Windows/MSYS2 UCRT64 execution was performed in this editing environment.
 - This is standalone multi-listener routing coverage, not production server startup. `main()` still does not start the router/listeners/workers. Listener configuration/TLS, production request/Servlet dispatch, worker sharding/fairness under load, global network completion drain and process/JVM shutdown coordination remain pending.

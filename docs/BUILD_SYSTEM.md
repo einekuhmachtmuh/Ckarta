@@ -63,6 +63,13 @@ Java sources 以 `javac --release 21` 編譯。MSYS path 與 native Windows path
 - Winsock AcceptEx module links the documented MSWSock and Winsock import libraries (`-lmswsock -lws2_32`). The PE linker explicitly requests `--dynamicbase`, `--high-entropy-va` and `--nxcompat`; the PE audit checks `DllCharacteristics` for `DYNAMIC_BASE`, `HIGH_ENTROPY_VA` and `NX_COMPAT` on `ckarta.exe`.
 - CRT-using thread 使用 `_beginthreadex`；native synchronization 使用 documented Win32 APIs。
 
+### Optimization profile
+
+`debug` uses `-O0 -g3 -DCKARTA_DEBUG`; `release` uses `-O2 -DNDEBUG`. Both profiles retain `-fstack-protector-strong` and the PE linker mitigations above.
+
+GCC supports `-O3`, but it is not the current Release default. The project performance policy in `CODE_SIMPLICITY_AND_PERFORMANCE.md` requires representative workload and benchmark evidence before adopting a more aggressive compiler option. The current executable is a JNI/software-completion smoke target with standalone network components, not an integrated production server; there is no representative end-to-end Windows workload benchmark showing a benefit over `-O2`. Raising the level based only on compiler acceptance would therefore be an unsupported performance assumption. Reconsider `-O3` only with recorded UCRT64 GCC version, repeatable workload, binary-size comparison, and O2/O3 measurements. This decision does not claim that `-O2` is faster or safer than `-O3`; existing stack and PE mitigations remain independently required.
+
+
 ### OpenSSL dynamic-link contract
 
 OpenSSL is the selected TLS implementation for the UCRT64 product. When product or test source selection includes `c/tls/*.c`, link against the UCRT64 shared import libraries dynamically (`-Wl,-Bdynamic -lssl -lcrypto`); do not use static OpenSSL archives. The current runtime DLL names are:
@@ -116,7 +123,7 @@ Native tests：
 - JNI executor-rejection integration：a native test executable starts the real Windows JVM, a test-only Java helper blocks the executor worker and fills its bounded queue, then a native JNI dispatch verifies the request reaches `FAILED` with RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 and no completion record; the helper is released before orderly runtime shutdown.
 The `iocp-listener` test executable links `c/jni/ck_request.c` and `c/error/ck_error.c` because its HTTP output adapter regression exercises the real `ck_request_t` lifecycle and state accessors; do not replace these with test-only stubs.
 
-- Winsock IOCP listener/connection plus HTTP ingress/egress loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；ingress 測 Content-Length body 跨 receive、fragmented header、pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF；egress 測 finished response header/body wire bytes、copied WSASend submission、RUNNING request/connection binding、request ID/owner/lifetime tuple capture and mismatch rejection、final SEND result release、Interlocked state transition、duplicate submit rejection 與 close-after-send intent。Egress loopback 未強迫 partial-send/backpressure。
+- Winsock IOCP listener/connection plus HTTP ingress/egress loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；ingress 測 Content-Length body 跨 receive、fragmented header、pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF；egress 測 finished response header/body wire bytes、copied WSASend submission、RUNNING request/connection binding、request ID/owner/lifetime tuple capture and mismatch rejection、final SEND result release、Interlocked state transition、duplicate submit rejection 與 close-after-send intent。Egress loopback 使用 60,000-byte response body，將 accepted socket `SO_SNDBUF` 與 client `SO_RCVBUF` 設為 4 KiB，先等待並確認 partial `WSASend` completion，再持續交錯接收資料與 retire IOCP completion；驗證最終完整 wire bytes、partial-completion count、request identity mismatch rejection 與 result release。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
 Java tests：

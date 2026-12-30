@@ -757,3 +757,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK, CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK and CKARTA_HTTP_OUTPUT_REQUEST_IDENTITY_OK each appeared once. CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK and CKARTA_JAVA_TASK_ERROR_FATAL_PUBLISHED_OK each appeared once.
 - The only workflow log line carrying the GitHub Actions error annotation was the intentionally injected java.lang.AssertionError("injected end-to-end task Error") after fatal completion publication. The JNI fatal-task and Java fatal-published markers both passed; this is expected test output, not a failed test.
 - The prior #1250/#1251 compile failures (old test call arity) and #1252 link failure (missing request/error source dependencies) were fixed before this tested commit. No local Windows/MSYS2 execution is claimed.
+
+
+## 2026-12-30 — Release optimization review and deterministic HTTP partial-send regression
+
+- Reviewed the Release profile against `CODE_SIMPLICITY_AND_PERFORMANCE.md` and `PROJECT_CONTRACTS.md`. Kept `-O2 -DNDEBUG`: although GCC accepts `-O3`, this branch has no representative end-to-end production workload or reproducible UCRT64 benchmark proving a benefit. The existing stack protector and PE mitigations remain unchanged; no speed/security claim is made for either level.
+- Expanded `test_http_output_bridge()` to send a 60,000-byte response with accepted-socket `SO_SNDBUF` and client `SO_RCVBUF` constrained to 4 KiB. The peer does not read before the first completion; the test requires a partial completion, verifies that retirement keeps the send operation outstanding and continues the remaining range, then interleaves peer reads and IOCP retirement until the final full response is received.
+- The regression also retains the request/owner/lifetime identity mismatch checks and now asserts a nonzero partial-completion count from the final output result.
+- Updated BUILD_SYSTEM, EVENT_BACKEND and WORK_STATE. Exact-commit Windows UCRT64 CI is pending; this editing environment cannot run Winsock/Windows tests locally.

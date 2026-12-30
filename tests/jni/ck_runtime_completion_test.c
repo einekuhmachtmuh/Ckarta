@@ -59,6 +59,7 @@ int main(void)
 	wchar_t java_home[32768];
 	wchar_t failing_java_home[32768];
 	int path_length;
+	HANDLE failed_dispatch_thread;
 	unsigned int i;
 
 	memset(&mock_jni_invoke, 0, sizeof(mock_jni_invoke));
@@ -244,12 +245,11 @@ int main(void)
 			&requests[0], 1) == -ERROR_INVALID_HANDLE);
 	assert(dispatch_join_runtime.shutdown_requested == 1);
 	assert(dispatch_join_runtime.shutdown_status == -ERROR_INVALID_HANDLE);
-	for (i = 0; i < 5000U
-			&& InterlockedCompareExchange(&mock_attach_seen, 0, 0) == 0; i++)
-	{
-		Sleep(1);
-	}
+	failed_dispatch_thread = ck_runtime_test_take_failed_wait_handle();
+	assert(failed_dispatch_thread != NULL);
+	assert(WaitForSingleObject(failed_dispatch_thread, INFINITE) == WAIT_OBJECT_0);
+	assert(CloseHandle(failed_dispatch_thread));
 	assert(InterlockedCompareExchange(&mock_attach_seen, 0, 0) == 1);
-	/* Retain the runtime storage until this test process exits. */
+	/* Retain the runtime and worker storage until this test process exits. */
 	return 0;
 }

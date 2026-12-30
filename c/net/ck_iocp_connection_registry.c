@@ -249,7 +249,7 @@ int ck_net_connection_registry_acquire(
 	return result;
 }
 
-int ck_net_connection_registry_acquire_admitted(
+int ck_net_connection_registry_try_acquire_admitted(
 		ck_net_connection_registry_t *registry,
 		const ck_net_connection_handle_t *handle,
 		ck_net_connection_lease_t *lease)
@@ -274,7 +274,10 @@ int ck_net_connection_registry_acquire_admitted(
 	 * and prevents begin_shutdown from completing. Do not enter admission again:
 	 * shutdown may already have closed new admission while waiting for caller.
 	 */
-	EnterCriticalSection(&registry->lock);
+	if (!TryEnterCriticalSection(&registry->lock))
+	{
+		return -ERROR_BUSY;
+	}
 	result = ck_net_connection_registry_resolve_handle(registry, handle,
 			&entry);
 	if (result == 0)

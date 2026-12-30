@@ -263,6 +263,7 @@ if [[ "$MODE" == "debug" ]]; then
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_http_input.c c/net/ck_iocp_http_output.c \
+    c/jni/ck_request.c c/error/ck_error.c \
     c/http/ck_http_input.c c/output/ck_http_response.c \
     c/http/ck_http_parser.c c/http/ck_http_chunked.c
   compile_test http-parser tests/http/ck_http_parser_test.c c/http/ck_http_parser.c

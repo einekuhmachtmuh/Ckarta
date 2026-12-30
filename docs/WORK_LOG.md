@@ -741,3 +741,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Exact-commit Windows UCRT64 run #1250 (de4eb5016ca092007cb70a999de9f2dbf8755524) failed during native test compilation. Its diagnostics identified six raw connection-level SEND calls in tests/net/ck_iocp_listener_test.c that still used the old three-argument signature after ck_net_connection_post_send gained an explicit request-identity parameter.
 - Updated those calls to pass NULL, preserving their intended connection-level semantics. The request-associated HTTP output path continues to pass its captured request tuple.
 - The follow-up run and full Release/Clean stages remain required; this repair is not claimed as tested until exact-commit CI completes.
+
+
+## 2026-12-30 — Link request lifecycle implementation into IOCP adapter regression
+
+- Exact-commit UCRT64 run #1252 compiled the updated listener test and IOCP output adapter, then failed to link because compile_test iocp-listener did not include c/jni/ck_request.c (undefined ck_request_begin/ck_request_state) or c/error/ck_error.c.
+- Added those real implementation sources to the iocp-listener test source list. This is required because the test exercises request state and the adapter calls the production request lifecycle accessors; no stubs or test-only bypass are appropriate.
+- Updated BUILD_SYSTEM to document the dependency. Debug tests, Release build and Clean still require a new exact-commit Windows UCRT64 run.

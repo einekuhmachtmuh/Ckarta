@@ -19,7 +19,7 @@
 - Windows JDK JNI include path 使用 `include` + `include/win32`；不得使用 `include/linux`。
 - Windows Actions workflow 使用 Windows 2022、MSYS2 UCRT64、Windows JDK 21，僅觸發 UCRT64-dev。
 - Build target 是 JNI/software-completion smoke + transport-independent HTTP core，不是完整 Web server。
-- `scripts/build.sh` 已有條件式 OpenSSL PE import 檢查與 app-local DLL staging：當 executable 匯入 OpenSSL 時，複製 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 至其旁；若選入 `c/tls/*.c` 卻未匯入 `libssl-4-x64.dll` 則 build fail；兩個 DLL 仍會一併部署。因目前沒有 TLS source，該 staging 分支尚未在 CI 實際觸發。
+- `scripts/build.sh` 已有條件式 OpenSSL PE import 檢查與 app-local DLL staging：當 executable 匯入 OpenSSL 時，複製 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 至其旁；若選入 `c/tls/*.c` 卻未匯入 `libssl-4-x64.dll` 則 build fail；兩個 DLL 仍會一併部署。另有 `tests/build/openssl_import_probe.c` 以動態 `libssl` import 觸發該 staging 分支，並在 `PATH=System32` 下執行；此 probe 驗證部署，不代表產品 TLS 已實作。
 - Windows UCRT64 workflow 安裝 `mingw-w64-ucrt-x86_64-openssl`；目前 no-TLS smoke build 不會因此宣稱使用 OpenSSL。
 - Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags。Debug/release PE audit 均驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）；run 1059/1061/1076/1077/1078 通過。Release 另有 isolated-PATH PowerShell runtime probe。
 
@@ -51,7 +51,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
 - Java `NativeRequest` metadata layout/range validation and read-only buffer views。
 - JNI/JVM smoke：Windows JDK 21 dynamic JVM load、兩筆 async dispatch、IOCP software completion、orderly stop。
-- 新增 bootstrap-init join failure 與 dispatch-worker join failure 的指定注入點；測試另外模型化 DestroyJavaVM 部分拆解後仍有 native publisher 存活的狀態，並以獨立成功 VM 測試 JNI_OK 清理路徑。上述新增測試目前等待本輪 Windows CI。
+- 新增 bootstrap-init join failure 與 dispatch-worker join failure 的指定注入點；測試另外模型化 DestroyJavaVM 部分拆解後仍有 native publisher 存活的狀態，並以獨立成功 VM 測試 JNI_OK 清理路徑。上述新增測試與 OpenSSL app-local deployment probe 正等待最新 Windows CI。
 
 ## 6. Explicitly pending
 

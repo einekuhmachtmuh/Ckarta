@@ -645,3 +645,17 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - The integration assertions cover the complete rejection path: JNI returns the Java rejection status, the native worker transitions the request to `CK_REQUEST_FAILED`, and the stored error must be RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 with the client-visible flag, expected phase and request identity. The native completion queue must remain empty. The test releases the blocked task before Java/JVM shutdown.
 - Added the test-only Java saturation helper, compiled it into the existing Java test class directory, and wired the native integration executable into `scripts/build.sh` / `make test`. Updated JNI ABI, function-flow, build-system, and work-state documentation. Citation and premise-review requirements are also being integrated into the canonical evidence policy.
 - Verification at commit preparation: source read-back and guarded edit assertions only. Exact-commit Windows UCRT64 Actions and user-side MSYS2 verification are pending; no local Windows/UCRT64 execution is claimed.
+
+## 2026-12-30 — Verify native JNI executor rejection (RT-2)
+
+- Exact source/test commit `4dcbf527b1700181eb45778af223d3ba3d67b08b` passed Windows UCRT64 GitHub Actions [run #1238 / ID 52731571771](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52731571771); the run's `head_sha` matched the tested commit and conclusion was `success`.
+- The native integration markers `CKARTA_JNI_NATIVE_REJECTION_FAILED_RESOURCE_503_OK` and `CKARTA_JNI_NATIVE_REJECTION_CLEANUP_OK` each appeared once. Java saturation/release markers also appeared once.
+- Environment verification, Debug `make test`, Release build, Clean and every post-job cleanup step passed. This validates the JNI/software-completion rejection path only; production HTTP/Servlet dispatch remains unimplemented. No local MSYS2 UCRT64 execution is claimed.
+
+## 2026-12-30 — Add deterministic CK_REQUEST_FAILING publication regression (RT-6)
+
+- Audited the exact `UCRT64-dev` source tree: product failure publication is called from the JNI dispatch worker and the completion-poll path; `ck_request_error()` currently has no product caller. The two product paths retain request ownership across the synchronous failure call; this is a current source inventory, not a permanent future-caller guarantee.
+- Added a `CKARTA_TEST_BUILD`-only atomic hook immediately after `ck_request_fail()` wins `RUNNING→FAILING` and before it copies the error record. The production build has no hook symbol or hook branch.
+- Added `request-failing-state` regression: pause the real publisher in FAILING, assert error accessor returns NULL, cancellation/completion/duplicate failure all lose, resume the writer, and verify the original RESOURCE error is visible only after the release-store to FAILED.
+- Clarified the borrowed error-pointer and request-owner lifetime requirements in `ck_request.h` and the canonical `ERROR_STATE_MATRIX.md`; updated function-flow/build/work-state documentation.
+- Verification at commit preparation: source and documentation read-back only. Exact-commit Windows UCRT64 Actions is pending; no local Windows/MSYS2 execution is claimed.

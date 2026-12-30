@@ -109,6 +109,7 @@ The detailed diagnostic context remains in the owning layer and is correlated wi
 9. retry suppression for non-idempotent operations.
 10. serialization/layout test for the process-local error record.
 11. saturated Java executor rejection returns to native request ownership without completion publication or submitter blocking.
+12. Hold the winning failure publisher after RUNNING→FAILING; verify readers cannot observe the error record, competing cancel/finish/failure cannot win, and the original error becomes visible only after FAILED publication.
 
 ## 8. Implementation decision
 
@@ -137,3 +138,13 @@ native connection terminal result 現分成三種非錯誤結果：
 | ALREADY_DIFFERENT | 另一 terminal event 已先取得 native ownership | 進入 `TERMINAL_PENDING`；不覆寫 native winner，不發布 Java second terminal，等待具身份驗證的 winner notification |
 
 negative result 代表 registry/identity/state error，不得被解讀為一般 race。Java 端的 `ALREADY_SAME` 是「native ownership 已由另一呼叫者取得」而非第二次發布許可；只有取得 `CLAIMED` 的呼叫者可以推進 Java terminal sink/listener/response transition。收到 `ALREADY_SAME` 或 `ALREADY_DIFFERENT` 時，Java context 進入 `TERMINAL_PENDING`，封鎖新 task/listener 與 recycle，直到獨立且具身份驗證的 winner-notification contract 傳遞確切勝出結果。該通知路徑尚未整合。這區分了「同一事件晚到」與「不同事件競爭失敗」，符合 exactly-once terminal outcome 的既有模型。
+
+## 12. CK_REQUEST_FAILING publication and caller lifetime
+
+`ck_request_fail()` first claims `RUNNING → FAILING` with an acquire-release compare/exchange. The winning caller then copies the error record and release-stores `FAILED`. `FAILING` is therefore a private in-progress publication state: the record must not be read while this state is visible. `ck_request_error()` performs an acquire-load and returns a pointer only when it observes `FAILED`; it returns NULL in `FAILING` as well as every other non-failed state. A NULL pointer by itself does not distinguish these states; use `ck_request_state()` when that distinction matters.
+
+Every successful `ck_request_fail()` caller must keep the request object and the input error storage alive until the call returns. The request owner must also keep the object alive while any observer may use `ck_request_state()` or the pointer returned by `ck_request_error()`. The acquire/release state transition orders publication of the error fields; it does not pin the request allocation, prevent external recycling, or replace owner references. A returned error pointer is borrowed and must not outlive the request-owner pin.
+
+While state is `FAILING`, cancellation, completion, and another failure attempt lose the terminal race and return `1`; none may read, overwrite, recycle, or destroy the request. On the current branch, source audit found two product failure callers in `c/jni/ck_jni_runtime.c`: the JNI dispatch worker and the completion-poll path. Both invoke `ck_request_fail()` synchronously while their request array/object remains owned by the active caller; the worker path joins its dispatch thread before the submit API returns. No product source currently calls `ck_request_error()`; existing reads are tests after `FAILED`. This caller inventory is a snapshot of the audited branch, not a permanent guarantee for future callers.
+
+The `request-failing-state` regression uses a test-only atomic hook immediately after the actual winning CAS. It holds the publisher at the transient state, checks `ck_request_error() == NULL`, verifies cancel/finish/duplicate-failure rejection, then releases the writer and validates the exact error record after `FAILED`. The hook is compiled only under `CKARTA_TEST_BUILD` and is not part of the product ABI.

@@ -251,6 +251,8 @@ if [[ "$MODE" == "debug" ]]; then
     c/jni/ck_request.c c/error/ck_error.c c/http/ck_http_parser.c
   compile_test request-error-race tests/error/request_error_race_test.c \
     c/jni/ck_request.c c/error/ck_error.c
+  compile_test request-failing-state tests/error/request_failing_state_test.c \
+    c/jni/ck_request.c c/error/ck_error.c c/http/ck_http_parser.c
   compile_test request-terminal-race tests/error/request_terminal_race_test.c \
     c/jni/ck_request.c c/error/ck_error.c
   compile_test completion-queue tests/completion/ck_completion_queue_test.c \
@@ -296,6 +298,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/request-lifecycle.exe"
   "$TEST_DIR/jni-completion-status.exe"
   "$TEST_DIR/request-error-race.exe"
+  "$TEST_DIR/request-failing-state.exe"
   "$TEST_DIR/request-terminal-race.exe"
   "$TEST_DIR/completion-queue.exe"
   "$TEST_DIR/iocp-listener.exe"

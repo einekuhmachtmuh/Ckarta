@@ -65,7 +65,19 @@ int ck_request_begin(ck_request_t *request);
 int ck_request_cancel(ck_request_t *request);
 int ck_request_finish(ck_request_t *request);
 ck_request_state_t ck_request_state(const ck_request_t *request);
+/*
+ * The error record is readable only after ck_request_error acquire-observes
+ * CK_REQUEST_FAILED. NULL includes CK_REQUEST_FAILING and every non-failed
+ * state. The caller must keep the request alive while using the returned
+ * pointer; the atomic state does not pin or reclaim the request object.
+ */
 int ck_request_fail(ck_request_t *request, const ck_error_t *error);
 const ck_error_t *ck_request_error(const ck_request_t *request);
+
+#ifdef CKARTA_TEST_BUILD
+typedef void (*ck_request_test_failing_hook_t)(ck_request_t *request);
+/* Install/remove only while no ck_request_fail call is concurrently active. */
+void ck_request_test_set_failing_hook(ck_request_test_failing_hook_t hook);
+#endif
 
 #endif

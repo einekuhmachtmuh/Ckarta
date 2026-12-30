@@ -6,6 +6,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef CKARTA_TEST_BUILD
+static _Atomic(ck_request_test_failing_hook_t) ck_request_test_failing_hook = NULL;
+
+void ck_request_test_set_failing_hook(ck_request_test_failing_hook_t hook)
+{
+	atomic_store_explicit(&ck_request_test_failing_hook, hook,
+			memory_order_release);
+}
+#endif
+
 static int ck_request_descriptor_valid(const ck_request_descriptor_t *descriptor)
 {
 	if (descriptor == NULL)
@@ -215,6 +225,17 @@ int ck_request_fail(ck_request_t *request, const ck_error_t *error)
 
 		return -1;
 	}
+
+#ifdef CKARTA_TEST_BUILD
+	{
+		ck_request_test_failing_hook_t hook = atomic_load_explicit(
+				&ck_request_test_failing_hook, memory_order_acquire);
+		if (hook != NULL)
+		{
+			hook(request);
+		}
+	}
+#endif
 
 	request->error = *error;
 	atomic_store_explicit(&request->state, CK_REQUEST_FAILED,

@@ -1,32 +1,31 @@
 # Ckarta implementation report — 2026-12-30
 
-## Branch and baseline
+## Branch and verified baseline
 
 - Branch: `UCRT64-dev`.
-- Baseline HEAD before this change: `8acca5ceda821c800838ccdd9b9a4f45e01e333c`.
-- Work targets RT-2 native executor-rejection integration and the repository's citation/evidence policy.
+- RT-2 native integration commit: `4dcbf527b1700181eb45778af223d3ba3d67b08b`.
+- Exact-commit Windows UCRT64 workflow [run #1238 / ID 52731571771](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52731571771) completed with conclusion `success`; run head SHA matched the commit.
 - Product remains a Windows x64 / MSYS2 UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP components, not a production HTTP/Servlet server.
 
-## Implemented in this change
+## Implemented and verified
 
-- Added a test-only Java helper that blocks the Java executor's single worker and fills every remaining bounded queue slot.
-- Added a native test executable that starts the Windows JVM using the actual C JNI runtime, calls the Java test helper, submits a real native request using the JNI dispatch worker, and asserts `FAILED` plus RESOURCE / RESOURCE_EXHAUSTED / HTTP 503, matching request identity, and no completion record. It releases the helper before orderly runtime shutdown.
-- Wired the integration test and helper into the UCRT64 Debug `make test` path.
-- Tightened the canonical evidence policy to require verified source identity/URLs, peer-reviewed academic works for academic evidence, reliable public non-academic sources, exact quotations and checked Traditional Chinese translations, premise review, cross-verification where feasible, and explicit reporting of unmet verification conditions.
-- Added short pointers from `WORKING_RULES` and `WORK_PROMPT.txt` so a session following the repository startup path encounters the complete evidence rules in their canonical owner.
-- Updated BUILD_SYSTEM, JNI_ABI, CKARTA_FUNCTION_FLOW, WORK_STATE and WORK_LOG.
+- **RT-2:** A test-only Java helper deterministically blocks the executor's single worker and fills its bounded queue. A native integration executable starts the real Windows JVM, submits a real `ck_request_t` through the JNI dispatch worker, and asserts `FAILED` with RESOURCE / RESOURCE_EXHAUSTED / HTTP 503, matching request identity, and no completion publication. It releases the helper and shuts down the runtime.
+- Run #1238 log contains `CKARTA_JNI_NATIVE_REJECTION_FAILED_RESOURCE_503_OK`, `CKARTA_JNI_NATIVE_REJECTION_CLEANUP_OK`, `CKARTA_JAVA_EXECUTOR_SATURATED`, and `CKARTA_JAVA_EXECUTOR_RELEASED`, each exactly once. Debug `make test`, Release build, Clean, and post-job cleanup passed.
+- Citation/evidence rules were integrated into the canonical `docs/rules/EVIDENCE_AND_VERIFICATION.md`; `WORKING_RULES` and `docs/WORK_PROMPT.txt` link to it. The expanded policy covers source identity/URL, checked metadata, mandatory peer review for academic evidence, reliable public non-academic evidence, exact quotations/translations, premise checking, corroboration and explicit limitations.
 
-## Verification status
+## RT-6 work in this commit — verification pending
 
-- Source/document transformations and intended test wiring have been read back from the prepared changes.
-- Exact-commit Windows UCRT64 GitHub Actions is pending. No local MSYS2 UCRT64, Windows JVM or Windows test execution is claimed.
+- Audited all C source/header files in the current branch: the product callers of `ck_request_fail()` are in the JNI dispatch worker and completion-poll path in `c/jni/ck_jni_runtime.c`. Neither currently calls `ck_request_error()`; the accessor is used by tests after FAILED.
+- Clarified that the request owner must pin the request object throughout failure publication and while any borrowed error pointer is used. The acquire/release state transition orders error-record publication but does not provide object lifetime management.
+- Added a `CKARTA_TEST_BUILD`-only atomic hook after the actual RUNNING→FAILING CAS, plus `request-failing-state` to observe the intermediate state and test access suppression and competing terminal operations. The hook is absent from the product build.
+- Exact-commit UCRT64 CI for this new RT-6 source/test change is pending. This commit is not yet claimed as passing.
 
 ## Remaining
 
-- Confirm the native test passes on Windows UCRT64 CI; inspect its log markers and the exact workflow head SHA before recording success.
-- After RT-2 is verified, continue with RT-6 (`CK_REQUEST_FAILING` caller/lifetime analysis), then JAVA-9 public static entry point and task `Error` handling.
+- Verify the RT-6 test in Windows UCRT64 CI; inspect its marker and exact workflow head SHA.
+- After RT-6 is verified, continue with JAVA-9 public static entry point and task `Error` paths.
 - Production listener/worker wiring, cross-layer network request identity, global network completion drain, HTTP/Servlet integration, TLS, Servlet TCK, fuzz/sanitizer, reproducible benchmarks, and clean-machine deployment remain separate gates.
 
 ## User-side verification
 
-After syncing the verified commit, run `make clean && make test && make release && make clean` in the MSYS2 UCRT64 shell with Windows JDK 21. This environment did not run those local commands.
+No local MSYS2 UCRT64 command was executed in this environment. After syncing the verified commit, run `make clean && make test && make release && make clean` in the MSYS2 UCRT64 shell with Windows JDK 21.

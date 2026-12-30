@@ -110,6 +110,7 @@ Native tests：
 - OpenSSL shared-DLL deployment probe: dynamically link a small `SSL_CTX_new(TLS_method())` executable against UCRT64 OpenSSL, stage both `libssl-4-x64.dll` and `libcrypto-4-x64.dll` beside it, verify only that its direct imports resolve from the application directory, then execute with child `PATH` restricted to Windows `System32`. The probe does not inspect the OpenSSL DLLs' own PE imports and does not implement or test a TLS handshake.
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
+- request-failing-state（在真實 `RUNNING→FAILING` publication 邊界暫停 winner，檢查 error accessor、取消／完成／重複 failure 競爭及最後的 release/acquire publication）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
 - JNI completion runtime lifecycle：closed-queue callbacks remain bound through rollback; successful DestroyJavaVM unbinds, failed DestroyJavaVM preserves the callback binding and queue.
 - JNI executor-rejection integration：a native test executable starts the real Windows JVM, a test-only Java helper blocks the executor worker and fills its bounded queue, then a native JNI dispatch verifies the request reaches `FAILED` with RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 and no completion record; the helper is released before orderly runtime shutdown.

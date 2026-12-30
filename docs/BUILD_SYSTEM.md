@@ -160,7 +160,7 @@ Adapter-integrated intermediate runs 1193/1194 曾在 PE mitigation audit 因 aw
 
 Next gates：
 
-1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`；debug/release 會自動執行Ckarta executable 的 static import-closure audit；debug 另對 OpenSSL probe 執行 direct-import resolution check（均不遞迴檢查 JDK JVM 或 OpenSSL DLL 自身 imports）。
+1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`；debug/release 會自動執行 Ckarta executable 的 static import-closure audit；debug 另對 OpenSSL probe 執行 direct-import resolution check（均不遞迴檢查 JDK JVM 或 OpenSSL DLL 自身 imports）。
 2. 完成 release build 後，從 64-bit Windows PowerShell 執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1`，確認 isolated-PATH JNI/JVM smoke。
 3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package 與 JDK deployment closure。
 4. 擴大 standalone connection-owner 的 close-vs-success、simultaneous receive/send、peer reset、多 operation 與 stale-generation concurrency tests。

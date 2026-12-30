@@ -556,3 +556,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - The debug probe still calls the PE audit for its own direct imports, so the app-local resolution rule is exercised; it no longer triggers a recursive audit of OpenSSL internals. Release audits only the product executable.
 - Updated `docs/BUILD_SYSTEM.md`, current build statements in `docs/WORK_STATE.md`, and this handoff. Document ownership/routing did not change, so `DOCUMENT_MAP.md` is unchanged.
 - Verification at commit preparation: source/document read-back and transformation assertions only. Exact post-change Windows UCRT64 CI and user-side MSYS2 verification remain pending; no local Windows PE or loader test is claimed.
+
+
+## 2026-12-30 — Retire queued Servlet callbacks after Executor rejection
+
+- Replaced raw callback queue entries with callback tasks that each own a rejection-retirement action.
+- When `Executor.execute` rejects a dispatcher, the rejected task and all queued followers are captured and removed while holding `callbackQueueLock`; the queue is marked idle before any retirement handler or diagnostic reporter is invoked.
+- Retired data callbacks clear `callbackScheduled` and republish `waitingForData`; all-data and error callbacks restore their individual notification flags. The original dispatch rejection is reported once after every affected item is retired. A rejection of an initial synchronous submission is still propagated after cleanup; a rejection while advancing an asynchronous dispatcher is contained and reported rather than escaping from the executor worker.
+- Added a deterministic regression that holds an accepted data dispatcher, queues all-data and error callbacks behind it, rejects the next submission, and checks both flags, the queue contents/running state and diagnostic Throwable identity.
+- Updated `SERVLET_INPUT_STREAM_MODEL.md`, `SECURITY_BASELINE.md`, `WORK_STATE.md` and this log. JAVA-5 remains partial because persistent Executor rejection cannot deliver the callback and production native BodySource/request failure integration is not implemented.
+- Verification at commit preparation: source-level path analysis and guarded transformation/read-back only. The Windows UCRT64 CI for the preceding PE audit change passed run #1228; that run predates this Java change and does not verify this regression. Exact new Java build/test CI is pending. No local JDK compile or Windows execution is claimed.

@@ -1,28 +1,34 @@
 # Ckarta implementation report — 2026-12-30
 
-## Scope and branch
+## Branch and verified build-contract change
 
-Work performed on `UCRT64-dev`, based on HEAD `e8a73c270293b6edb154e572410832725cefdc1b`. The product remains Windows x64 / MSYS2 UCRT64.
+Branch: `UCRT64-dev`.
 
-## Build and PE audit changes
+Build-contract commit: `e360505dbd9382942120bca008da30cfbab75145` — [Narrow PE audit to Ckarta-owned dependency closure](https://github.com/einekuhmachtmuh/Ckarta/commit/e360505dbd9382942120bca008da30cfbab75145).
 
-- Removed `%JAVA_HOME%/bin/server/jvm.dll` as a PE audit root. The build no longer recursively inspects the JDK JVM or runtime imports reachable only from that JDK root.
-- Retained recursive static import-closure verification for `ckarta.exe`, including rejection of MSYS/Cygwin/winpthreads imports and the PE HIGH_ENTROPY_VA, DYNAMIC_BASE and NX_COMPAT checks.
-- Retained OpenSSL direct-import detection, required-`libssl` check for selected TLS source, app-local staging of both `libssl-4-x64.dll` and `libcrypto-4-x64.dll`, and byte-equality verification.
-- Changed the PE audit to require those exact OpenSSL DLLs to resolve from the executable directory, then stop traversal at those external DLLs. The OpenSSL DLLs' own PE import tables are no longer audited.
-- Retained the debug OpenSSL probe's PE check for its direct imports and the child-`PATH=System32` runtime load test. The probe no longer recursively audits the OpenSSL DLLs.
-- No global `VCRUNTIME140_1.dll` exemption was added. A VC Runtime DLL imported through Ckarta's own PE dependency graph remains subject to the normal audit.
+Windows UCRT64 GitHub Actions run [#1228 / ID 52706145191](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52706145191) completed successfully for that exact commit. Environment verification, Debug `make test`, Release build, clean, and post-job cleanup all passed. The log confirms:
+
+- Ckarta executable PE audit and mitigation checks passed with `roots=1` and flags `00000160`.
+- The OpenSSL probe's direct `libssl-4-x64.dll` import resolved from the app-local test directory and was reported as an external leaf.
+- The OpenSSL probe executed with child `PATH=System32` and emitted `CKARTA_OPENSSL_APP_LOCAL_LOAD_OK`.
+- Debug and Release emitted `CKARTA_BUILD_OK`.
+
+The run does not test the JDK JVM's internal PE closure or either OpenSSL DLL's own PE import closure. It does retain the Ckarta executable's recursive import checks and the OpenSSL app-local load probe. No global VC Runtime exemption was added; a VC Runtime DLL in Ckarta's own dependency graph remains subject to that audit.
+
+## Servlet callback queue implementation
+
+The current commit adds per-item rejection-retirement actions to the serialized `CkartaServletInputStream` callback queue. On an Executor rejection, the rejected callback and its queued followers are atomically removed from the queue; each rejected item's coalescing flag is restored outside the queue lock, and the dispatch failure is reported. Data callback retirement also republishes `waitingForData`. Initial synchronous submission rejection is still propagated after cleanup; rejection while advancing an already accepted dispatcher is contained and reported.
+
+A deterministic regression queues all-data and error notifications behind an accepted data dispatcher, rejects the next submission, and checks that notification state and queue ownership are retired. JAVA-5 remains partial: a persistently rejecting Executor cannot deliver callbacks, and the production native BodySource/request integration is absent.
 
 ## Documentation
 
-Updated `docs/BUILD_SYSTEM.md`, current build state and OpenSSL audit description in `docs/WORK_STATE.md`, appended this work to `docs/WORK_LOG.md`, and replaced this handoff. `DOCUMENT_MAP.md` did not require a routing change.
+Updated `SERVLET_INPUT_STREAM_MODEL.md`, `SECURITY_BASELINE.md`, `WORK_STATE.md`, `WORK_LOG.md`, the PE audit policy in `BUILD_SYSTEM.md`, and this report.
 
-## Verification
+## Verification status of the current commit
 
-Source and documentation were read from the current branch before editing. The changed strings were guarded by uniqueness assertions, and the Git update uses the inspected HEAD as an expected-SHA lease.
+The PE audit/build-contract changes passed exact-commit Windows UCRT64 CI run #1228. The newly added Java callback-queue regression has not yet run in CI at the time this report was written. No local JDK compile, UCRT64 build or Windows execution is claimed. Do not treat the current Java changes as tested until a workflow for this commit completes successfully.
 
-At commit preparation, Windows UCRT64 CI for this change is pending. No local Windows compiler, PE inspection or Windows loader execution is available here. Do not treat these changes as built or tested until the branch workflow succeeds; the user's own MSYS2 verification also remains outstanding.
+## Remaining work
 
-## Next work
-
-After the build-contract change is verified, resume the outstanding Java/native async lifecycle work, starting with queued-callback rejection retirement and its task/lifetime ownership tests. Production IOCP dispatch/global drain and TLS/Servlet integration remain separate larger gates.
+Continue with Java executor stop timeout/lifetime and JNI completion-queue close/wakeup/backpressure, then native runtime state publication and the IOCP worker-pool startup/exit integration. Production listener/HTTP/Servlet wiring, TLS and global network drain remain separate integration gates.

@@ -82,9 +82,13 @@ public final class CkartaServletInputStream extends ServletInputStream
 	private final AtomicBoolean errorNotified = new AtomicBoolean();
 	private final AtomicReference<ReadListener> listener = new AtomicReference<>();
 	private final AtomicReference<IOException> terminalError = new AtomicReference<>();
+	private record CallbackTask(Runnable callback, Runnable rejectionRetirement)
+	{
+	}
+
 	private final Object listenerLock = new Object();
 	private final Object callbackQueueLock = new Object();
-	private final Deque<Runnable> callbackQueue = new ArrayDeque<>();
+	private final Deque<CallbackTask> callbackQueue = new ArrayDeque<>();
 	private boolean callbackQueueRunning;
 	private volatile boolean nonBlocking;
 	private final ThreadLocal<Boolean> readyPermit = new ThreadLocal<>();
@@ -414,12 +418,12 @@ public final class CkartaServletInputStream extends ServletInputStream
 				"non-blocking read requires isReady() to return true");
 	}
 
-	private void enqueueCallback(Runnable callback)
+	private void enqueueCallback(Runnable callback, Runnable rejectionRetirement)
 	{
 		boolean startDrain;
 		synchronized (callbackQueueLock)
 		{
-			callbackQueue.addLast(callback);
+			callbackQueue.addLast(new CallbackTask(callback, rejectionRetirement));
 			startDrain = !callbackQueueRunning;
 			if (startDrain)
 			{
@@ -428,17 +432,17 @@ public final class CkartaServletInputStream extends ServletInputStream
 		}
 		if (startDrain)
 		{
-			dispatchNextCallback();
+			dispatchNextCallback(true);
 		}
 	}
 
-	private void dispatchNextCallback()
+	private void dispatchNextCallback(boolean propagateRejection)
 	{
-		Runnable callback;
+		CallbackTask task;
 		synchronized (callbackQueueLock)
 		{
-			callback = callbackQueue.pollFirst();
-			if (callback == null)
+			task = callbackQueue.pollFirst();
+			if (task == null)
 			{
 				callbackQueueRunning = false;
 				return;
@@ -451,22 +455,43 @@ public final class CkartaServletInputStream extends ServletInputStream
 			{
 				try
 				{
-					callback.run();
+					task.callback().run();
 				}
 				finally
 				{
-					dispatchNextCallback();
+					dispatchNextCallback(false);
 				}
 			});
 		}
 		catch (RuntimeException error)
 		{
+			Deque<CallbackTask> rejectedTasks = new ArrayDeque<>();
+			rejectedTasks.addLast(task);
 			synchronized (callbackQueueLock)
 			{
-				callbackQueue.clear();
+				while (!callbackQueue.isEmpty())
+				{
+					rejectedTasks.addLast(callbackQueue.removeFirst());
+				}
 				callbackQueueRunning = false;
 			}
-			throw error;
+
+			for (CallbackTask rejectedTask : rejectedTasks)
+			{
+				try
+				{
+					rejectedTask.rejectionRetirement().run();
+				}
+				catch (Throwable retirementFailure)
+				{
+					reportDiagnostic("ReadListener.callback-retirement", retirementFailure);
+				}
+			}
+			reportDiagnostic("ReadListener.callback-dispatch", error);
+			if (propagateRejection)
+			{
+				throw error;
+			}
 		}
 	}
 
@@ -486,7 +511,11 @@ public final class CkartaServletInputStream extends ServletInputStream
 		}
 		try
 		{
-			enqueueCallback(this::invokeDataAvailable);
+			enqueueCallback(this::invokeDataAvailable, () ->
+			{
+				callbackScheduled.set(false);
+				waitingForData = true;
+			});
 		}
 		catch (RuntimeException error)
 		{
@@ -561,7 +590,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 				{
 					notifyBodyError(error, "ReadListener.onAllDataRead");
 				}
-			});
+			}, () -> allDataReadNotified.set(false));
 		}
 		catch (RuntimeException error)
 		{
@@ -600,7 +629,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 					/* Terminal error remains authoritative; retain callback diagnostics. */
 					reportDiagnostic("ReadListener.onError", callbackFailure);
 				}
-			});
+			}, () -> errorNotified.set(false));
 		}
 		catch (RuntimeException submissionFailure)
 		{

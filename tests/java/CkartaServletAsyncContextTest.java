@@ -2,6 +2,7 @@ package org.ckarta.servlet;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -9,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -214,6 +216,113 @@ public final class CkartaServletAsyncContextTest
 		}
 	}
 
+
+
+	private static final class RejectAfterFirstExecutor implements Executor
+	{
+		private final RejectedExecutionException rejection =
+				new RejectedExecutionException("queued callback executor rejection");
+		private Runnable firstTask;
+		private boolean rejectSubsequent;
+
+		@Override
+		public synchronized void execute(Runnable task)
+		{
+			if (rejectSubsequent)
+			{
+				throw rejection;
+			}
+			if (firstTask != null)
+			{
+				throw new AssertionError("unexpected second accepted callback submission");
+			}
+			firstTask = task;
+		}
+
+		synchronized void rejectSubsequent()
+		{
+			rejectSubsequent = true;
+		}
+
+		void runFirst()
+		{
+			Runnable task;
+			synchronized (this)
+			{
+				task = firstTask;
+				firstTask = null;
+			}
+			if (task == null)
+			{
+				throw new AssertionError("no accepted callback dispatch to run");
+			}
+			task.run();
+		}
+
+		RejectedExecutionException rejection()
+		{
+			return rejection;
+		}
+	}
+
+	private static void scheduleAllDataReadForTest(CkartaServletInputStream stream)
+	{
+		try
+		{
+			Method method = CkartaServletInputStream.class.getDeclaredMethod(
+					"scheduleAllDataRead");
+			method.setAccessible(true);
+			method.invoke(stream);
+		}
+		catch (ReflectiveOperationException error)
+		{
+			throw new AssertionError("could not queue all-data callback", error);
+		}
+	}
+
+	private static boolean atomicFlag(
+			CkartaServletInputStream stream, String fieldName)
+	{
+		try
+		{
+			Field field = CkartaServletInputStream.class.getDeclaredField(fieldName);
+			field.setAccessible(true);
+			return ((AtomicBoolean) field.get(stream)).get();
+		}
+		catch (ReflectiveOperationException error)
+		{
+			throw new AssertionError("could not inspect callback state " + fieldName, error);
+		}
+	}
+
+	private static int callbackQueueSize(CkartaServletInputStream stream)
+	{
+		try
+		{
+			Field field = CkartaServletInputStream.class.getDeclaredField("callbackQueue");
+			field.setAccessible(true);
+			return ((java.util.Deque<?>) field.get(stream)).size();
+		}
+		catch (ReflectiveOperationException error)
+		{
+			throw new AssertionError("could not inspect callback queue", error);
+		}
+	}
+
+	private static boolean callbackQueueRunning(CkartaServletInputStream stream)
+	{
+		try
+		{
+			Field field = CkartaServletInputStream.class.getDeclaredField(
+					"callbackQueueRunning");
+			field.setAccessible(true);
+			return field.getBoolean(stream);
+		}
+		catch (ReflectiveOperationException error)
+		{
+			throw new AssertionError("could not inspect callback queue state", error);
+		}
+	}
 
 	private static final class CloseAwareBodySource
 			implements CkartaServletInputStream.BodySource
@@ -763,6 +872,67 @@ public final class CkartaServletAsyncContextTest
 			assertTrue(concurrentExecutor.awaitTermination(5, TimeUnit.SECONDS),
 					"callback executor should terminate");
 		}
+
+
+		/*
+		 * If a callback queued behind an accepted dispatcher is rejected,
+		 * retire every queued item and restore each item's coalescing state.
+		 */
+		RejectAfterFirstExecutor rejectingExecutor = new RejectAfterFirstExecutor();
+		BodySource queuedSource = new BodySource(
+				"r".getBytes(StandardCharsets.US_ASCII));
+		AtomicReference<Throwable> dispatchRejection = new AtomicReference<>();
+		CkartaServletInputStream queuedStream =
+				new CkartaServletInputStream(queuedSource, rejectingExecutor, true,
+						(phase, failure) ->
+						{
+							if ("ReadListener.callback-dispatch".equals(phase))
+							{
+								dispatchRejection.set(failure);
+							}
+						});
+		queuedStream.setReadListener(new ReadListener()
+		{
+			@Override
+			public void onDataAvailable()
+			{
+			}
+
+			@Override
+			public void onAllDataRead()
+			{
+			}
+
+			@Override
+			public void onError(Throwable throwable)
+			{
+			}
+		});
+		assertTrue(atomicFlag(queuedStream, "callbackScheduled"),
+				"accepted data dispatcher should reserve its callback");
+		scheduleAllDataReadForTest(queuedStream);
+		queuedStream.notifyBodyError(new IOException("queued body failure"));
+		assertTrue(atomicFlag(queuedStream, "allDataReadNotified"),
+				"all-data callback should be reserved before rejection");
+		assertTrue(atomicFlag(queuedStream, "errorNotified"),
+				"error callback should be reserved before rejection");
+		assertEquals(2, callbackQueueSize(queuedStream),
+				"all-data and error callbacks should wait behind data dispatch");
+
+		rejectingExecutor.rejectSubsequent();
+		rejectingExecutor.runFirst();
+		assertTrue(!atomicFlag(queuedStream, "callbackScheduled"),
+				"data callback reservation must be retired");
+		assertTrue(!atomicFlag(queuedStream, "allDataReadNotified"),
+				"rejected all-data callback reservation must be restored");
+		assertTrue(!atomicFlag(queuedStream, "errorNotified"),
+				"rejected error callback reservation must be restored");
+		assertEquals(0, callbackQueueSize(queuedStream),
+				"all callbacks affected by rejection must leave the queue");
+		assertTrue(!callbackQueueRunning(queuedStream),
+				"callback queue must return to idle after rejection");
+		assertTrue(dispatchRejection.get() == rejectingExecutor.rejection(),
+				"the original Executor rejection must reach diagnostics");
 
 		/* Competing close calls must invoke the source's close exactly once. */
 		BodySource closeSource = new BodySource(new byte[0]);

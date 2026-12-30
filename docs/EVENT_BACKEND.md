@@ -27,7 +27,7 @@ Cancellation is asynchronous. A successful CancelIoEx request is not the memory-
 
 ## Required tests
 
-WSAStartup/WSACleanup, listener/AcceptEx, accepted socket association, WSARecv-result-to-HTTP-input copy/release, fragmented request header and Content-Length body, pipelined requests, chunked CRLF split carry, incomplete-request EOF,
+WSAStartup/WSACleanup, listener/AcceptEx, accepted socket association, WSARecv/WSASend immediate and pending completions, partial transfers, peer disconnect, cancellation-vs-success, late completion/stale generation, close with pending I/O and final shutdown drain. The standalone HTTP ingress adapter loopback additionally covers RECEIVE-result copy/release, fragmented request headers and Content-Length body, pipelined requests, chunked CRLF split carry, and incomplete-request EOF (run 1197). The global shutdown drain is still not implemented or tested.
 
 The former epoll/eventfd/io_uring and POSIX socket path has been removed from the product tree. Linux event tests are not substitutes for Windows tests.
 

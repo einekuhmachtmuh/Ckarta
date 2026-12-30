@@ -89,7 +89,7 @@ UCRT64 smoke executable 編譯：
 - `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle)
 - `c/net/ck_iocp_connection.c` (standalone tracked WSARecv/WSASend connection owner; not yet connected to main server flow)
 - `c/net/ck_iocp_http_input.c` (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
-- `c/http/ck_http_parser.c'
+- `c/http/ck_http_parser.c`
 - `c/http/ck_http_chunked.c`
 - `c/http/ck_http_input.c`
 

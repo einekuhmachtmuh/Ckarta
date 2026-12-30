@@ -273,10 +273,15 @@ https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-closesock
 Microsoft, *GetQueuedCompletionStatus function (ioapiset.h):*
 https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
 
+Microsoft, *WaitForSingleObject function (synchapi.h):*
+https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject
+
 Microsoft, *System Error Codes (0-499)*, `ERROR_NETNAME_DELETED` (64):
 https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-
 
 Use these official contracts to distinguish Winsock's remote-reset semantic (`WSAECONNRESET`), the Win32 status returned by `GetQueuedCompletionStatus` for a failed I/O completion, and local closesocket cancellation. The current Windows runner observed `ERROR_NETNAME_DELETED` (64) for the abortive peer-reset loopback; Microsoft's system error table lists the exact message “The specified network name is no longer available.”（「指定的網路名稱已無法使用。」）This is an observed IOCP status for this scenario, not a universal mapping from `WSAECONNRESET`. The connection-owner result separately records whether Ckarta's local owner successfully closed its socket; raw completion status must be preserved.
+
+The WAIT_FAILED return from WaitForSingleObject is a failure result; Microsoft specifies that extended error information is retrieved with GetLastError. Ckarta's join-failure test passes an invalid thread handle to exercise this branch and verifies the saved Win32 error and retained storage. This is a deterministic API-failure test, not a simulation of thread scheduling failure.
 
 ### Windows sanitizer toolchain limitation
 

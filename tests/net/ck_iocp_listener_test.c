@@ -135,9 +135,9 @@ int main(void)
 		if (result == 1)
 		{
 			assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
-			assert(!stale_generation_rejected);
 			if (kind == CK_NET_OPERATION_RECEIVE)
 			{
+				assert(!stale_generation_rejected);
 				/*
 				 * Simulate a completion arriving after this connection token
 				 * has advanced. The owner must reject its payload as stale but

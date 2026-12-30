@@ -103,18 +103,24 @@ Capriccio proceedings DOI：https://doi.org/10.1145/945445.945471
 Kothari／Claypool：https://web.cs.wpi.edu/~claypool/papers/cgi-perf/
 Apte／Hansen／Reeser：https://doi.org/10.1016/S0140-3664(02)00221-9
 
-## 12. 尚未決定
+## 12. TLS implementation
 
-TLS library、allocator strategy beyond pool、HTTP/2、HTTP/3、exact JNI ABI、Java package layout、build system、JNI benchmark threshold、C worker／JNI bridge 的最終 thread count 與 topology。
+決策：TLS 是 C data plane 的核心組件，預設產品配置必須啟用 TLS。UCRT64 使用 OpenSSL shared DLLs，透過 PE dynamic imports 載入；不將 OpenSSL 靜態連結進 Ckarta。編譯產品或測試 executable 時，只要其 PE imports 使用 OpenSSL，就由 build 將 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 一起部署到該 executable 旁，並納入遞迴 PE import-closure audit。
+
+這是已選定的產品與部署決策，不代表 TLS handshake、certificate management 或 network integration 已實作。DLL 與 build details 由 `docs/BUILD_SYSTEM.md` 擁有；TLS security contract 由 `docs/SECURITY_BASELINE.md` 擁有。
+
+## 13. 尚未決定
+
+allocator strategy beyond pool、HTTP/2、HTTP/3、exact JNI ABI、Java package layout、JNI benchmark threshold、C worker／JNI bridge 的最終 thread count 與 topology。
 
 任何效能優勢宣稱都必須由 Ckarta + OpenJDK 21 可重現 benchmark 證明。
 
-## 13. Web server 理論修正
+## 14. Web server 理論修正
 
 結論：不推翻 Ckarta 的 C data plane + Java Servlet container；改為「C event-driven data plane + bounded semantic handoff + Java Servlet semantic plane」。理論依據與 Little／SEDA／事件遞送分析見 docs/WEB_SERVER_THEORY_SERVLET_NGINX.md。
 
 
-## 14. Servlet 6.1 compatibility boundary
+## 15. Servlet 6.1 compatibility boundary
 
 決策：保持 Servlet 6.1 compatibility surface（相容性表面），不把 Servlet 6.1 object model（物件模型）當成整個 Web server internal representation（內部表示）。
 
@@ -122,17 +128,17 @@ Level 1 API、Level 2 semantics、Level 3 timing/concurrency semantics 必須遵
 
 完整研究：docs/SERVLET_6_1_CRITIQUE.md
 
-## 15. CGI／FastCGI gateway
+## 16. CGI／FastCGI gateway
 
 決策：CGI/1.1 可作 optional compatibility gateway；FastCGI 優先作 PHP integration。CGI child process 與 Servlet container 不共用 application semantics，也不得讓 child process execution 形成 C event-loop blocking point。完整證據見 docs/CGI_FASTCGI_RESEARCH.md。
 
-## 16. CGI／FastCGI 不進核心
+## 17. CGI／FastCGI 不進核心
 
 決策：CGI 與 FastCGI 為未來可掛接模組。核心 Web server 不依賴 CGI、FastCGI 或 PHP；PHP 優先以 FastCGI/PHP-FPM 整合。
 
 效能基線分三層：模組不存在、模組存在但未命中、模組 request 實際執行。只有最後一層包含 gateway execution cost。此決策保留核心 hot path 最小化與 optional functionality（可選功能）的隔離。
 
-## 17. 啟動配置
+## 18. 啟動配置
 
 決策：Ckarta 採單一主設定檔 + C directive registry + 驗證後設定快照。第一版只實作 class_path；未來模組自行註冊設定指令，但不能使核心知道其協定。未採 Tomcat XML 物件樹，亦不複製 Apache 完整 configuration vector。
 

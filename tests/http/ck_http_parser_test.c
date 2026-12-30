@@ -277,19 +277,19 @@ static void test_request_target_form_rules(void)
 	ck_http_request_t parsed;
 	size_t consumed = 0;
 	static const char options_asterisk[] =
-		"OPTIONS * HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n";
+		"OPTIONS * HTTP/1.1\r\nHost: x\r\n\r\n";
 	static const char absolute_form[] =
-		"GET http://example.test/a?q=1 HTTP/1.1\\r\\nHost: example.test\\r\\n\\r\\n";
+		"GET http://example.test/a?q=1 HTTP/1.1\r\nHost: example.test\r\n\r\n";
 	static const char connect_authority[] =
-		"CONNECT example.test:443 HTTP/1.1\\r\\nHost: example.test\\r\\n\\r\\n";
+		"CONNECT example.test:443 HTTP/1.1\r\nHost: example.test\r\n\r\n";
 	static const unsigned char obs_text_target[] =
-		"GET /x" "\\x80" " HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n";
+		"GET /x" "\x80" " HTTP/1.1\r\nHost: x\r\n\r\n";
 
-	expect_bad("GET relative HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
-	expect_bad("GET * HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
-	expect_bad("CONNECT / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
-	expect_bad("CONNECT example.test: HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
-	expect_bad("GET /bad[segment] HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
+	expect_bad("GET relative HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("GET * HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("CONNECT / HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("CONNECT example.test: HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("GET /bad[segment] HTTP/1.1\r\nHost: x\r\n\r\n");
 	assert(parse_one(options_asterisk, sizeof(options_asterisk) - 1,
 			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
 	assert(parse_one(absolute_form, sizeof(absolute_form) - 1,

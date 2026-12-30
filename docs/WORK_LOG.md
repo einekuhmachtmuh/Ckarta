@@ -299,3 +299,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added regression cases for valid OPTIONS asterisk-form, absolute-form, and CONNECT authority-form, plus invalid relative target, GET asterisk-form, CONNECT origin-form, empty CONNECT port, origin-form square brackets, and obs-text.
 - Updated the canonical HTTP framing policy and work-state handoff. Full absolute-URI authority parsing, Host/target-authority replacement or equivalence, proxy forwarding, and filesystem path canonicalization remain explicit limitations.
 - Windows UCRT64 CI run 1011 passed the input reset guard on its exact commit. The request-target changes plus current documentation are pending exact-HEAD Windows UCRT64 workflow run 1013; no pass is claimed before that run completes.
+
+
+## 2026-12-30 — Verify HTTP request-target and CONNECT port hardening on Windows
+
+- Run 1017 (commit 2a84f24584053540f5979cf252f526779419acb3) passed all Windows UCRT64 workflow steps for the request-target form/method regression set.
+- Added a CONNECT port accumulator bound to 65535, rejecting empty, non-decimal and out-of-range ports before any later conversion to a Winsock port type.
+- Run 1019 (ID 52651970888) for source/test commit 22566efa8db23b80c07113a47d5da17848e1e1af passed environment verification, Build and test, Release build, and Clean generated build.
+- The request-target form rule follows RFC 9112 §3.2; CONNECT's required non-empty, valid port follows RFC 9110 §9.3.6. Full absolute-URI authority matching and forwarding semantics remain pending.
+- Documentation-only updates after source/test commit 22566efa are being checked by the latest Windows UCRT64 run.

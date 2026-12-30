@@ -428,3 +428,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Windows UCRT64 Actions run 1171 (commit `aa1b9ffc38e70e5751861eca400e09c201550d96`) passed environment verification, Debug Build and test, Release build, Clean and all post-job cleanup. The build script invokes `iocp-listener.exe` in its Debug test sequence, so these assertions ran rather than merely compiling.
 - A branch-local review of `ck_jni_runtime.c` also confirmed that the JNI smoke path already sends `request_id`, `owner_token`, `lifetime_token` and `cycle_id` in its value-only completion record, then matches the tuple against the live request descriptor before changing request state. It is not yet a production HTTP/Servlet network lifecycle route.
 - Added explicit mismatch cases for owner token, lifetime token, request ID and cycle ID; each must be dequeued as unmatched (`-3`) without changing the target request or requesting shutdown. Windows UCRT64 Actions run 1173 (commit `04ead47b52be68610be323c17cc6fc3d4f5ec18e`) passed environment verification, Debug Build and test, Release build, Clean and all post-job cleanup; these four assertions are verified.
+
+
+## 2026-12-30 — Verify repeated receive-slot reuse on one connection
+
+- Extended the existing loopback connection-owner test after the first receive operation is retired (that first result is deliberately stale-generation-rejected). The same owner posts a new receive, receives a fresh one-byte payload with `ERROR_SUCCESS`, verifies `receive_active` is cleared after retirement, and releases the result.
+- The test then posts a further receive on the same connection, shuts down the peer's send side, and confirms the next completion is graceful EOF (`bytes_transferred == 0`, `peer_eof` true), not a reused stale result.
+- This checks sequential operation-slot reuse and preserves the distinct data-vs-EOF outcomes. It does not add concurrent same-direction receive support or prove general close/submit race freedom.
+- Source/test commit `afce6bc2297159dde3277c9e7efa2d7ed5ea327d` is awaiting Windows UCRT64 Actions verification; do not claim this new case as passing until Debug Build and test, Release build and Clean all complete successfully.

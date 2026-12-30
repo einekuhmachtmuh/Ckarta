@@ -42,7 +42,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows
 - Windows JDK 21 `jvm.dll` 透過 `LoadLibraryExW`／`GetProcAddress` 載入。
 - HTTP parser、chunked framing、request input/body FIFO 與 response transaction 保留為 transport-independent components。
 
-尚未實作 Winsock SOCKET ownership、WSAStartup、listener、AcceptEx、WSARecv、WSASend、socket-attached IOCP、TLS、production HTTP network pipeline 或完整 Servlet container/TCK。**目前的 IOCP 只用於 JNI/software completion，不代表 network IOCP 已完成。**
+尚未實作 Winsock SOCKET ownership、WSAStartup、listener、AcceptEx、WSARecv、WSASend、socket-attached IOCP、TLS listener/handshake、production HTTP network pipeline 或完整 Servlet container/TCK。TLS 已選定為核心且預設啟用的產品契約，並使用 UCRT64 外部 OpenSSL shared DLL；目前尚無產品 TLS source 或 HTTPS listener。debug build 的 OpenSSL probe 只驗證 DLL 動態匯入、app-local 複製與載入，不代表 TLS 功能已完成。**目前的 IOCP 只用於 JNI/software completion，不代表 network IOCP 已完成。**
 
 ## Reference versions
 

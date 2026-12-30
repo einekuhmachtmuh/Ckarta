@@ -2,11 +2,10 @@
 
 #include <assert.h>
 #include <stdio.h>
-
-#define CK_NET_TEST_PEER_COUNT 2U
 #include <stdlib.h>
 #include <string.h>
 
+#define CK_NET_TEST_PEER_COUNT 2U
 #define CK_NET_TEST_SEND_SIZE (256U * 1024U)
 
 static void close_client(SOCKET *socket_value)

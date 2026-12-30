@@ -1,5 +1,4 @@
 #include <assert.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "../../c/http/ck_http_input.h"
@@ -141,23 +140,6 @@ static void test_chunked_body_and_pipeline(void)
 		{
 			break;
 		}
-		if (result != CK_HTTP_INPUT_INCOMPLETE && result != CK_HTTP_INPUT_BODY)
-		{
-			fprintf(stderr,
-					"CK_HTTP_INPUT_FRAGMENT_FAILURE result=%d offset=%zu feed_length=%zu "
-					"consumed=%zu body_length=%zu chunk_state=%d chunk_remaining=%llu "
-					"total_decoded=%llu line_length=%zu trailer_bytes=%zu "
-					"trailer_count=%zu header_complete=%d message_complete=%d "
-					"parser_failed=%d pending_body_length=%zu\\n",
-					(int)result, offset, feed_length, consumed, body_length,
-					(int)state.chunked.state,
-					(unsigned long long)state.chunked.chunk_remaining,
-					(unsigned long long)state.chunked.total_decoded,
-					state.chunked.line_length, state.chunked.trailer_bytes,
-					state.chunked.trailer_count, state.header_complete,
-					state.message_complete, state.parser.failed,
-					state.pending_body_length);
-		}
 		assert(result == CK_HTTP_INPUT_INCOMPLETE || result == CK_HTTP_INPUT_BODY);
 		assert(consumed != 0 || feed_length == 0);
 	}
@@ -222,12 +204,65 @@ static void test_parser_statuses_survive_input_layer(void)
 	}
 }
 
+static void test_zero_length_body_feed_is_safe(void)
+{
+	static const char content_length_header[] =
+		"POST / HTTP/1.1\\r\\nHost: x\\r\\nContent-Length: 5\\r\\n\\r\\n";
+	static const char chunked_header[] =
+		"POST / HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n";
+	static const char chunked_body[] = "1\\r\\na\\r\\n0\\r\\n\\r\\n";
+	ck_http_input_t input;
+	const unsigned char *body = NULL;
+	size_t body_length = 0;
+	size_t consumed = 0;
+	size_t body_consumed = 0;
+	ck_http_input_result_t result;
+
+	ck_http_input_init(&input);
+	result = ck_http_input_feed(&input, content_length_header,
+			sizeof(content_length_header) - 1, &consumed, &body, &body_length);
+	assert(result == CK_HTTP_INPUT_INCOMPLETE);
+	assert(consumed == sizeof(content_length_header) - 1);
+	result = ck_http_input_feed(&input, NULL, 0, &consumed, &body, &body_length);
+	assert(result == CK_HTTP_INPUT_INCOMPLETE);
+	assert(consumed == 0 && body == NULL && body_length == 0);
+	result = ck_http_input_feed(&input, "hello", 5, &consumed, &body, &body_length);
+	assert(result == CK_HTTP_INPUT_BODY);
+	assert(consumed == 0 && body_length == 5);
+	assert(memcmp(body, "hello", 5) == 0);
+	assert(ck_http_input_ack_body(&input, &body_consumed) == 0);
+	assert(body_consumed == 5);
+	assert(ck_http_input_complete(&input));
+
+	ck_http_input_init(&input);
+	result = ck_http_input_feed(&input, chunked_header,
+			sizeof(chunked_header) - 1, &consumed, &body, &body_length);
+	assert(result == CK_HTTP_INPUT_INCOMPLETE);
+	assert(consumed == sizeof(chunked_header) - 1);
+	result = ck_http_input_feed(&input, NULL, 0, &consumed, &body, &body_length);
+	assert(result == CK_HTTP_INPUT_INCOMPLETE);
+	assert(consumed == 0 && body == NULL && body_length == 0);
+	result = ck_http_input_feed(&input, chunked_body,
+			sizeof(chunked_body) - 1, &consumed, &body, &body_length);
+	assert(result == CK_HTTP_INPUT_BODY);
+	assert(body_length == 1 && body[0] == 'a');
+	assert(ck_http_input_ack_body(&input, &body_consumed) == 0);
+	assert(body_consumed == consumed);
+	result = ck_http_input_feed(&input, chunked_body + body_consumed,
+			sizeof(chunked_body) - 1 - body_consumed,
+			&consumed, &body, &body_length);
+	assert(result == CK_HTTP_INPUT_COMPLETE);
+	assert(body == NULL && body_length == 0);
+	assert(ck_http_input_complete(&input));
+}
+
 int main(void)
 {
 	test_content_length_body_and_pipeline();
 	test_content_length_fragmented_and_eof();
 	test_chunked_body_and_pipeline();
 	test_zero_body_completes_at_header();
+	test_zero_length_body_feed_is_safe();
 	test_parser_statuses_survive_input_layer();
 	return 0;
 }

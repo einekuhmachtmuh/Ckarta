@@ -790,3 +790,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added `iocp-connection-registry` unit coverage for capacity exhaustion, duplicate publication, lease pinning, stale handles after slot reuse, shutdown admission, and retirement after release. Added it to the canonical UCRT64 build source/test lists.
 - Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, THREAD_MODEL, BUILD_SYSTEM, WORKING_TREE and WORK_STATE. Production worker/dispatch integration remains pending.
 - Exact-commit Windows UCRT64 CI and local user-side verification of this new test are pending; no execution result is claimed.
+
+
+## 2026-12-30 — Ensure the connection-registry test is executed
+
+- Post-run read-back of Windows UCRT64 Actions #1259 / ID 52758495808 confirmed that `iocp-connection-registry.exe` was compiled successfully but was absent from the Debug executable invocation list. The overall workflow passed, but the registry assertions did not run; the run is not counted as registry behavioral verification.
+- Added the missing invocation immediately after the completion-queue test. Initialized the local generation output to zero before the helper call as an additional warning-safe invariant.
+- A fresh exact-commit Windows UCRT64 workflow must pass before claiming the registry test verified.

@@ -305,6 +305,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/request-failing-state.exe"
   "$TEST_DIR/request-terminal-race.exe"
   "$TEST_DIR/completion-queue.exe"
+  "$TEST_DIR/iocp-connection-registry.exe"
   "$TEST_DIR/iocp-listener.exe"
   "$TEST_DIR/iocp-worker.exe"
   "$TEST_DIR/http-parser.exe"

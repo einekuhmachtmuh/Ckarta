@@ -81,7 +81,7 @@ The source/test slice copies request ID, owner token and lifetime token from a R
 
 ## 7. Verification status
 
-Latest pre-registry source/build/test verification: exact branch HEAD `df9aa0982c3e31b57fdd96ccc419e18b5ddfe948` passed Windows UCRT64 Actions run [#1258 / ID 52755487910](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52755487910); workflow `head_sha` matched the tested commit. The connection-registry source and test added after this baseline are not covered; exact-commit verification is pending.
+Latest pre-registry source/build/test verification: exact branch HEAD `df9aa0982c3e31b57fdd96ccc419e18b5ddfe948` passed Windows UCRT64 Actions run [#1258 / ID 52755487910](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52755487910); workflow `head_sha` matched the tested commit. The connection-registry source and test were then added in `373f2bab47f9044b7fc6ca46fac0c04a8294dcc7`; run [#1259 / ID 52758495808](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52758495808) passed the complete workflow and compiled the registry test, but read-back found the test executable missing from the script's execution list. Therefore #1259 does not verify registry assertions. The execution-list correction is in the current follow-up; exact-commit test verification is pending.
 
 GitHub Actions run 980（commit `1ba415f0e34b208f5f877f25902ae8dda5093d54`）已在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成所有 workflow steps：environment verification、debug build/tests、release build、clean。PE import-closure audit 在 debug 與 release 均通過；`Build and test` 中的 Winsock cancellation loopback 測試已通過。這是本輪修正的實際 Windows CI evidence。
 

@@ -129,7 +129,7 @@ int ck_net_connection_registry_publish(
 	ck_net_connection_registry_entry_t *entries;
 	DWORD slot_index;
 	DWORD free_slot = MAXDWORD;
-	uint64_t generation;
+	uint64_t generation = 0;
 	int result;
 
 	if (handle != NULL)

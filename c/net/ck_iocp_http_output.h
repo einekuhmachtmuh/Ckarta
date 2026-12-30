@@ -12,16 +12,18 @@ typedef enum ck_net_http_output_state
 	CK_NET_HTTP_OUTPUT_IDLE = 0,
 	CK_NET_HTTP_OUTPUT_PREPARING = 1,
 	CK_NET_HTTP_OUTPUT_PREPARED = 2,
-	CK_NET_HTTP_OUTPUT_SUBMITTED = 3,
-	CK_NET_HTTP_OUTPUT_COMPLETING = 4,
-	CK_NET_HTTP_OUTPUT_SENT = 5,
-	CK_NET_HTTP_OUTPUT_FAILED = 6
+	CK_NET_HTTP_OUTPUT_BINDING = 3,
+	CK_NET_HTTP_OUTPUT_SUBMITTED = 4,
+	CK_NET_HTTP_OUTPUT_COMPLETING = 5,
+	CK_NET_HTTP_OUTPUT_SENT = 6,
+	CK_NET_HTTP_OUTPUT_FAILED = 7
 } ck_net_http_output_state_t;
 
 typedef struct ck_net_http_output
 {
 	unsigned char buffer[CK_NET_HTTP_OUTPUT_BUFFER_SIZE];
 	size_t buffer_length;
+	LONG64 connection_generation;
 	volatile LONG error;
 	volatile LONG partial_completions;
 	volatile LONG state;
@@ -31,13 +33,14 @@ typedef struct ck_net_http_output
 void ck_net_http_output_init(ck_net_http_output_t *output);
 int ck_net_http_output_prepare(ck_net_http_output_t *output,
 		const ck_http_response_t *response);
-/* Publishes SUBMITTED before posting so another IOCP worker may consume an
- * immediate completion before this call returns. State transitions are
- * Interlocked; only one consumer may accept the final SEND result. */
+/* Binds the prepared response to a connection generation, then publishes
+ * SUBMITTED before posting so an immediate IOCP completion can be consumed.
+ * State transitions are Interlocked; only one consumer may accept the result. */
 int ck_net_http_output_submit(ck_net_http_output_t *output,
 		ck_net_connection_t *connection);
-/* A valid SEND result is consumed and released exactly once. State/error
- * retain the outcome; an invalid argument leaves result ownership unchanged. */
+/* Only a SEND result from the submitted connection generation is consumed
+ * and released. An identity mismatch returns -ERROR_INVALID_DATA and leaves
+ * the SUBMITTED state and result ownership unchanged. */
 int ck_net_http_output_accept_result(ck_net_http_output_t *output,
 		ck_net_io_result_t *result);
 ck_net_http_output_state_t ck_net_http_output_state(

@@ -703,3 +703,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - The e2e test invokes the actual RegisterNatives-bound private publishCompletion callback, receives the fatal status through the real native completion queue, matches the RUNNING request identity, verifies no ordinary ck_error_t/HTTP 500 is fabricated, observes controlled shutdown, and verifies VM/runtime cleanup under the expected fatal shutdown status.
 - Windows environment verification, Debug `make test`, Release build, Clean and every post-job cleanup step passed. PE audit markers and smoke marker also appeared; no local MSYS2 UCRT64 execution is claimed.
 - Parent commit `6524e71a3dab11337017adf1d7f76e10e7077fa4` run #1243 failed compilation because `fatal_test_passed` was set but unused under `-Werror=unused-but-set-variable`. The flag was removed before corrected commit #1591ffc; #1243 is explicitly not counted as pass evidence.
+
+## 2026-12-30 — Propagate connection generation into HTTP adapter results
+
+- Replaced per-runtime connection-generation counters with a process-wide Interlocked counter. Exhaustion fails closed before connection initialization succeeds; on that error path the caller retains the accepted SOCKET.
+- Added the immutable operation generation snapshot to `ck_net_io_result_t`. Each retired RECEIVE/SEND result carries the identity stored when its OVERLAPPED operation was submitted.
+- Bound `ck_net_http_input_t` to an initialized connection at initialization and reject mismatched RECEIVE results before parser mutation or result consumption.
+- Added a response BINDING state to `ck_net_http_output_t`; it stores connection generation before publishing SUBMITTED so immediate completion on another worker cannot race uninitialized identity. A mismatched SEND result returns `-ERROR_INVALID_DATA` without changing SUBMITTED or consuming the result.
+- Expanded Winsock loopback coverage to route a real RECEIVE result from connection A into connection B's reader and verify rejection/non-consumption before delivery to A. The egress regression injects a mismatched generation and verifies state/result preservation before accepting the correct result. The two-worker AcceptEx test asserts positive/distinct connection identities.
+- Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, CKARTA_FUNCTION_FLOW, BUILD_SYSTEM, WORK_STATE and handoff documents.
+- Verification at commit preparation: guarded source edits only. Exact-commit Windows UCRT64 CI pending; no local Windows/MSYS2 execution is claimed.

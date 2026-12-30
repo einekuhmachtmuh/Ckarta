@@ -343,15 +343,15 @@ static void test_completed_io_close_retirement_ordering(
 	}
 }
 
-static void send_http_receive(ck_net_runtime_t *runtime,
+static void retire_http_receive(ck_net_runtime_t *runtime,
 	ck_net_connection_t *connection, SOCKET client_socket,
-	ck_net_http_input_t *reader, const char *bytes, size_t length)
+	const char *bytes, size_t length, ck_net_io_result_t *io_result)
 {
 	ck_net_iocp_completion_t completion;
 	ck_net_operation_kind_t kind;
-	ck_net_io_result_t io_result;
 
 	assert(length != 0 && length <= (size_t)INT_MAX);
+	assert(io_result != NULL);
 	assert(ck_net_connection_post_receive(connection)
 			>= CK_NET_SUBMISSION_PENDING);
 	assert(send(client_socket, bytes, (int)length, 0) == (int)length);
@@ -359,9 +359,19 @@ static void send_http_receive(ck_net_runtime_t *runtime,
 	assert(completion.completion_key == (ULONG_PTR)runtime);
 	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
 	assert(kind == CK_NET_OPERATION_RECEIVE);
-	assert(ck_net_connection_retire(&completion, &io_result) == 1);
-	assert(io_result.error == ERROR_SUCCESS);
-	assert(io_result.bytes_transferred != 0);
+	assert(ck_net_connection_retire(&completion, io_result) == 1);
+	assert(io_result->error == ERROR_SUCCESS);
+	assert(io_result->bytes_transferred != 0);
+}
+
+static void send_http_receive(ck_net_runtime_t *runtime,
+	ck_net_connection_t *connection, SOCKET client_socket,
+	ck_net_http_input_t *reader, const char *bytes, size_t length)
+{
+	ck_net_io_result_t io_result;
+
+	retire_http_receive(runtime, connection, client_socket,
+			bytes, length, &io_result);
 	assert(ck_net_http_input_accept_receive(reader, &io_result) == 0);
 	assert(io_result.operation == NULL);
 	assert(InterlockedCompareExchange(&connection->active_results, 0, 0) == 0);
@@ -385,17 +395,22 @@ static void test_http_input_bridge(ck_net_runtime_t *runtime,
 	static const char incomplete_header[] =
 			"GET /unfinished HTTP/1.1\r\nHost: example.test\r\n";
 	ck_net_connection_t connection;
+	ck_net_connection_t other_connection;
 	ck_net_http_input_t reader;
+	ck_net_http_input_t other_reader;
 	ck_net_http_input_event_t event;
 	const ck_http_request_t *request;
 	const unsigned char *body;
 	size_t body_length;
 	DWORD transport_error;
 	SOCKET client_socket;
+	SOCKET other_client_socket;
 	SOCKET accepted_socket = INVALID_SOCKET;
+	SOCKET other_accepted_socket = INVALID_SOCKET;
 	SOCKET unclosed_accept_socket = INVALID_SOCKET;
 
 	memset(&connection, 0, sizeof(connection));
+	memset(&other_connection, 0, sizeof(other_connection));
 	assert(ck_net_listener_post_accept(listener, &unclosed_accept_socket) == 0);
 	assert(unclosed_accept_socket == INVALID_SOCKET);
 	client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
@@ -406,11 +421,48 @@ static void test_http_input_bridge(ck_net_runtime_t *runtime,
 	wait_for_accept(runtime, &listener[0], &accepted_socket);
 	assert(ck_net_connection_init(runtime, &connection, accepted_socket) == 0);
 	accepted_socket = INVALID_SOCKET;
-	ck_net_http_input_init(&reader);
+	assert(ck_net_http_input_init(&reader, &connection) == 0);
+
+	/* Create a second live connection with a distinct process-wide identity. */
+	assert(ck_net_listener_post_accept(listener, &unclosed_accept_socket) == 0);
+	assert(unclosed_accept_socket == INVALID_SOCKET);
+	other_client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, WSA_FLAG_OVERLAPPED);
+	assert(other_client_socket != INVALID_SOCKET);
+	assert(connect(other_client_socket, (const SOCKADDR *)local_address,
+			(int)sizeof(*local_address)) == 0);
+	wait_for_accept(runtime, listener, &other_accepted_socket);
+	assert(ck_net_connection_init(runtime, &other_connection,
+			other_accepted_socket) == 0);
+	other_accepted_socket = INVALID_SOCKET;
+	assert(ck_net_http_input_init(&other_reader, &other_connection) == 0);
+	assert(connection.generation != other_connection.generation);
+
+	/*
+	 * A receive result from connection A must not enter connection B's parser.
+	 * The mismatch must leave result ownership untouched for the correct reader.
+	 */
+	{
+		ck_net_io_result_t io_result;
+		retire_http_receive(runtime, &connection, client_socket,
+				first_fragment, sizeof(first_fragment) - 1U, &io_result);
+		assert(io_result.connection_generation == connection.generation);
+		assert(io_result.connection_generation != other_reader.connection_generation);
+		assert(ck_net_http_input_accept_receive(&other_reader, &io_result)
+				== -ERROR_INVALID_DATA);
+		assert(io_result.operation != NULL);
+		assert(ck_net_http_input_accept_receive(&reader, &io_result) == 0);
+		assert(io_result.operation == NULL);
+		assert(InterlockedCompareExchange(&connection.active_results, 0, 0) == 0);
+	}
+	printf("CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK\n");
+	assert(ck_net_connection_close(&other_connection) == 0);
+	assert(ck_net_connection_destroy(&other_connection) == 0);
+	close_client(&other_client_socket);
 
 	/* Body data must stay valid until the consumer acknowledges it. */
-	send_http_receive(runtime, &connection, client_socket, &reader,
-			first_fragment, sizeof(first_fragment) - 1U);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
 	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
 			&transport_error);
 	assert(event == CK_NET_HTTP_INPUT_BODY);
@@ -542,6 +594,8 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	int received_count;
 	int submission;
 	int retired;
+	int output_identity_checked = 0;
+	LONG64 result_generation;
 
 	memset(&connection, 0, sizeof(connection));
 	assert(ck_net_listener_post_accept(listener, &unclosed_accept_socket) == 0);
@@ -601,6 +655,21 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 			continue;
 		}
 		assert(io_result.kind == CK_NET_OPERATION_SEND);
+		if (!output_identity_checked)
+		{
+			result_generation = io_result.connection_generation;
+			assert(result_generation == output.connection_generation);
+			io_result.connection_generation = result_generation == 1
+					? 2 : result_generation - 1;
+			assert(ck_net_http_output_accept_result(&output, &io_result)
+					== -ERROR_INVALID_DATA);
+			assert(ck_net_http_output_state(&output)
+					== CK_NET_HTTP_OUTPUT_SUBMITTED);
+			assert(io_result.operation != NULL);
+			io_result.connection_generation = result_generation;
+			output_identity_checked = 1;
+			printf("CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK\n");
+		}
 		assert(ck_net_http_output_accept_result(&output, &io_result) == 0);
 		assert(io_result.operation == NULL);
 	} while (retired == 0);

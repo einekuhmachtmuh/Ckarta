@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+static volatile LONG64 ck_net_next_connection_generation;
+
 struct ck_net_io_operation
 {
 	ck_net_operation_header_t base;
@@ -75,18 +77,25 @@ static int ck_net_io_submit_send_locked(ck_net_io_operation_t *operation)
 static int ck_net_connection_init_admitted(ck_net_runtime_t *runtime,
 	ck_net_connection_t *connection, SOCKET accepted_socket)
 {
+	LONG64 generation;
+
 	if (runtime == NULL || !runtime->initialized || connection == NULL
 			|| accepted_socket == INVALID_SOCKET)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
 
+	generation = InterlockedIncrement64(&ck_net_next_connection_generation);
+	if (generation <= 0)
+	{
+		return -ERROR_ARITHMETIC_OVERFLOW;
+	}
+
 	memset(connection, 0, sizeof(*connection));
 	connection->runtime = runtime;
 	connection->socket = accepted_socket;
 	InitializeCriticalSection(&connection->lock);
-	connection->generation = InterlockedIncrement64(
-			&runtime->next_connection_generation);
+	connection->generation = generation;
 	connection->initialized = 1;
 	InterlockedIncrement(&runtime->active_connections);
 	return 0;
@@ -284,6 +293,7 @@ static void ck_net_io_finish_locked(ck_net_io_operation_t *operation,
 	InterlockedIncrement(&connection->active_results);
 
 	result->operation = operation;
+	result->connection_generation = operation->generation;
 	result->kind = operation->base.kind;
 	result->error = error;
 	result->bytes_transferred =

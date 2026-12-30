@@ -85,3 +85,8 @@ The loopback regression also races one WSARecv submission and one WSASend submis
 The IOCP listener loopback test adds 16 iterations in which one RECEIVE and one SEND both complete successfully and their completion packets are dequeued before the connection owner calls closesocket. The test deliberately delays operation retirement until after close, then checks that both original ERROR_SUCCESS results and their data remain intact, that the connection cannot be destroyed while operation/result references remain, and that destruction succeeds only after both results are released.
 
 This targets the distinct ordering where I/O has completed and is already dequeued but the owner has not yet retired the operation. It complements pending-operation close/cancellation coverage; it does not simulate freeing or reusing OVERLAPPED storage, exhaust all scheduler interleavings, or implement production/global shutdown drain.
+
+
+## Connection identity propagation to HTTP adapters
+
+Connection generations are process-wide monotonic identities. A retired RECEIVE/SEND result carries the generation snapshot stored in its operation record. HTTP input binds to a connection at initialization; HTTP output binds at the PREPARED-to-SUBMITTED transition before WSA send admission. Each adapter rejects a result whose generation does not match its bound connection and leaves the move-only result unconsumed on mismatch. This closes the standalone network-result-to-adapter routing gap. It does not supply the separate request ID/owner token/lifetime token tuple used by `ck_request_t`, nor does it connect these adapters to production workers.

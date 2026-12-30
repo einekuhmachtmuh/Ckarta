@@ -10,14 +10,18 @@ static ck_net_http_input_event_t ck_net_http_input_fail(
 	return event;
 }
 
-void ck_net_http_input_init(ck_net_http_input_t *reader)
+int ck_net_http_input_init(ck_net_http_input_t *reader,
+		const ck_net_connection_t *connection)
 {
-	if (reader == NULL)
+	if (reader == NULL || connection == NULL || !connection->initialized
+			|| connection->generation <= 0)
 	{
-		return;
+		return -ERROR_INVALID_PARAMETER;
 	}
 	memset(reader, 0, sizeof(*reader));
+	reader->connection_generation = connection->generation;
 	ck_http_input_init(&reader->input);
+	return 0;
 }
 
 int ck_net_http_input_accept_receive(ck_net_http_input_t *reader,
@@ -30,6 +34,11 @@ int ck_net_http_input_accept_receive(ck_net_http_input_t *reader,
 			|| result->kind != CK_NET_OPERATION_RECEIVE)
 	{
 		return -ERROR_INVALID_PARAMETER;
+	}
+	if (reader->connection_generation <= 0
+			|| result->connection_generation != reader->connection_generation)
+	{
+		return -ERROR_INVALID_DATA;
 	}
 	if (reader->terminal || reader->body_pending || reader->peer_eof
 			|| reader->transport_failed || ck_http_input_complete(&reader->input))

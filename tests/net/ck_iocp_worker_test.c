@@ -166,6 +166,9 @@ int main(void)
 
 	assert(context.connections[0].initialized);
 	assert(context.connections[1].initialized);
+	assert(context.connections[0].generation > 0);
+	assert(context.connections[1].generation > 0);
+	assert(context.connections[0].generation != context.connections[1].generation);
 	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket)
 			== -WSAESHUTDOWN);

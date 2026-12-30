@@ -27,6 +27,7 @@ typedef struct ck_net_io_operation ck_net_io_operation_t;
 typedef struct ck_net_io_result
 {
 	ck_net_io_operation_t *operation;
+	LONG64 connection_generation;
 	ck_net_operation_kind_t kind;
 	DWORD error;
 	DWORD bytes_transferred;
@@ -40,7 +41,9 @@ typedef struct ck_net_io_result
 /*
  * accepted_socket must be a socket returned by ck_net_accept_retire() for
  * this runtime. That function has already associated it with the runtime IOCP.
- * Init transfers socket ownership to connection; it does not duplicate it.
+ * On success, init transfers socket ownership to connection; on failure,
+ * the caller retains the accepted socket. Each initialized connection gets
+ * a process-wide generation identity copied into every retired I/O result.
  */
 int ck_net_connection_init(ck_net_runtime_t *runtime,
 		ck_net_connection_t *connection, SOCKET accepted_socket);
@@ -69,9 +72,11 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
  * error otherwise. I/O failures are returned in result.error, not as a
  * negative function result. Results are move-only: do not copy the structure;
  * release exactly once, after consuming any receive buffer view. The raw
- * completion error is preserved. cancelled_by_close is set only after this
- * owner successfully closed the socket and the raw completion status is
- * ERROR_OPERATION_ABORTED or ERROR_CONNECTION_ABORTED.
+ * completion error is preserved. connection_generation is the immutable
+ * process-wide identity snapshot of the operation's owning connection.
+ * cancelled_by_close is set only after this owner successfully closed the
+ * socket and the raw completion status is ERROR_OPERATION_ABORTED or
+ * ERROR_CONNECTION_ABORTED.
  */
 int ck_net_connection_retire(const ck_net_iocp_completion_t *completion,
 		ck_net_io_result_t *result);

@@ -60,13 +60,16 @@ int ck_net_http_output_submit(ck_net_http_output_t *output,
 {
 	int result;
 
-	if (output == NULL || connection == NULL || output->buffer_length == 0
+	if (output == NULL || connection == NULL || !connection->initialized
+			|| connection->generation <= 0 || output->buffer_length == 0
 			|| InterlockedCompareExchange(&output->state,
-				CK_NET_HTTP_OUTPUT_SUBMITTED,
+				CK_NET_HTTP_OUTPUT_BINDING,
 				CK_NET_HTTP_OUTPUT_PREPARED) != CK_NET_HTTP_OUTPUT_PREPARED)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
+	output->connection_generation = connection->generation;
+	InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_SUBMITTED);
 	result = ck_net_connection_post_send(connection, output->buffer,
 			output->buffer_length);
 	if (result < 0)
@@ -81,10 +84,23 @@ int ck_net_http_output_accept_result(ck_net_http_output_t *output,
 	ck_net_io_result_t *result)
 {
 	if (output == NULL || result == NULL || result->operation == NULL
-			|| result->kind != CK_NET_OPERATION_SEND
-			|| InterlockedCompareExchange(&output->state,
-				CK_NET_HTTP_OUTPUT_COMPLETING,
-				CK_NET_HTTP_OUTPUT_SUBMITTED) != CK_NET_HTTP_OUTPUT_SUBMITTED)
+			|| result->kind != CK_NET_OPERATION_SEND)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (InterlockedCompareExchange(&output->state, 0, 0)
+			!= CK_NET_HTTP_OUTPUT_SUBMITTED)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (output->connection_generation <= 0
+			|| result->connection_generation != output->connection_generation)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+	if (InterlockedCompareExchange(&output->state,
+			CK_NET_HTTP_OUTPUT_COMPLETING,
+			CK_NET_HTTP_OUTPUT_SUBMITTED) != CK_NET_HTTP_OUTPUT_SUBMITTED)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}

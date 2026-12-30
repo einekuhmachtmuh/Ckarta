@@ -19,7 +19,6 @@ typedef struct ck_net_runtime
 	volatile LONG shutting_down;
 	CRITICAL_SECTION admission_lock;
 	CONDITION_VARIABLE admission_condition;
-	volatile LONG64 next_connection_generation;
 	int admission_initialized;
 	int initialized;
 	int winsock_initialized;

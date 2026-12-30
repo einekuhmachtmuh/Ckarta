@@ -29,6 +29,7 @@ typedef struct ck_net_http_input
 	size_t buffer_offset;
 	size_t body_prefix_consumed;
 	DWORD transport_error;
+	LONG64 connection_generation;
 	ck_net_http_input_event_t terminal_event;
 	int body_pending;
 	int peer_eof;
@@ -36,8 +37,11 @@ typedef struct ck_net_http_input
 	int terminal;
 } ck_net_http_input_t;
 
-void ck_net_http_input_init(ck_net_http_input_t *reader);
-/* Takes ownership of a retired RECEIVE result on success. */
+/* Binds the HTTP parser adapter to one initialized connection generation. */
+int ck_net_http_input_init(ck_net_http_input_t *reader,
+		const ck_net_connection_t *connection);
+/* Takes ownership of a retired RECEIVE result on success. A mismatched
+ * generation is rejected without consuming the move-only result. */
 int ck_net_http_input_accept_receive(ck_net_http_input_t *reader,
 	ck_net_io_result_t *result);
 /* BODY spans stay valid until ack_body; pipelined bytes stay buffered

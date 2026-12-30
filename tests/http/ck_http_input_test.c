@@ -247,7 +247,7 @@ static void test_zero_length_body_feed_is_safe(void)
 	assert(result == CK_HTTP_INPUT_BODY);
 	assert(body_length == 1 && body[0] == 'a');
 	assert(ck_http_input_ack_body(&input, &body_consumed) == 0);
-	assert(body_consumed == consumed);
+	assert(body_consumed == sizeof("1\r\na") - 1);
 	result = ck_http_input_feed(&input, chunked_body + body_consumed,
 			sizeof(chunked_body) - 1 - body_consumed,
 			&consumed, &body, &body_length);

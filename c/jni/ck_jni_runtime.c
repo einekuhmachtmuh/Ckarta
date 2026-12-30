@@ -36,12 +36,20 @@ enum ck_runtime_wait_site
 #ifdef CKARTA_TEST_BUILD
 static volatile LONG ck_runtime_test_wait_failure_site;
 static DWORD ck_runtime_test_wait_failure_error;
+static HANDLE ck_runtime_test_failed_wait_handle;
 
 void ck_runtime_test_fail_next_wait(enum ck_runtime_test_wait_site site,
 		DWORD error)
 {
 	ck_runtime_test_wait_failure_error = error;
 	InterlockedExchange(&ck_runtime_test_wait_failure_site, (LONG)site);
+}
+
+HANDLE ck_runtime_test_take_failed_wait_handle(void)
+{
+	HANDLE thread = ck_runtime_test_failed_wait_handle;
+	ck_runtime_test_failed_wait_handle = NULL;
+	return thread;
 }
 #endif
 
@@ -52,6 +60,12 @@ static DWORD ck_runtime_wait_for_single_object(HANDLE thread,
 	if (InterlockedCompareExchange(&ck_runtime_test_wait_failure_site,
 			0, (LONG)site) == (LONG)site)
 	{
+		if (site == CK_RUNTIME_WAIT_SITE_DISPATCH_WORKER)
+		{
+			(void)DuplicateHandle(GetCurrentProcess(), thread,
+					GetCurrentProcess(), &ck_runtime_test_failed_wait_handle,
+					0, FALSE, DUPLICATE_SAME_ACCESS);
+		}
 		SetLastError(ck_runtime_test_wait_failure_error);
 		return WAIT_FAILED;
 	}

@@ -352,3 +352,17 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added a guard test that sets a non-NULL VM value and proves ck_runtime_destroy leaves runtime synchronization and the completion queue intact; clearing the VM pointer then permits cleanup. This tests the destruction guard but does not simulate a real DestroyJavaVM failure or failed OS thread join.
 - Run 1077 (ID 52661892439, commit 481f26d9b5f9a21aaa1734b1049ee3b4cd105e23) passed all Windows UCRT64 workflow steps for the first runtime-storage change. Run 1078 (ID 52661948688, commit 3a33bcef4f05eb3a999681013055e8a8c241f4a5) passed all steps after routing all normal shutdown error exits through cleanup_runtime_if_safe. Both include Debug Build and test, Release build, Clean, PE mitigation flags 00000160 and import closure roots=2.
 - Updated JNI_ABI, THREAD_MODEL, STARTUP_STATE_MACHINE and ENTRYPOINT_DESIGN to state process-lifetime storage rules. Fault-injection coverage for actual DestroyJavaVM failure and bootstrap/worker join failure remains pending; do not claim these rare OS failure paths have been directly executed.
+
+## 2026-12-30 — Prevent reuse of pinned JNI runtime and stop admission after worker join failure
+
+- Added an explicit zero-initialized/unused runtime precondition to ck_runtime_init. It now rejects an object with sync_initialized still set before memset, preventing a later init attempt from overwriting storage retained after a failed JVM teardown.
+- On dispatch worker WaitForSingleObject failure, the heap worker record remains allocated and the runtime now sets shutdown_requested/shutdown_status and wakes the bootstrap thread. This prevents later async submissions while an earlier submission thread may still be using the VM.
+- tests/jni/ck_runtime_completion_test.c asserts that ck_runtime_init rejects the test runtime while its fake non-NULL VM and sync_initialized state pin it; it then verifies the existing destroy guard and successful cleanup after the VM pointer is cleared.
+- Windows UCRT64 Actions run 1098 (ID 52663138209, commit f62fcd842b43b152a78131728307805f4484ac61) passed environment verification, Debug Build and test, Release build and Clean with these changes.
+
+## 2026-12-30 — Persist shutdown bootstrap-join failure status
+
+- ck_runtime_shutdown already requested shutdown and preserved runtime storage when its bootstrap WaitForSingleObject failed, but it did not save that OS failure in shutdown_status. It now records the negative Win32 error if no earlier shutdown error exists, emits a diagnostic, and returns without closing the thread handle or reclaiming any runtime storage.
+- Corrected the diagnostic format string to emit an actual newline rather than a literal backslash-n.
+- Windows UCRT64 Actions run 1104 (ID 52663459919, commit 2b27cfa35439952d48a9a1bc66d7777f03c0da0a) passed all steps for the status-persistence change. Run 1105 (ID 52663495993, commit 0b424687d87ec66bf04ab37e1ce5997119133fdd) passed all steps for the final diagnostic-format revision. Both passed environment verification, Debug Build and test, Release build and Clean; debug/release PE DllCharacteristics was 00000160 and import closure roots=2.
+- These tests exercise ordinary teardown plus the state guard. Actual bootstrap/worker join failure and DestroyJavaVM failure remain un-injected exceptional paths; do not claim direct runtime execution of those failures.

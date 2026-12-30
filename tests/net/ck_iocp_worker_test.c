@@ -1,4 +1,5 @@
 #include "../../c/net/ck_iocp_worker.h"
+#include "../../c/net/ck_iocp_connection.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -8,6 +9,7 @@ typedef struct ck_net_worker_test_context
 {
 	ck_net_runtime_t *runtime;
 	ck_net_listener_t *listener;
+	ck_net_connection_t connections[2];
 	HANDLE second_worker_event;
 	HANDLE completed_event;
 	volatile LONG callbacks_entered;
@@ -82,6 +84,19 @@ static int ck_net_worker_test_dispatch(
 		ck_net_worker_test_record_error(context, (DWORD)(result < 0
 				? -result : ERROR_SUCCESS));
 	}
+	else if (slot >= 0 && slot < 2 && accepted_socket != INVALID_SOCKET)
+	{
+		result = ck_net_connection_init(context->runtime,
+				&context->connections[slot], accepted_socket);
+		if (result == 0)
+		{
+			accepted_socket = INVALID_SOCKET;
+		}
+		else
+		{
+			ck_net_worker_test_record_error(context, (DWORD)(-result));
+		}
+	}
 	if (accepted_socket != INVALID_SOCKET
 			&& ck_net_socket_close(context->runtime, &accepted_socket) != 0)
 	{
@@ -107,7 +122,6 @@ int main(void)
 	SOCKET client_sockets[2] = { INVALID_SOCKET, INVALID_SOCKET };
 	SOCKET unclosed_accept_socket = INVALID_SOCKET;
 	DWORD wait_result;
-	int result;
 	unsigned int index;
 
 	memset(&runtime, 0, sizeof(runtime));
@@ -150,10 +164,21 @@ int main(void)
 	assert(InterlockedCompareExchange(&context.callback_error, 0, 0) == 0);
 	assert(ck_net_iocp_worker_pool_error(&pool) == ERROR_SUCCESS);
 
+	assert(context.connections[0].initialized);
+	assert(context.connections[1].initialized);
 	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket)
 			== -WSAESHUTDOWN);
 	assert(unclosed_accept_socket == INVALID_SOCKET);
+	assert(ck_net_connection_post_receive(&context.connections[0])
+			== -WSAESHUTDOWN);
+	assert(ck_net_connection_post_send(&context.connections[1], "x", 1U)
+			== -WSAESHUTDOWN);
+	for (index = 0; index < 2U; index++)
+	{
+		assert(ck_net_connection_close(&context.connections[index]) == 0);
+		assert(ck_net_connection_destroy(&context.connections[index]) == 0);
+	}
 	assert(ck_net_listener_close(&listener) == 0);
 	assert(ck_net_listener_destroy(&listener) == 0);
 	for (index = 0; index < 2U; index++)

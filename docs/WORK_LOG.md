@@ -382,3 +382,9 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Documentation-only commit 6494185d950b49ace14b6981e012d1cb8c6cb93a passed Windows UCRT64 Actions run 1121 (ID 52665537254). Environment verification, Debug Build and test, Release build and Clean all completed successfully.
 - Run log confirms CKARTA_SHUTDOWN_JOIN_ERROR wait=4294967295 os_error=6 from the injected invalid-handle branch, CKARTA_SMOKE_OK, Debug and Release CKARTA_BUILD_OK, DllCharacteristics flags 00000160, and PE import closure roots=2.
 - The latest source/test commit remains 8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0 and was tested by run 1115; commit 6494185d950b49ace14b6981e012d1cb8c6cb93a changed documentation only.
+
+## 2026-12-30 — Verify final documentation revision
+
+- Final documentation HEAD 4187296122e06be0660167b7b9cacd7d8b7956fe passed Windows UCRT64 Actions run 1122 (ID 52666113094). All workflow steps succeeded: environment verification, Debug Build and test, Release build and Clean.
+- Logs confirm CKARTA_SHUTDOWN_JOIN_ERROR for the intentional invalid-handle test, CKARTA_SMOKE_OK, Debug/Release CKARTA_BUILD_OK, DllCharacteristics flags 00000160, and PE import closure roots=2.
+- No C/Java source or test file changed after the source/test commit 8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0. This final commit only reconciles the handoff state with the completed documentation workflow.

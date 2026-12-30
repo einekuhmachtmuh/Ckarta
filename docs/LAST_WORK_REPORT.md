@@ -1,40 +1,25 @@
 # Ckarta implementation report — 2026-12-30
 
-## Branch and baseline
+## Branch and commits
 
 - Branch: `UCRT64-dev`.
-- Base HEAD: `d808662b2cf3d043703833d8b784a02d264196f0`.
-- Scope: JNI smoke executor shutdown lifetime and software completion queue wait/close/destroy semantics.
-- No production network dispatch or listener wiring was changed.
+- Source/test commit: `81f021960560e36a5246a026a1e8388563416541`.
+- This handoff updates verification records only; it makes no additional source or test changes.
 
-## Implementation
+## Implemented scope
 
-- `CkartaRuntime.stop()` now closes Java task admission and requests orderly executor shutdown without waiting while native publishers may still be blocked.
-- Native bootstrap then closes the completion queue, which wakes blocked publishers; drains all active JNI submission callers; calls Java `awaitStopped()`; and only calls DestroyJavaVM after a positive executor-termination result.
-- If Java stop or executor termination cannot be confirmed, bootstrap exits without DestroyJavaVM and retains the VM, closed queue, callback binding and runtime storage.
-- The completion ring is authoritative. A coalesced IOCP data packet wakes the single consumer when the ring changes from empty to non-empty. `wait()` retires available notifications and returns the actual ring count, preserving readiness after partial consumption. Close packet posting is retryable.
-- Queue destruction prevents new waiters and waits for an existing IOCP waiter to return. It reports failure and keeps storage intact if a close packet cannot wake an active waiter.
-- Added C regressions for partial consume + close, publisher wakeup on close, and destroy with an active waiter; added a Java executor stop/restart/termination test and included it in `make test`.
-
-## Documents updated
-
-- `THREAD_MODEL.md`
-- `COMPLETION_NOTIFICATION_RESEARCH.md`
-- `CANCELLATION_MODEL.md`
-- `JNI_ABI.md`
-- `STARTUP_STATE_MACHINE.md`
-- `SECURITY_BASELINE.md`
-- `WORK_STATE.md`
-- `WORK_LOG.md`
-
-No document ownership changed; `DOCUMENT_MAP.md` was therefore not modified.
+- Java executor shutdown is two-phase: `stop()` closes admission and requests shutdown; native code closes the bounded completion queue to wake blocked publishers, drains JNI submission callers, then calls `awaitStopped()`. DestroyJavaVM is skipped if Java termination cannot be confirmed; VM, queue, callback binding and runtime storage remain pinned.
+- The software completion ring count is authoritative. DATA wakeups are coalesced; wait polls outstanding notification packets and returns the current record count so partial consumption cannot strand records. Close notification posting is retryable.
+- Queue destroy returns status, waits for an already-active IOCP waiter, and relies on caller-side publisher/consumer quiescence and exclusion of new API entrants.
+- Added queue regressions and `CkartaRuntimeTest`; wired the Java test into `make test`.
 
 ## Verification
 
-- Transformation/read-back assertions were performed while preparing the Git tree.
-- Exact-commit Windows UCRT64 GitHub Actions build/test, release build, clean, PE audit and Java/native regression execution are pending.
-- No local MSYS2 UCRT64 compiler, Windows kernel/IOCP runtime, or JDK execution is available here. User-side testing has not been represented as passed.
+- Exact source/test commit `81f021960560e36a5246a026a1e8388563416541` passed Windows UCRT64 GitHub Actions [run #1231 / ID 52720394725](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52720394725). Debug Build and test, Release build, Clean and post-job cleanup completed successfully.
+- The Debug test step includes the new completion-queue and Java executor lifecycle regressions.
+- User-provided local `make test` output is from preceding base HEAD `d808662b2cf3d043703833d8b784a02d264196f0`. Local UCRT64 verification of source/test commit `81f0219` remains pending; no local Windows/MSYS2 run is claimed here.
+- CI does not establish production listener/worker dispatch, global network drain, Servlet 6.1 TCK compatibility, fuzz/sanitizer coverage or clean-machine deployment.
 
 ## Next work
 
-After exact-commit CI and user-side `make test` pass, continue the remaining independently owned lifecycle findings: JNI task-error/ByteBuffer handling, native runtime state publication, IOCP worker-pool startup/exit, and production network/global completion drain. Do not treat this smoke-path change as production listener/Servlet integration.
+After local `make test` is run on current branch head, continue remaining lifecycle/security work in `SECURITY_BASELINE.md`: JNI task-Error/ByteBuffer handling, native runtime state publication, IOCP worker-pool startup/exit, and production network/global completion drain. Keep each as a separately verified, bounded slice.

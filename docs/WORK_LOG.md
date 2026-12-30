@@ -576,3 +576,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Updated THREAD_MODEL, COMPLETION_NOTIFICATION_RESEARCH, CANCELLATION_MODEL, JNI_ABI, STARTUP_STATE_MACHINE, SECURITY_BASELINE and WORK_STATE. DOCUMENT_MAP ownership did not change.
 - Verification is pending exact-commit Windows UCRT64 Actions. No local MSYS2/Windows compile, Java execution or IOCP runtime test is claimed.
 
+## 2026-12-30 — Verify JNI executor and completion-queue update
+
+- Exact source/test commit: `81f021960560e36a5246a026a1e8388563416541`.
+- Windows UCRT64 GitHub Actions run [#1231 / ID 52720394725](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52720394725) completed successfully.
+- Debug Build and test, Release build, Clean and post-job cleanup passed. The Debug test target includes `CkartaRuntimeTest` and completion-queue regressions for partial consumption, blocked-publisher close wakeup, and active-waiter destruction.
+- This is CI evidence for the exact source/test commit. It does not establish production network dispatch, global network drain, Servlet TCK conformance or exhaustive scheduler coverage.
+- User-provided local `make test` output predates this change and applies to base HEAD `d808662b2cf3d043703833d8b784a02d264196f0`; local UCRT64 verification of the new source/test commit remains pending.
+

@@ -261,3 +261,8 @@ The next source-level review should prioritize the remaining shutdown/publicatio
 ### Verification evidence for the reassessment patch
 
 The lifecycle/security changes were tested on exact commit `60700847f6bdf8bfc18cf6ff8bb404c592e3e2e5` by Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21 Actions [run #1226, ID 52702305574](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52702305574). Environment verification, Debug Build and test, Release build, clean and post-job cleanup all completed successfully. The run log includes debug/release PE mitigation flag `00000160`, JVM import closure `roots=2`, Servlet async API/request and native request smoke markers, plus OpenSSL app-local load probe success. This validates the checked-in JNI/software-completion smoke and standalone IPv4 IOCP loopback test scope; it does not close the production HTTP dispatch/Servlet integration or the remaining findings listed above.
+
+## 15. Verification of executor and completion-queue shutdown changes
+
+The source/test update at commit `81f021960560e36a5246a026a1e8388563416541` passed Windows UCRT64 GitHub Actions [run #1231 / ID 52720394725](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52720394725): Debug Build and test, Release build, Clean and post-job cleanup completed successfully. The Debug test step executes the completion-queue partial-consumption/close, blocked-publisher wakeup, active-waiter destruction regressions and Java executor stop/restart/termination test. This does not close the remaining JAVA-9 subfindings, production network shutdown, Servlet TCK, fuzzing or sanitizer gates.
+

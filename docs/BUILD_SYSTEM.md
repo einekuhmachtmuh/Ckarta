@@ -101,6 +101,7 @@ Native tests：
 
 - config load（valid/invalid config）。
 - error record。
+- OpenSSL shared-DLL deployment probe: dynamically link a small `SSL_CTX_new(TLS_method())` executable against UCRT64 OpenSSL, stage both `libssl-4-x64.dll` and `libcrypto-4-x64.dll` beside it, recursively audit its PE import closure, then execute with child `PATH` restricted to Windows `System32`. This verifies the application-local loader path and dependency closure; it does not implement or test a TLS handshake.
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。

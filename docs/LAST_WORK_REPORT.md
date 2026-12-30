@@ -6,10 +6,9 @@
 - Branch: `UCRT64-dev`
 - 依根目錄 extensionless `WORKING_RULES` 指示，先讀 `docs/WORK_PROMPT.txt`、`DOCUMENT_MAP.md`、`WORK_STATE.md`，再檢查文件權責、JNI/runtime、IOCP、build、security 與 test 實作。
 - 本分支的驗收平台是 Windows x64 / MSYS2 UCRT64 / OpenJDK 21。它目前仍是 JNI/software-completion smoke executable、transport-independent HTTP components，以及 standalone IPv4 Winsock/IOCP test slice；不是已完成的 production HTTP server。
-- 本報告更新時的 branch HEAD：`16bdfa1e5b67a4dbf6b0b318f84a470280af86b1`。這個 HEAD 包含 JNI completion identity 錯配 regression；其 exact-head Actions run [#1179](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670560279) 仍在 UCRT64 environment setup，尚未驗證。
+- 本輪最後的程式／測試 revision 是 `04ead47b52be68610be323c17cc6fc3d4f5ec18e`；其 Windows UCRT64 Actions run [#1173](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670372748) 已完整成功。Environment verification、Debug Build and test、Release build、Clean、JDK/checkout post-job cleanup 均成功。
 - OpenSSL 部署與 JNI teardown 基準 run [#1158](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668916781) 完整成功；live-owner stale-generation test 的 run [#1166](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52669633647) 完整成功；multi-connection peer-reset test 的 run [#1171](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670102589) 完整成功。
-- JNI identity-mismatch test commit `04ead47b52be68610be323c17cc6fc3d4f5ec18e` 的 run [#1173](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670372748) 已通過 Debug Build and test；Release build、Clean 與 post-job cleanup 在本報告更新時仍在執行。
-- run 1179 相對程式／測試 revision `04ead47b52be68610be323c17cc6fc3d4f5ec18e` 只有文件變更；故當前 exact HEAD 還需完成 run 1179。
+- Run [#1179](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670560279) 亦已完整成功。從受測程式／測試 revision `04ead47b52be68610be323c17cc6fc3d4f5ec18e` 至該 HEAD 的 compare 僅列出文件變更，沒有 source、build script 或 test code 變更；因此 JNI mismatch regression 的完整驗證適用於目前保留的程式碼。後續文件修改仍以最新 Actions 狀態為準，不把尚未結束的 workflow 說成已通過。
 
 ## 2. 前次工作的覆核結果
 
@@ -35,7 +34,7 @@
 - Bootstrap-init join failure、dispatch-worker join failure 與 partial-JVM-teardown model 隨 run 1158 通過 Windows UCRT64。
 - Live-owner stale-generation regression 隨 run 1166 通過；run 1171 也在包含此測試的 revision 上完整成功。它在 completion dequeue 後、retire 前暫時推進 live owner generation，要求 `ERROR_INVALID_DATA`、清除 receive slot，並釋放 result。
 - Two-connection peer-reset regression 隨 run 1171 通過：兩個 accepted connections 都先持有 pending receive，兩端再分別 abortive-close；兩筆 IOCP completion 依各自 owner retire，outstanding operation 與 active connection count 歸零，兩個 owner 均能 destroy。
-- JNI smoke completion identity 錯配測試新增 owner-token、lifetime-token、request-id、cycle-id 四種錯配；每項都要求 poll 回傳 unmatched `-3`、request 維持 RUNNING、runtime 不進入 shutdown。該 code revision 的 run 1173 已過 Debug Build and test，Release/Clean 尚待完成。
+- JNI smoke completion identity 錯配測試新增 owner-token、lifetime-token、request-id、cycle-id 四種錯配；每項都要求 poll 回傳 unmatched `-3`、request 維持 RUNNING、runtime 不進入 shutdown。Run 1173 已完成並通過 Debug Build and test、Release build、Clean 及全部 post-job cleanup。
 
 ## 4. TLS/OpenSSL 規格覆核與正式化
 
@@ -110,8 +109,8 @@ MSYS2 UCRT64 OpenSSL package metadata（本輪檢查版本 4.1.1-3）列出上�
 - 最嚴格的完整驗證是 run [#1158](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668916781)，commit `14d81d77ce6f3993a262a7a124ef7e35a24feb0d`；所有 workflow steps 均成功。log 包含 DLL staging、PE resolution、System32-only load、JNI join failure diagnostics、`CKARTA_SMOKE_OK`、Debug `CKARTA_BUILD_OK` 及 Release `CKARTA_BUILD_OK`。
 - Run [#1166](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52669633647) 完整成功，驗證 stale-generation completion regression。
 - Run [#1170](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670070555) 與 [#1171](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670102589) 完整成功；run 1171 的 revision 包含雙 connection peer reset、stale-generation test 及前述 JNI/OpenSSL changes。build script 的 Debug sequence 明確執行 `iocp-listener.exe`。
-- Run [#1173](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670372748) 已驗證 JNI completion identity mismatch cases 的 Debug Build and test；截至本報告更新，Release build、Clean 與 post-job cleanup 尚未完成。
-- 最新 branch HEAD `16bdfa1e5b67a4dbf6b0b318f84a470280af86b1` 的 run [#1179](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670560279) 尚在 UCRT64 setup。不得把 exact-head workflow 標成通過，直到 run 1179 完成。
+- Run [#1173](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670372748) 在包含四種 JNI completion identity mismatch assertions 的 code revision 上完成所有 workflow steps：environment verification、Debug Build and test、Release build、Clean、post-job cleanup 均成功。
+- Run [#1179](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670560279) 亦完整成功。該 run 的 source/build/test revision 與 run 1173 相同，之後的修改為文件更新；因此程式碼與測試的完整驗證不受文件更新影響。最新文件提交會建立新的 Actions run，應另看其當前狀態。
 
 ## 7. 明確尚未完成／不可宣稱的部分
 

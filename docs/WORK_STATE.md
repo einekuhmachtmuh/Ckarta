@@ -92,7 +92,7 @@ GitHub Actions run 1026（ID `52652446335`，commit `f9d9ab55b99573294798498f285
 3. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
 4. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.
 
-## 9. HTTP/1.1 parser hardening — core verification and follow-up pending
+## 10. HTTP/1.1 parser hardening — core verification and follow-up pending
 
 - Scope is the transport-independent HTTP parser, chunked decoder, input result propagation, regression tests, and their canonical policy/security documentation. Existing HTTP_FRAMING_POLICY.md and SECURITY_BASELINE.md own these requirements; no duplicate document was added.
 - Policy: reject CL+TE outright as Ckarta's stricter anti-smuggling choice; preserve RFC-compatible identical Content-Length duplicates; reject malformed framing and request controls; unsupported but correctly delimited transfer-coding returns a distinct 501 result; overlong request-target returns a distinct 414 result.
@@ -106,7 +106,7 @@ GitHub Actions run 1026（ID `52652446335`，commit `f9d9ab55b99573294798498f285
 - Neither the core run nor the follow-up changes verify production HTTP response status serialization/connection-close behavior, because Winsock is not yet wired to the HTTP state machines.
 
 
-## 10. Security review follow-up — current implementation boundary
+## 11. Security review follow-up — current implementation boundary
 
 - R1/R2: request descriptor validation bounds metadata/body lengths to INT32_MAX and tokens/request IDs to INT64_MAX before JNI conversions. The previous queue pointer encoded as jlong was removed; Java now publishes only value fields and C resolves its private queue under SRWLOCK. Future Java-to-C entry points still require per-argument review.
 - R3: direct inspection of every current c/jni C/H file found no GetObjectArrayElement loop and found DeleteLocalRef on all current runtime class/DirectByteBuffer paths. The attachment's ART-specific default 512-entry number is not applied to Windows OpenJDK 21. General loop-local-ref release rules are explicit in RUNTIME_ENGINEERING/JNI_ABI.

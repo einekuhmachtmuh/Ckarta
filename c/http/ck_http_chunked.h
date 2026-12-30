@@ -25,12 +25,14 @@ typedef enum ck_http_chunked_state
 	CK_HTTP_CHUNKED_DATA_CRLF = 2,
 	CK_HTTP_CHUNKED_TRAILERS = 3,
 	CK_HTTP_CHUNKED_DONE = 4,
+	CK_HTTP_CHUNKED_FAILED = 5,
 	CK_HTTP_CHUNKED_STATE_INVALID = -1
 } ck_http_chunked_state_t;
 
 typedef struct ck_http_chunked_decoder
 {
 	ck_http_chunked_state_t state;
+	ck_http_chunked_result_t failure_result;
 	uint64_t chunk_remaining;
 	uint64_t total_decoded;
 	size_t line_length;

@@ -11,6 +11,7 @@ Winsock SOCKET
 → AcceptEx / WSARecv / WSASend
 → socket-attached IOCP workers
 → connection/operation owner
+→ TLS record/channel state machine (OpenSSL shared-DLL boundary)
 → HTTP parser / framing / bounded body buffers
 → bounded JNI handoff
 → Java Servlet executor/container
@@ -20,7 +21,7 @@ IOCP is completion-oriented. It must not be presented as epoll readiness with di
 
 ## 3. Responsibility boundary
 
-C owns future network operations, socket and OVERLAPPED lifetime, IOCP routing, bounded native buffering, HTTP framing and the JNI handoff. Java owns Servlet semantics, application execution, AsyncContext behavior, deployment and web application lifecycle.
+C owns future network operations, socket and OVERLAPPED lifetime, IOCP routing, TLS channel state and OpenSSL integration, bounded native buffering, HTTP framing and the JNI handoff. Java owns Servlet semantics, application execution, AsyncContext behavior, deployment and web application lifecycle. The default product configuration enables TLS; a plaintext listener must be an explicit, separate endpoint.
 
 ## 4. Current implementation
 
@@ -30,7 +31,7 @@ The current executable is a UCRT64 JNI/software-completion smoke target:
 - Bounded software completion ring backed by a dedicated IOCP notification port.
 - C11 request lifecycle and portable HTTP parser/framing/input/body/response components.
 
-The completion IOCP is not associated with a Winsock SOCKET. There is no production listener, AcceptEx, WSARecv, WSASend, socket operation object, TLS or network server pipeline.
+The completion IOCP is not associated with a Winsock SOCKET. There is no production listener, AcceptEx, WSARecv, WSASend, socket operation object, TLS implementation or production network server pipeline.
 
 ## 5. Removed legacy
 
@@ -38,7 +39,7 @@ POSIX socket wrapper/listener, epoll/eventfd/io_uring implementation, synchronou
 
 ## 6. Explicitly pending
 
-Winsock startup/cleanup, SOCKET owner, listener/AcceptEx, WSARecv/WSASend, socket-attached IOCP, OVERLAPPED/buffer lifetime, cancellation/final completion retirement, production network connection owner, TLS, static/proxy service, full HTTP/1.1 pipeline, Servlet container routing and Servlet 6.1 TCK.
+Winsock startup/cleanup, SOCKET owner, listener/AcceptEx, WSARecv/WSASend, socket-attached IOCP, OVERLAPPED/buffer lifetime, cancellation/final completion retirement, production network connection owner, TLS implementation/handshake integration, static/proxy service, full HTTP/1.1 pipeline, Servlet container routing and Servlet 6.1 TCK.
 
 ## 7. Verification policy
 

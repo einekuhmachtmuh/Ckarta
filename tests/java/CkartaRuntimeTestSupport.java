@@ -1,11 +1,13 @@
 package org.ckarta.bootstrap;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** Test-only controls for deterministic JNI executor-rejection integration. */
+/** Test-only controls for deterministic JNI executor/rejection integration. */
 public final class CkartaRuntimeTestSupport
 {
 	private static CountDownLatch saturatedTaskRelease;
@@ -101,5 +103,62 @@ public final class CkartaRuntimeTestSupport
 			releaseTask.countDown();
 		}
 		System.out.println("CKARTA_JAVA_EXECUTOR_RELEASED");
+	}
+
+	private static int publishThroughRegisteredNativeMethod(long requestHandle,
+			long ownerToken, long lifetimeToken, long cycleId, long result,
+			int status)
+	{
+		try
+		{
+			Method publisher = CkartaRuntime.class.getDeclaredMethod(
+					"publishCompletion",
+					long.class, long.class, long.class, long.class, long.class,
+					int.class);
+			publisher.setAccessible(true);
+			return ((Integer)publisher.invoke(null, requestHandle, ownerToken,
+					lifetimeToken, cycleId, result, status)).intValue();
+		}
+		catch (InvocationTargetException exception)
+		{
+			Throwable cause = exception.getCause();
+			if (cause instanceof RuntimeException)
+			{
+				throw (RuntimeException)cause;
+			}
+			if (cause instanceof Error)
+			{
+				throw (Error)cause;
+			}
+			throw new IllegalStateException("native completion publisher failed",
+					cause);
+		}
+		catch (ReflectiveOperationException exception)
+		{
+			throw new IllegalStateException(
+					"cannot invoke registered native completion publisher",
+					exception);
+		}
+	}
+
+	/**
+	 * Submit a task which throws Error and uses the actual registered JNI
+	 * native publisher. The native caller observes the completion record.
+	 */
+	public static void submitFatalErrorTask(long requestHandle,
+			long ownerToken, long lifetimeToken)
+	{
+		ThreadPoolExecutor current = currentExecutor();
+		if (current == null)
+		{
+			throw new IllegalStateException("executor is not running");
+		}
+		current.execute(() -> CkartaRuntime.executeTask(
+				requestHandle, ownerToken, lifetimeToken,
+				() ->
+				{
+					throw new AssertionError("injected end-to-end task Error");
+				},
+				CkartaRuntimeTestSupport::publishThroughRegisteredNativeMethod));
 	}
 }

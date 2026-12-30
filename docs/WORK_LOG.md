@@ -682,3 +682,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added Java injected-AssertionError tests for fatal status, identity-preserving rethrow and publisher-failure precedence; extended the C completion test to check both the named Java fatal sentinel and a separate unknown status.
 - Updated JNI ABI, error matrix, exception research, function flow, build system, work state and work log.
 - Verification at commit preparation: guarded edits and source/test read-back only. Exact-commit Windows UCRT64 CI pending; no local Windows/MSYS2 execution is claimed.
+
+## 2026-12-30 — Add end-to-end JNI Java task Error integration
+
+- Extended the test-only Java helper to submit an accepted executor task whose work throws AssertionError; it invokes the private RegisterNatives-bound publishCompletion method reflectively, then lets CkartaRuntime rethrow the original Error.
+- Extended the native/JVM integration harness with a second RUNNING request. It releases the earlier executor-saturation task, submits the fatal task through JNI, waits for the actual native completion queue, validates matching request identity and CK_RUNTIME_COMPLETION_FATAL without an ordinary error record, then joins the bootstrap thread and verifies cleanup using the expected fatal shutdown status.
+- This complements the JAVA-9 unit regression (fake publisher) and C classifier regression (synthetic completion) by exercising the real Java-to-native callback handoff end to end.
+- Updated JNI ABI, error matrix, exception research, function flow, build, work state and handoff report.
+- Source/read-back only at commit preparation. Exact-commit Windows UCRT64 workflow is pending; no local Windows execution is claimed.

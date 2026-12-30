@@ -8,9 +8,13 @@
 #define CK_TEST_REQUEST_ID UINT64_C(0xC4A7C)
 #define CK_TEST_OWNER_TOKEN UINT64_C(0xC4A7D)
 #define CK_TEST_LIFETIME_TOKEN UINT64_C(0xC4A7E)
+#define CK_TEST_FATAL_REQUEST_ID UINT64_C(0xC4A80)
+#define CK_TEST_FATAL_OWNER_TOKEN UINT64_C(0xC4A81)
+#define CK_TEST_FATAL_LIFETIME_TOKEN UINT64_C(0xC4A82)
 
 static ck_runtime_t runtime;
 static ck_request_t request;
+static ck_request_t fatal_request;
 
 static int call_java_test_support(const char *method_name)
 {
@@ -71,7 +75,8 @@ done:
 	return result;
 }
 
-static int initialize_request(void)
+static int initialize_request(ck_request_t *target, uint64_t request_id,
+		uint64_t owner_token, uint64_t lifetime_token)
 {
 	static const char wire_request[] =
 			"GET /native-rejection HTTP/1.1\r\n"
@@ -93,9 +98,65 @@ static int initialize_request(void)
 		return -1;
 	}
 
-	return ck_request_init_http(&request, &parsed, NULL, 0U,
-			CK_TEST_REQUEST_ID, CK_TEST_OWNER_TOKEN,
-			CK_TEST_LIFETIME_TOKEN);
+	return ck_request_init_http(target, &parsed, NULL, 0U,
+			request_id, owner_token, lifetime_token);
+}
+
+static int call_java_submit_fatal_error_task(void)
+{
+	JNIEnv *env = NULL;
+	jclass support_class = NULL;
+	jmethodID method;
+	jint status;
+	int result = -1;
+
+	if (runtime.vm == NULL)
+	{
+		return -1;
+	}
+	status = (*runtime.vm)->AttachCurrentThread(runtime.vm,
+			(void **)&env, NULL);
+	if (status != JNI_OK || env == NULL)
+	{
+		return -1;
+	}
+	support_class = (*env)->FindClass(env,
+			"org/ckarta/bootstrap/CkartaRuntimeTestSupport");
+	if (support_class == NULL || (*env)->ExceptionCheck(env))
+	{
+		goto done;
+	}
+	method = (*env)->GetStaticMethodID(env, support_class,
+			"submitFatalErrorTask", "(JJJ)V");
+	if (method == NULL || (*env)->ExceptionCheck(env))
+	{
+		goto done;
+	}
+	(*env)->CallStaticVoidMethod(env, support_class, method,
+			(jlong)CK_TEST_FATAL_REQUEST_ID,
+			(jlong)CK_TEST_FATAL_OWNER_TOKEN,
+			(jlong)CK_TEST_FATAL_LIFETIME_TOKEN);
+	if ((*env)->ExceptionCheck(env))
+	{
+		goto done;
+	}
+	result = 0;
+
+done:
+	if ((*env)->ExceptionCheck(env))
+	{
+		(*env)->ExceptionDescribe(env);
+		(*env)->ExceptionClear(env);
+	}
+	if (support_class != NULL)
+	{
+		(*env)->DeleteLocalRef(env, support_class);
+	}
+	if ((*runtime.vm)->DetachCurrentThread(runtime.vm) != JNI_OK)
+	{
+		result = -1;
+	}
+	return result;
 }
 
 int main(int argc, char **argv)
@@ -106,6 +167,8 @@ int main(int argc, char **argv)
 	int test_passed = 0;
 	int runtime_initialized = 0;
 	int saturation_attempted = 0;
+	int fatal_test_passed = 0;
+	int expected_shutdown_status = 0;
 	int cleanup_status = 0;
 
 	if (argc != 2 || argv[1] == NULL || argv[1][0] == '\0')
@@ -114,7 +177,11 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
-	if (initialize_request() != 0)
+	if (initialize_request(&request, CK_TEST_REQUEST_ID,
+			CK_TEST_OWNER_TOKEN, CK_TEST_LIFETIME_TOKEN) != 0
+			|| initialize_request(&fatal_request, CK_TEST_FATAL_REQUEST_ID,
+					CK_TEST_FATAL_OWNER_TOKEN,
+					CK_TEST_FATAL_LIFETIME_TOKEN) != 0)
 	{
 		fprintf(stderr, "CKARTA_TEST_REQUEST_INIT_ERROR\n");
 		return EXIT_FAILURE;
@@ -176,6 +243,45 @@ int main(int argc, char **argv)
 	printf("CKARTA_JNI_NATIVE_REJECTION_FAILED_RESOURCE_503_OK\n");
 	test_passed = 1;
 
+	/* Release the saturation task before submitting the accepted fatal task. */
+	if (call_java_test_support("releaseSaturatedExecutor") != 0)
+	{
+		fprintf(stderr, "CKARTA_TEST_EXECUTOR_RELEASE_ERROR\n");
+		goto cleanup;
+	}
+	saturation_attempted = 0;
+
+	if (ck_request_begin(&fatal_request) != 0)
+	{
+		fprintf(stderr, "CKARTA_TEST_FATAL_REQUEST_BEGIN_ERROR\n");
+		goto cleanup;
+	}
+	if (call_java_submit_fatal_error_task() != 0)
+	{
+		fprintf(stderr, "CKARTA_TEST_FATAL_TASK_SUBMIT_ERROR\n");
+		goto cleanup;
+	}
+	result = ck_runtime_wait_for_completions(&runtime, 5000U);
+	if (result != 1)
+	{
+		fprintf(stderr, "CKARTA_TEST_FATAL_COMPLETION_WAIT_ERROR=%d\n", result);
+		goto cleanup;
+	}
+	result = ck_runtime_poll_completion(&runtime, &fatal_request, 1U);
+	if (result != CK_RUNTIME_COMPLETION_FATAL
+			|| ck_request_state(&fatal_request) != CK_REQUEST_RUNNING
+			|| ck_request_error(&fatal_request) != NULL
+			|| runtime.shutdown_requested != 1
+			|| runtime.shutdown_status != -ERROR_INVALID_DATA)
+	{
+		fprintf(stderr, "CKARTA_TEST_FATAL_COMPLETION_CLASSIFICATION_ERROR=%d\n",
+				result);
+		goto cleanup;
+	}
+	expected_shutdown_status = -ERROR_INVALID_DATA;
+	fatal_test_passed = 1;
+	printf("CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK\n");
+
 cleanup:
 	if (saturation_attempted
 			&& call_java_test_support("releaseSaturatedExecutor") != 0)
@@ -183,10 +289,16 @@ cleanup:
 		fprintf(stderr, "CKARTA_TEST_EXECUTOR_RELEASE_ERROR\n");
 		cleanup_status = -1;
 	}
-	if (runtime_initialized && ck_runtime_shutdown(&runtime) != 0)
+	if (runtime_initialized)
 	{
-		fprintf(stderr, "CKARTA_TEST_RUNTIME_SHUTDOWN_ERROR\n");
-		cleanup_status = -1;
+		result = ck_runtime_shutdown(&runtime);
+		if (result != expected_shutdown_status)
+		{
+			fprintf(stderr,
+					"CKARTA_TEST_RUNTIME_SHUTDOWN_ERROR expected=%d actual=%d\n",
+					expected_shutdown_status, result);
+			cleanup_status = -1;
+		}
 	}
 	ck_runtime_destroy(&runtime);
 	if (runtime.sync_initialized)

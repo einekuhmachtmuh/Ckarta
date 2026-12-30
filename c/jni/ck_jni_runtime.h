@@ -9,6 +9,8 @@
 #include "ck_request.h"
 #include "../completion/ck_completion_queue.h"
 
+#define CK_RUNTIME_COMPLETION_FATAL (-4)
+
 typedef jint (JNICALL *ck_jni_create_java_vm_fn_t)(
 		JavaVM **pvm, void **penv, void *args);
 

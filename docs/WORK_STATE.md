@@ -365,5 +365,5 @@ JAVA-9 end-to-end integration passed exact commit 1591ffc29302cc7a557824d0937035
 
 - 補寫位置：`RUNTIME_ENGINEERING.md` §11（型別轉換、GlobalRef lifecycle、四類檢查表）；`JNI_ABI.md` §6（DirectByteBuffer address/capacity/lifetime）與 §12（network string encoding）；`ARCHITECTURE.md` §3（C/Java 借用邊界與 capability fail-closed）；`REFERENCE_SOURCES.md` §3/Java SE 21 JNI references。
 - 補寫後再次逐字搜尋上述關鍵詞，並檢查各規則是否仍位於 `DOCUMENT_MAP.md` 指定 owner；交叉引用只指向 JNI ABI 與 runtime/architecture owners，沒有建立平行規範文件。
-- 已依 Java SE 21 官方 JNI specification 核對：`jint`/`jsize` signedness、Modified UTF-8 的 U+0000 表示、`NewStringUTF` 輸入格式、GlobalRef 必須明確 `DeleteGlobalRef`、DirectByteBuffer JNI access 的 address/capacity sentinel。引用僅列正式規格網址，沒有未核實的逐字引文。
+- 已依 Java SE 21 官方 JNI specification 核對：`jint`/`jsize` signedness、Modified UTF-8 的 U+0000 表示、`NewStringUTF` 輸入格式、GlobalRef 必須明確 `DeleteGlobalRef`、DirectByteBuffer JNI access 的 address/capacity sentinel，以及 `NewDirectByteBuffer` 即使 zero capacity 仍要求非 NULL address。引用僅列正式規格網址，沒有未核實的逐字引文。
 - 本次是 documentation-only change；未執行 C/Java build、unit/integration、runtime、fuzz、sanitizer 或 JNI behavior tests。只有 exact-commit Windows UCRT64 Actions 完成後，才能記錄該 workflow 的文件變更 build/test 結果；此類 CI 亦不會證明 JNI 安全性。未執行本機 MSYS2 UCRT64 測試。

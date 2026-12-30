@@ -38,4 +38,6 @@ The historical root `secure_advice.txt` is based on commit `102ba9e`; its findin
 - Post-edit keyword search, owner-routing review, cross-reference checks and raw diff inspection: PENDING until commit readback.
 - Windows UCRT64 Actions for the exact documentation commit: PENDING.
 - No local MSYS2 UCRT64 build/test, JNI runtime test, fuzz test or sanitizer run was performed.
-- The rules being explicit and searchable is documentation verification only; it does not establish that current code is free of JNI/security defects or that the described runtime behavior has been tested.
+- The final `NewDirectByteBuffer` precondition was checked against the Java SE 21 JNI function declaration: `address` must be non-NULL even when capacity is zero. The follow-up documentation commit corrects this detail.
+
+The rules being explicit and searchable is documentation verification only; it does not establish that current code is free of JNI/security defects or that the described runtime behavior has been tested.

@@ -875,3 +875,4 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Corrected the suggested `hasMemoryAddress` phrasing: it is not the Java SE 21 JNI capability API. JNI specifies `GetDirectBufferAddress` and `GetDirectBufferCapacity`; wrapper flags are not authority.
 - The source review found a benchmark GlobalRef path whose `NewGlobalRef` result/exception check needs follow-up before `GetStaticMethodID`. No code was changed in this documentation-only task. No security vulnerability or runtime fix is claimed.
 - Exact post-edit keyword, owner-routing, cross-reference and raw-diff checks are recorded in `WORK_STATE.md`. Windows UCRT64 Actions for the documentation commit: PENDING at commit creation. No local MSYS2 test was run.
+- A final JNI-specification check tightened the `NewDirectByteBuffer` address precondition: `address` is non-NULL even when capacity is zero. This was corrected in the follow-up documentation commit.

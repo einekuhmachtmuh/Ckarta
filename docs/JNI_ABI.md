@@ -68,7 +68,7 @@ Java 使用 native buffer 時預設為 borrow-only（借用）；Java 不得 fre
 
 NewDirectByteBuffer 可提供 native memory view，但不決定 Ckarta ownership；native allocation lifetime 必須覆蓋所有 Java 使用時間。
 
-每次 `NewDirectByteBuffer` 都必須先驗證 `jlong capacity` 非負且不超過 `INT32_MAX`，並證明 `address` 指向至少 `capacity` bytes 的 live native allocation；非零 capacity 不得搭配 NULL address。必須檢查回傳的 `jobject` 及 pending exception，不能只檢查其中一項。
+每次 `NewDirectByteBuffer` 都必須先驗證 `jlong capacity` 非負且不超過 `INT32_MAX`，並證明非 NULL 的 `address` 指向至少 `capacity` bytes 的 live native allocation；`address` 即使在 zero-capacity 情況也必須非 NULL。必須檢查回傳的 `jobject` 及 pending exception，不能只檢查其中一項。
 
 若 native code 需要檢查 Java 傳入的 direct `ByteBuffer`，JNI 能力依據是 `GetDirectBufferAddress` 與 `GetDirectBufferCapacity` 的實際結果：address 為 NULL 或 capacity 為 -1 時，視為 direct-buffer JNI access unavailable/invalid；其餘結果也必須符合預期 view base、capacity 與 owner 的 length/capacity，之後才可存取記憶體。`ByteBuffer.isDirect()` 或 adapter/wrapper 的 `hasMemoryAddress` flag 不是 JNI address capability 的替代證據。若 `hasMemoryAddress` 或其他 wrapper 報告與 JNI address/capacity 結果不一致，必須 fail closed，改走有界 copy path 或拒絕該 handoff；不得因 flag 為 true 就解參照未驗證 address，也不得使用未公開的 VM/internal address API 繞過檢查。
 

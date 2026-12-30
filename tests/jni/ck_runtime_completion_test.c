@@ -71,8 +71,17 @@ int main(void)
 	assert(runtime.shutdown_requested == 1);
 	assert(runtime.shutdown_status == -ERROR_INVALID_DATA);
 
-	ck_completion_queue_destroy(&runtime.completion_queue);
-	runtime.completion_queue_initialized = 0;
-	DeleteCriticalSection(&runtime.lock);
+	runtime.vm = (JavaVM *)(uintptr_t)1U;
+	runtime.shutdown_complete = 1;
+	ck_runtime_destroy(&runtime);
+	assert(runtime.sync_initialized == 1);
+	assert(runtime.completion_queue_initialized == 1);
+	assert(runtime.completion_queue.initialized == 1);
+
+	/* A still-live JVM pins the runtime and queue; success permits cleanup. */
+	runtime.vm = NULL;
+	ck_runtime_destroy(&runtime);
+	assert(runtime.sync_initialized == 0);
+	assert(runtime.completion_queue_initialized == 0);
 	return 0;
 }

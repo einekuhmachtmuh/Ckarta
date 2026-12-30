@@ -104,11 +104,27 @@ A Linux algorithm may be reused only after its invariants are independently chec
 
 For every Win32/Winsock API added or changed, verify the official Microsoft contract for supported Windows versions, parameter and return semantics, error retrieval, blocking/overlapped behavior, cancellation, object lifetime, and shutdown. Headers and observed MinGW declarations are not substitutes for the documented API contract.
 
-## 21. Nginx, Tomcat, third-party code, and license
+## 21. Nginx, Tomcat, OpenJDK, and third-party source review
 
-Nginx/Tomcat are reference implementations, not Servlet/HTTP/C language authority. Fixed revisions, use, and sources are owned by `docs/REFERENCE_SOURCES.md`.
+Nginx and Tomcat are implementation references, not Servlet/HTTP/C language authority. OpenJDK/HotSpot source is an implementation reference for the selected JVM, not a substitute for JLS, JVMS, JNI Specification, Java API specifications, or the vendor's actual shipped build. Fixed revisions, source locations, and evidence boundaries are owned by `docs/REFERENCE_SOURCES.md`.
 
-Do not copy upstream code without an architecture decision and license/copyright review. Before porting, copying, or deriving code, inspect license, copyright, dependency, platform assumptions, security, and semantic differences. `third_party` submodules are read-only by default.
+### 21.1 Reference-gap review before implementation
+
+Do not let the first implementation plan become a tunnel vision boundary. Before finalizing a substantial source change, inspect the analogous end-to-end path in the pinned Nginx and/or Tomcat revision and identify relevant structures outside the immediate function: admission, ownership, state transitions, buffering/backpressure, limits/timeouts, security checks, error propagation, cancellation, async completion, reuse/reclamation, and shutdown. Select references by responsibility: Nginx for native networking/event/request/security structure; Tomcat for Servlet/container/request lifecycle and Java-side handoff. Read adjacent callees/callers and tests where they establish the invariant; a symbol-name or architecture-diagram comparison is insufficient.
+
+The review is bounded by relevance and must not turn into indiscriminate source browsing. Record the upstream paths/functions inspected, the concrete invariant or failure mode learned, whether it applies to UCRT64/Servlet 6.1, and why any attractive but inapplicable design was rejected. Cross-check candidate changes against Ckarta's existing contracts and current implementation; do not duplicate an existing subsystem merely because upstream uses a different abstraction.
+
+Nginx/Tomcat advisories and inspected fixes may generate threat models and regression-test ideas. They do not establish that Ckarta is exposed, affected, or semantically equivalent. Every suspected Ckarta issue requires an independent source path, reachability, precondition, impact, and test analysis.
+
+### 21.2 Java, JNI, and JVM implementation tracing
+
+When a Java/JNI/JVM change depends on runtime behavior, inspect the exact OpenJDK update/tag and relevant HotSpot source used as the implementation baseline. Trace the full path from the JNI entry or Java call site through helper/runtime machinery and back, including relevant caller/callee relationships, VM state transitions, thread attachment/detachment, JNIEnv thread affinity, local/global/weak-reference creation and retirement, pending-exception propagation, native-buffer/direct-buffer ownership, GC interaction, and VM/executor shutdown. Inspect failure and teardown paths as well as the success path. Do not infer behavior solely from a public function name, Java wrapper, API summary, or a different JDK major/update.
+
+Keep four claims separate: (1) normative behavior guaranteed by JLS/JVMS/JNI/Java API/Servlet specifications; (2) behavior observed in the pinned OpenJDK/HotSpot source; (3) behavior confirmed in the actual Windows JDK distribution/build; and (4) Ckarta's own contract and tests. A source tag is not proof that a vendor binary is byte-identical; record vendor/build differences or mark them UNKNOWN. HotSpot implementation details must not be promoted into portable Java/JNI guarantees. Source reading does not prove performance: performance claims require measurements on the actual supported UCRT64/JDK build.
+
+### 21.3 Code reuse, licensing, and platform applicability
+
+Do not copy upstream code without an architecture decision and license/copyright review. Before porting, copying, or deriving code, inspect license, copyright, dependencies, platform assumptions, security properties, and semantic differences. An Nginx/Linux event mechanism is not a Windows/Winsock contract; a Tomcat class is not automatically the required Ckarta Servlet architecture. `third_party` submodules are read-only by default.
 
 ## 22. Build profiles and artifact boundary
 

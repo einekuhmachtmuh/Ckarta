@@ -12,6 +12,7 @@ MANDATORY STARTUP
 05) Check the live branch, HEAD, repository tree, relevant branches and pull requests, and CI.
 06) Use DOCUMENT_MAP to select only the canonical documents required by the task.
 07) As implementation progresses, incrementally review RFC 9112, network-security risks, and memory-lifetime/error-path leaks. Use Nginx security-advisory history to derive Ckarta-specific review and regression-test ideas; never infer Ckarta exposure or equivalence from another project's advisories.
+08) Before finalizing an implementation slice, perform the bounded upstream-reference gap review defined in `docs/rules/PROJECT_CONTRACTS.md` §21. Do not let the initial plan exclude relevant Nginx/Tomcat security or lifecycle patterns, or the exact OpenJDK/HotSpot source paths behind Java/JNI behavior.
 
 PLATFORM TARGET — UCRT64-ONLY
 01) Ckarta on UCRT64-dev is an independent Windows application targeting MSYS2 UCRT64; Windows x64, UCRT, Win32, and Winsock are the product platform contract.

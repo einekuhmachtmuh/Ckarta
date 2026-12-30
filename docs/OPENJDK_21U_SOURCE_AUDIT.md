@@ -190,3 +190,31 @@ https://doi.org/10.1016/S0140-3664(02)00221-9
 - cancellation／client disconnect／shutdown case。
 
 這樣可以把「architecture evidence（架構證據）」與「performance evidence（效能證據）」完全分離，符合 Ckarta 的 WORKING_RULES 證據層級要求。 
+
+
+## 12. CI-aligned OpenJDK 21.0.13 source baseline
+
+The current Windows UCRT64 CI run used Temurin HotSpot JDK build `21.0.13-100000002.0`. The corresponding upstream 21u reference reviewed here is the unsigned `jdk-21.0.13-ga` tag at commit `ba94eace682733f66e623c089bcafcf4a1b8e39c`; its tag object is `3f79fd21d201f60c64a7cbe02d6424f5d2bdf3af`. The vendor binary's source identity and downstream patch set have not been independently established, so this tag is a version-aligned reference rather than an assertion of byte-for-byte equivalence.
+
+A direct tree comparison of `jdk-21.0.11-ga` (commit `d8615be992082324aaeb01bd6db275e30485aeea`) with `jdk-21.0.13-ga` showed that the following relevant source blobs are unchanged:
+
+| File | 21.0.11 blob | 21.0.13 blob |
+|---|---|---|
+| `src/hotspot/share/prims/jni.cpp` | `86fb64429614808f863be242bdb341d5fa22ff19` | same |
+| `src/hotspot/share/runtime/javaCalls.cpp` | `0ae0d4540e417e92f803eb43671e91cde24ea4fc` | same |
+| `src/hotspot/share/runtime/jniHandles.cpp` | `a74b56063dceafd54548f551b5c9c78907d7f485` | same |
+| `src/hotspot/share/runtime/thread.hpp` | `fabeb218ea8fd91f7c3e7213d98783521d07a7f8` | same |
+
+The `src/hotspot/share/runtime/thread.cpp` blob differs. The exact diff between these tags is two added includes, `runtime/globals.hpp` and `runtime/globals_extension.hpp`; no executable statement was changed in that file by this tag comparison. This is a source-diff observation only, not a general claim that all JVM behavior is unchanged.
+
+The unchanged `jni.cpp` path still provides the 21.0.13 source evidence for the previously traced JNI method invocation machinery: `jni_invoke_nonstatic()` resolves the receiver JNI handle, establishes a HotSpot `Handle`, resolves the method, constructs/consumes JNI argument-pusher state, and calls into the Java call machinery. `javaCalls.cpp` remains the same blob used in the prior 21.0.8/21.0.11 audit. `jniHandles.cpp` remains the same source for local-handle allocation through the current JavaThread's active handle block.
+
+The 21.0.13 `jni_NewDirectByteBuffer()` path calls `env->NewObject()` for the DirectByteBuffer wrapper using the native address and capacity. This is a wrapper/view construction path; it is not evidence of zero crossing cost, zero wrapper allocation, or automatic native-memory lifetime management. The native owner still must outlive every Java observation of the buffer. The attach/detach entry points remain in `jni.cpp`; normative thread affinity and detach requirements continue to come from the JNI Invocation Specification.
+
+Primary source links:
+- 21.0.13 JNI entry: https://github.com/openjdk/jdk21u/blob/jdk-21.0.13-ga/src/hotspot/share/prims/jni.cpp
+- 21.0.13 Java call machinery: https://github.com/openjdk/jdk21u/blob/jdk-21.0.13-ga/src/hotspot/share/runtime/javaCalls.cpp
+- 21.0.13 JNI handles: https://github.com/openjdk/jdk21u/blob/jdk-21.0.13-ga/src/hotspot/share/runtime/jniHandles.cpp
+- 21.0.11 → 21.0.13 source comparison: https://github.com/openjdk/jdk21u/compare/jdk-21.0.11-ga...jdk-21.0.13-ga
+
+The existing conclusions about invocation, local references, direct-buffer ownership, and attach/detach are therefore source-checked against the same upstream 21.0.13 code blobs where noted above. This does not verify Temurin vendor patches, runtime behavior under all Windows conditions, or any topology/performance ranking. Those require separate binary provenance checks and exact-build tests/benchmarks.

@@ -138,6 +138,40 @@ https://tomcat.apache.org/tomcat-11.0-doc/
 
 研究用途：Servlet implementation、lifecycle、request/response interaction 與 nonblocking Servlet behavior。Tomcat 不取代 Servlet specification 或 HTTP RFC。
 
+### OpenJDK 21u / HotSpot
+
+目前 CI 的 Windows JDK baseline 為 Temurin HotSpot 21.0.13；OpenJDK upstream source review 使用下列固定 tag 作為可核對的 21u source baseline：
+
+- Tag: `jdk-21.0.13-ga`
+- Tag object: `3f79fd21d201f60c64a7cbe02d6424f5d2bdf3af`
+- Target commit: `ba94eace682733f66e623c089bcafcf4a1b8e39c`
+- Tag date: 2026-10-20.
+- Tag verification: unsigned; no signature verification is claimed.
+
+Repository:
+https://github.com/openjdk/jdk21u
+
+Fixed source tree:
+https://github.com/openjdk/jdk21u/tree/jdk-21.0.13-ga
+
+Relevant HotSpot source entry points:
+- JNI entry and invocation machinery: https://github.com/openjdk/jdk21u/blob/jdk-21.0.13-ga/src/hotspot/share/prims/jni.cpp
+- Java call machinery: https://github.com/openjdk/jdk21u/blob/jdk-21.0.13-ga/src/hotspot/share/runtime/javaCalls.cpp
+- JNI local/global/weak handle storage: https://github.com/openjdk/jdk21u/blob/jdk-21.0.13-ga/src/hotspot/share/runtime/jniHandles.cpp
+- VM thread implementation: https://github.com/openjdk/jdk21u/blob/jdk-21.0.13-ga/src/hotspot/share/runtime/thread.cpp
+- JavaThread declarations: https://github.com/openjdk/jdk21u/blob/jdk-21.0.13-ga/src/hotspot/share/runtime/thread.hpp
+
+Pinned blobs at the tag:
+- `jni.cpp`: `86fb64429614808f863be242bdb341d5fa22ff19`
+- `javaCalls.cpp`: `0ae0d4540e417e92f803eb43671e91cde24ea4fc`
+- `jniHandles.cpp`: `a74b56063dceafd54548f551b5c9c78907d7f485`
+- `thread.cpp`: `b0c43d146245beda59127c1c849019c97b37b31d`
+- `thread.hpp`: `fabeb218ea8fd91f7c3e7213d98783521d07a7f8`
+
+This upstream tag is a source-review baseline, not proof that the Temurin binary used by CI is byte-identical or has no vendor patches. The vendor build string and actual behavior must be recorded separately. The tag object is unsigned; do not claim a verified signature.
+
+Research use: trace JNI dispatch, HotSpot call machinery, references, exceptions, attach/detach, direct buffers, GC-visible handles, native memory ownership, and VM teardown. Normative behavior remains defined by the Java SE/JNI specifications linked above; source observations do not establish portable API guarantees or benchmark results. See `docs/OPENJDK_21U_SOURCE_AUDIT.md` for the checked implementation trace and update comparison.
+
 ### Apache HTTP Server
 
 版本：2.4.68

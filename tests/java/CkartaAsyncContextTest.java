@@ -18,10 +18,10 @@ public final class CkartaAsyncContextTest
 	{
 
 		Logger coreLogger = Logger.getLogger(CkartaAsyncContext.class.getName());
+		AtomicReference<Throwable> correlatedDiagnostic = new AtomicReference<>();
+		AtomicReference<Throwable> sinkDiagnostic = new AtomicReference<>();
 		Handler capture = new Handler()
 		{
-			private final AtomicInteger records = new AtomicInteger();
-
 			@Override
 			public void publish(LogRecord record)
 			{
@@ -50,8 +50,6 @@ public final class CkartaAsyncContextTest
 			{
 			}
 		};
-		AtomicReference<Throwable> correlatedDiagnostic = new AtomicReference<>();
-		AtomicReference<Throwable> sinkDiagnostic = new AtomicReference<>();
 		coreLogger.addHandler(capture);
 		try
 		{

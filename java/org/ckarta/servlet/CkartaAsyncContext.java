@@ -131,6 +131,8 @@ public final class CkartaAsyncContext
 				}
 				catch (Throwable error)
 				{
+					reportFailure("async-start-task", TerminalEvent.ERROR,
+							runnable.getClass().getName(), error);
 					tryTerminate(TerminalEvent.ERROR, error, false);
 				}
 			});

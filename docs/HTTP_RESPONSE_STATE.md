@@ -19,7 +19,7 @@ NEW → COMMITTED → FINISHED
 - Buffer overflow or framing mismatch transitions to FAILED.
 - FINISHED means the response transaction is internally complete; it does not mean network bytes have been sent.
 
-## Future output transport
+## Standalone output transport adapter
 
 `c/net/ck_iocp_http_output.[ch]` is the standalone response-to-IOCP bridge. It accepts only a FINISHED response, serializes headers plus staged body into bounded adapter storage, and calls `ck_net_connection_post_send()`. The connection owner copies bytes into its operation-owned send buffer and performs completion-driven partial-send continuation. The adapter consumes/releases the final SEND result once, preserves raw completion error and partial-completion count, and transitions through Interlocked/CAS states. It records `Connection: close` intent but leaves actual closesocket to its caller after successful SENT.
 

@@ -86,9 +86,20 @@ JNI crossing SHOULD 粗粒度化；不得為單一 byte、單一 header 或極�
 
 JNI exception state、Throwable reference、GlobalRef/LocalRef、direct buffer、native allocation、callback reentrancy、shutdown 與 cancellation 必須沿成功及失敗路徑檢查；不得以無條件 `ExceptionClear()` 掩蓋錯誤，也不得以 `ExceptionDescribe()` 取代正式錯誤傳輸。
 
-所有從 Java 傳入 C 的整數、長度、offset、count 與 handle 欄位，必須先依 JNI 宣告型別檢查 signedness、負值、上界及實際 buffer capacity，再做 unsigned/size_t cast、allocation size、pointer arithmetic 或 dereference。不得把 jlong 當成 native pointer 傳遞；Java 可見的 opaque integer capability 必須在 C 端經明確 registry/binding 驗證後才解析。
+所有從 Java 傳入 C 的整數、長度、offset、count 與 handle 欄位，必須先依 JNI 宣告型別檢查 signedness、負值、上界及實際 buffer capacity，再做 unsigned/`size_t`/`DWORD` cast、allocation size、pointer arithmetic、`memcpy` 或 dereference。`jint` 與 `jsize` 是 signed 32-bit；任何把 `jint`/`jsize` 作為長度、offset 或 count 的路徑都必須拒絕負值，並以不會溢位的比較確認其值不超過來源與目的 buffer capacity、`SIZE_MAX` 及 downstream API 上界。傳入 `NewDirectByteBuffer` 的 `jlong` capacity 必須先檢查非負且不超過 `INT32_MAX`。`memcpy` 的 length 必須同時落在 source 與 destination allocation 範圍內；乘法、加法及 alignment rounding 必須在運算前證明不溢位。不得把 `jlong` 當成 native pointer 傳遞；Java 可見的 opaque integer capability 必須在 C 端經明確 registry/binding 驗證後才解析。
 
 在受輸入控制的 JNI 迴圈中，每次建立的 local reference 必須在該輪結束前 DeleteLocalRef，或使用有界 PushLocalFrame/PopLocalFrame；不能依賴 native method 返回時才批次釋放。每個可能建立 pending exception 的 JNI 呼叫後，必須先檢查 exception state，再執行下一個需要正常 JNI 狀態的操作。ThrowNew 只設定 pending exception，不會中止目前 C 函式；C 必須自行停止正常流程並走明確錯誤傳播路徑。
+
+每個成功且非 NULL 的 `NewGlobalRef` 必須由明確的 C owner 登記，並在所有借用者與 callback 已靜止後由該 owner 恰好呼叫一次 `DeleteGlobalRef`。GlobalRef 是強引用，不會因 Java GC 自動解除；建立後會持續保留目標 Java object，直到明確刪除。當來源 object 非 NULL 時，`NewGlobalRef` 回傳 NULL 或伴隨 pending exception 必須立即作為建立失敗處理，不得把 NULL reference 傳入後續正常 JNI object operation。並發 request 的同時存活 GlobalRef 數量必須有可證明的上限與資源不足處理；不得假定 JVM 有固定或可無限擴張的 JGR/global-reference table，也不得無界地逐 request 建立長期 GlobalRef。
+
+JNI boundary review 必須把以下四類條件分別驗證；任一類通過都不代表其他類自動成立：
+
+- **Type**：保留 JNI 原始 signedness/width，先驗證 range、capacity 與 arithmetic overflow，再 cast、allocate、copy 或做 pointer arithmetic。
+- **String**：明確辨別 protocol encoding、standard UTF-8 與 Modified UTF-8，驗證 byte length、malformed sequence 與 NUL policy。
+- **Lifetime**：分別追蹤 JNI local/global reference 與 native buffer borrow；確認最後一個 Java/native asynchronous user 退出後才做 exactly-once release。
+- **Memory model**：明確證明跨 thread publication、visibility 與 synchronization；JNI crossing、Java reference、GC 或 DirectByteBuffer view 不會替 C shared memory 建立 C11 happens-before，`volatile` 也不是 synchronization primitive。
+
+DirectByteBuffer 與 network-string 的詳細 ABI 邊界見 `docs/JNI_ABI.md` §§6、12；架構責任分界見 `docs/ARCHITECTURE.md` §3。
 
 ## 12. C/Java 非阻塞與 thread boundary
 

@@ -68,6 +68,12 @@ Java 使用 native buffer 時預設為 borrow-only（借用）；Java 不得 fre
 
 NewDirectByteBuffer 可提供 native memory view，但不決定 Ckarta ownership；native allocation lifetime 必須覆蓋所有 Java 使用時間。
 
+每次 `NewDirectByteBuffer` 都必須先驗證 `jlong capacity` 非負且不超過 `INT32_MAX`，並證明 `address` 指向至少 `capacity` bytes 的 live native allocation；非零 capacity 不得搭配 NULL address。必須檢查回傳的 `jobject` 及 pending exception，不能只檢查其中一項。
+
+若 native code 需要檢查 Java 傳入的 direct `ByteBuffer`，JNI 能力依據是 `GetDirectBufferAddress` 與 `GetDirectBufferCapacity` 的實際結果：address 為 NULL 或 capacity 為 -1 時，視為 direct-buffer JNI access unavailable/invalid；其餘結果也必須符合預期 view base、capacity 與 owner 的 length/capacity，之後才可存取記憶體。`ByteBuffer.isDirect()` 或 adapter/wrapper 的 `hasMemoryAddress` flag 不是 JNI address capability 的替代證據。若 `hasMemoryAddress` 或其他 wrapper 報告與 JNI address/capacity 結果不一致，必須 fail closed，改走有界 copy path 或拒絕該 handoff；不得因 flag 為 true 就解參照未驗證 address，也不得使用未公開的 VM/internal address API 繞過檢查。
+
+C native allocation 必須維持有效，直到 Java 對該 view 的所有同步與非同步觀察均已結束，且 owner 已取得明確的 completion/acknowledgement 並確認所有借用者靜止；Java reference 消失或 GC 發生本身不構成 native allocation 可回收的證明。
+
 ## 7. Thread rules
 
 `JNIEnv*` 不得跨執行緒共享。C event-loop thread 不得執行 Servlet application code。
@@ -121,6 +127,12 @@ NewObjectA/V：只建立必要薄 facade，不逐欄建立 mirror object（鏡�
 Set/Get field：只作少量狀態。
 
 String／array：優先 lazy materialization（延遲物件化）；不可假設所有 array access 都零拷貝。
+
+### Network string encoding
+
+`NewStringUTF` 接受以 NUL 結尾的 Modified UTF-8，不是任意 network byte sequence，也不是 standard UTF-8 的同義 API。JNI Modified UTF-8 以 `0xC0 0x80` 表示 U+0000；standard UTF-8 的 U+0000 是 `0x00`，而 `NewStringUTF` 會把它視為 C-string terminator。Modified UTF-8 對 supplementary characters 的表示也不同於 standard UTF-8 的四-byte sequence。因此不得把未轉換的 network UTF-8 bytes 直接傳給 `NewStringUTF`，也不得把 network bytes 中的 `0xC0 0x80` 當成合法 standard UTF-8。
+
+只有在輸入已依 JNI Modified UTF-8 規則驗證、長度與終止符均由 C 明確控制時，才可呼叫 `NewStringUTF`。若 protocol 欄位定義為 standard UTF-8，必須先以明確 byte length 使用 standard UTF-8 decoder 解碼，並明確設定 malformed/unmappable input policy；需要拒絕非法序列時使用 strict/report 行為。其他 protocol encoding 必須依其自身規格解碼，不得一概假定為 UTF-8。對 request-target、header、token 或其他 protocol text，若該欄位規格禁止 NUL/control octets，必須拒絕；不得靜默 strip、截斷或改寫 NUL 來「修復」輸入。Binary payload 必須保留為 length-delimited byte buffer，不得先轉成 C string。
 
 GetPrimitiveArrayCritical：只可作符合 JNI critical region 限制的短操作。
 

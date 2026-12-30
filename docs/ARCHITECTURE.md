@@ -23,6 +23,8 @@ IOCP is completion-oriented. It must not be presented as epoll readiness with di
 
 C owns future network operations, socket and OVERLAPPED lifetime, IOCP routing, TLS channel state and OpenSSL integration, bounded native buffering, HTTP framing and the JNI handoff. Java owns Servlet semantics, application execution, AsyncContext behavior, deployment and web application lifecycle. The default product configuration enables TLS; a plaintext listener must be an explicit, separate endpoint.
 
+A DirectByteBuffer crossing is a borrow-only data view, not a transfer of native allocation ownership: C retains the storage until every Java observation and asynchronous borrower has retired. Direct-buffer address capability is established by the JNI ABI results, not by `isDirect()` or a wrapper-level `hasMemoryAddress` flag. If wrapper capability reporting disagrees with `GetDirectBufferAddress`/`GetDirectBufferCapacity` or the expected view bounds, the handoff must fail closed or use a bounded copy path. The detailed buffer and string contracts are owned by `docs/JNI_ABI.md` §§6、12; C lifetime and cross-thread safety rules are owned by `docs/rules/RUNTIME_ENGINEERING.md` §§8、11.
+
 ## 4. Current implementation
 
 The current executable is a UCRT64 JNI/software-completion smoke target:

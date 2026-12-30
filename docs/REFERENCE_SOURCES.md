@@ -65,7 +65,10 @@ https://docs.oracle.com/javase/specs/jvms/se21/html/
 JNI Specification 21:
 https://docs.oracle.com/en/java/javase/21/docs/specs/jni/
 
-JNI design overview and functions (local/global reference lifetime, DeleteLocalRef, pending exceptions):
+JNI types and Modified UTF-8 strings (including signed primitive mappings and U+0000 encoding):
+https://docs.oracle.com/en/java/javase/21/docs/specs/jni/types.html
+
+JNI design overview and functions (GlobalRef disposal, local-reference lifetime, NewStringUTF, direct-buffer NIO support, and pending exceptions):
 https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html
 https://docs.oracle.com/en/java/javase/21/docs/specs/jni/functions.html
 

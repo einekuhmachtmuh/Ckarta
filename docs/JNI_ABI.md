@@ -88,6 +88,12 @@ JNI bridge thread 必須具有自己的 attachment／detach 生命週期。需�
 
 JNI 呼叫返回不等於 request 完成。Servlet AsyncContext 可以讓請求在 Java method return 後繼續存在。
 
+### Current completion identity check
+
+The current JNI smoke path publishes a value-only completion record containing `request_id`, `owner_token`, `lifetime_token`, `cycle_id`, `result` and `status`. C accepts a completion for a request only when the first four identity fields match the still-live descriptor; a mismatched tuple is dequeued and returns the unmatched/stale result without changing any request state. The current smoke implementation uses `cycle_id == 1`; this is not a general production cycle registry.
+
+This proves correlation validation in the JNI smoke boundary only. It does not establish token allocation/reuse policy, owner pin/refcount semantics, a production network connection registry, Servlet request recycling, or the complete HTTP-to-Servlet async lifecycle. Tokens are value-only validation identities, not pointers or substitutes for native lifetime ownership.
+
 ## 10. ABI stability
 
 正式 ABI 穩定前必須有：version、struct size、feature flags（功能旗標）、reserved fields（保留欄位）、ownership flags（所有權旗標）。

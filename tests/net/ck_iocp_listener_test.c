@@ -463,8 +463,6 @@ static void test_http_input_bridge(ck_net_runtime_t *runtime,
 	/* Body data must stay valid until the consumer acknowledges it. */
 	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
 			&transport_error);
-	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
-			&transport_error);
 	assert(event == CK_NET_HTTP_INPUT_BODY);
 	assert(request != NULL && request->target.length == 7U);
 	assert(memcmp(request->target.data, "/upload", 7U) == 0);

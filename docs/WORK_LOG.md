@@ -713,3 +713,8 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Expanded Winsock loopback coverage to route a real RECEIVE result from connection A into connection B's reader and verify rejection/non-consumption before delivery to A. The egress regression injects a mismatched generation and verifies state/result preservation before accepting the correct result. The two-worker AcceptEx test asserts positive/distinct connection identities.
 - Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, CKARTA_FUNCTION_FLOW, BUILD_SYSTEM, WORK_STATE and handoff documents.
 - Verification at commit preparation: guarded source edits only. Exact-commit Windows UCRT64 CI pending; no local Windows/MSYS2 execution is claimed.
+
+## 2026-12-30 — Remove redundant ingress parser poll in identity test
+
+- Post-commit read-back found the first HTTP ingress test event poll was repeated before its BODY assertion. The parser kept returning the same pending body, so this was not an observed semantic failure, but the duplicate call was removed to keep the regression single-step and unambiguous.
+- The corrected test commit, not its parent, is the target for exact-commit Windows UCRT64 verification.

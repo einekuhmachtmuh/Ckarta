@@ -12,7 +12,7 @@
 - Connection generations are now process-wide Interlocked identities rather than per-runtime counters. The generation is snapshotted into each retired `ck_net_io_result_t`.
 - HTTP input initialization is explicitly bound to one initialized connection generation. A RECEIVE result from another connection is rejected before parser mutation and remains caller-owned.
 - HTTP output uses a BINDING state to store its connection generation before publishing SUBMITTED. A SEND result from another generation is rejected without consuming the result or changing the submitted output state.
-- Added a real two-connection loopback mismatch test for ingress, a wrong-generation result-preservation regression for egress, and positive/distinct connection-identity checks in the two-worker test.
+- Added a real two-connection loopback mismatch test for ingress, a wrong-generation result-preservation regression for egress, and positive/distinct connection-identity checks in the two-worker test. Post-commit read-back removed one redundant parser poll before the BODY assertion.
 - Updated the connection-ownership, event-backend, function-flow, build, work-state and work-log documents.
 
 ## Verification

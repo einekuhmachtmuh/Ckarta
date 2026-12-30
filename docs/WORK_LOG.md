@@ -718,3 +718,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 
 - Post-commit read-back found the first HTTP ingress test event poll was repeated before its BODY assertion. The parser kept returning the same pending body, so this was not an observed semantic failure, but the duplicate call was removed to keep the regression single-step and unambiguous.
 - The corrected test commit, not its parent, is the target for exact-commit Windows UCRT64 verification.
+
+## 2026-12-30 — Verify HTTP adapter connection affinity
+
+- Corrected exact-commit 8d7239569de134a4cc4c70d50eccd3e3d83d3d3a passed Windows UCRT64 Actions run #1248 / ID 52741047657; the run head_sha matched the tested commit and branch HEAD.
+- Debug log contains CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK and CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK once each. The ingress test rejects a real RECEIVE result from connection A when offered to connection B's adapter, retains the move-only result, and then successfully delivers it to A. The egress test rejects a wrong-generation SEND result while retaining SUBMITTED and the result, then accepts the restored correct-generation result.
+- Environment verification, Debug make test, Release build, Clean, PE import/mitigation audits, and all post-job cleanup passed. The Debug/Release build markers and JNI smoke marker are present.
+- Parent source commit 1badfd1d59654575443fb4bf48307223f4a76ff3 also passed run #1247. Post-commit review removed one redundant ingress parser poll in 8d72395; #1248 validates the corrected version. No local MSYS2 UCRT64 execution is claimed.

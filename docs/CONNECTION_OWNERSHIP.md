@@ -76,3 +76,6 @@ A further 16-iteration loopback test dequeues one successful RECEIVE and one suc
 ## HTTP adapter connection-affinity regression
 
 The loopback test now has two simultaneous live connection owners and two independently initialized input adapters. It retires a RECEIVE result from connection A, attempts to give that result to connection B's parser, verifies `-ERROR_INVALID_DATA` and that the result remains owned, then delivers the same result to connection A's parser. The egress test mutates a retired SEND result's generation to a different value, verifies that the output remains `SUBMITTED` and the result remains unreleased, restores the correct generation, and then accepts the completion normally. These tests verify adapter-level connection affinity; they do not implement a production registry or propagate request/owner/lifetime tokens into a Servlet request.
+
+
+The connection-generation adapter-affinity regressions passed exact commit 8d7239569de134a4cc4c70d50eccd3e3d83d3d3a in Windows UCRT64 Actions run #1248 / ID 52741047657. Both identity markers appeared once; Debug tests, Release build, Clean and post-job cleanup passed.

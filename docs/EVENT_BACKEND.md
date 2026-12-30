@@ -90,3 +90,6 @@ This targets the distinct ordering where I/O has completed and is already dequeu
 ## Connection identity propagation to HTTP adapters
 
 Connection generations are process-wide monotonic identities. A retired RECEIVE/SEND result carries the generation snapshot stored in its operation record. HTTP input binds to a connection at initialization; HTTP output binds at the PREPARED-to-SUBMITTED transition before WSA send admission. Each adapter rejects a result whose generation does not match its bound connection and leaves the move-only result unconsumed on mismatch. This closes the standalone network-result-to-adapter routing gap. It does not supply the separate request ID/owner token/lifetime token tuple used by `ck_request_t`, nor does it connect these adapters to production workers.
+
+
+The HTTP adapter connection-generation regression passed exact commit 8d7239569de134a4cc4c70d50eccd3e3d83d3d3a in Windows UCRT64 Actions run #1248 / ID 52741047657. Both ingress and egress mismatch markers appeared once; request-level token propagation and production dispatch remain outside this slice.

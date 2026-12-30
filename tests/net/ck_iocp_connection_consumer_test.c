@@ -178,10 +178,10 @@ static void ck_net_consumer_stop_runtime(
 		assert(!consumer->entries[index].active);
 	}
 	LeaveCriticalSection(&consumer->lock);
-	assert(ck_net_listener_destroy(listener) == 0);
 	assert(ck_net_iocp_worker_pool_stop(workers) == 0);
 	assert(ck_net_iocp_accept_dispatch_retry_cleanup(dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_destroy(dispatch) == 0);
+	assert(ck_net_listener_destroy(listener) == 0);
 	assert(ck_net_iocp_connection_consumer_destroy(consumer) == 0);
 	assert(ck_net_connection_registry_destroy(registry) == 0);
 	assert(ck_net_runtime_destroy(runtime) == 0);

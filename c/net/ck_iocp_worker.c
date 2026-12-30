@@ -246,8 +246,6 @@ int ck_net_iocp_worker_pool_stop(ck_net_iocp_worker_pool_t *pool)
 			|| InterlockedCompareExchange(&pool->runtime->outstanding_operations,
 					0, 0) != 0
 			|| InterlockedCompareExchange(&pool->runtime->open_sockets, 0, 0) != 0
-			|| InterlockedCompareExchange(&pool->runtime->active_listeners,
-					0, 0) != 0
 			|| InterlockedCompareExchange(&pool->runtime->active_connections,
 					0, 0) != 0)
 	{

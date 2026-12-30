@@ -73,7 +73,12 @@ int ck_net_iocp_accept_dispatch_start(
 int ck_net_iocp_accept_dispatch_completion(
 		void *context, const ck_net_iocp_completion_t *completion);
 
-/* Call after runtime admission closes; closes listener and stops re-arming. */
+/*
+ * Stop admission before ck_net_runtime_begin_shutdown(): sets STOPPING and closes
+ * the listener so in-flight ACCEPT callbacks can observe the stop before a
+ * later WSAESHUTDOWN publication rejection. After every dispatcher is
+ * stopped, close runtime admission, then wait for idle and retry cleanup.
+ */
 int ck_net_iocp_accept_dispatch_stop(
 		ck_net_iocp_accept_dispatch_t *dispatch);
 

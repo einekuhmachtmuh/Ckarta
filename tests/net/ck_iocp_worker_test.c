@@ -221,7 +221,6 @@ int main(void)
 		assert(ck_net_connection_destroy(&context.connections[index]) == 0);
 	}
 	assert(ck_net_listener_close(&listener) == 0);
-	assert(ck_net_listener_destroy(&listener) == 0);
 	for (index = 0; index < 2U; index++)
 	{
 		if (client_sockets[index] != INVALID_SOCKET)
@@ -231,6 +230,7 @@ int main(void)
 		}
 	}
 	assert(ck_net_iocp_worker_pool_stop(&pool) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
 	assert(InterlockedCompareExchange(&runtime.active_workers, 0, 0) == 0);
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 	CloseHandle(context.completed_event);

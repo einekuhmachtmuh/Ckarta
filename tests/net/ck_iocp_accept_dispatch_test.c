@@ -222,7 +222,6 @@ static void ck_net_accept_test_shutdown_publication_gate(void)
 	ck_net_accept_test_take_handle(&queue, &handle);
 	assert(handle.generation != 0);
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
-	assert(ck_net_listener_destroy(&listener) == 0);
 	ck_net_accept_test_retire_connection(&registry, &handle);
 	if (client != INVALID_SOCKET)
 	{
@@ -231,6 +230,7 @@ static void ck_net_accept_test_shutdown_publication_gate(void)
 	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
 	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
 	assert(ck_net_connection_registry_destroy(&registry) == 0);
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 	ck_net_accept_test_queue_destroy(&queue);
@@ -290,10 +290,9 @@ static void ck_net_accept_test_success(void)
 		assert(lease.connection->generation > 0);
 		assert(ck_net_connection_registry_release(&lease) == 0);
 	}
-	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
-	assert(ck_net_listener_destroy(&listener) == 0);
 	for (index = 0; index < 2U; index++)
 	{
 		ck_net_accept_test_retire_connection(&registry, &handles[index]);
@@ -302,6 +301,7 @@ static void ck_net_accept_test_success(void)
 	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
 	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
 	assert(ck_net_connection_registry_destroy(&registry) == 0);
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 	ck_net_accept_test_queue_destroy(&queue);
@@ -350,14 +350,14 @@ static void ck_net_accept_test_rejection_cleanup(void)
 	assert(queue.count == 0);
 	LeaveCriticalSection(&queue.lock);
 
-	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
-	assert(ck_net_listener_destroy(&listener) == 0);
 	stop_result = ck_net_iocp_worker_pool_stop(&workers);
 	assert(stop_result == -ERROR_NOT_ENOUGH_MEMORY);
 	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
 	assert(ck_net_connection_registry_destroy(&registry) == 0);
 	if (client != INVALID_SOCKET)
 	{

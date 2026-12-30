@@ -301,8 +301,6 @@ static void ck_net_completion_router_multi_listener(void)
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch_two) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch_one, 5000) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch_two, 5000) == 0);
-	assert(ck_net_listener_destroy(&listener_one) == 0);
-	assert(ck_net_listener_destroy(&listener_two) == 0);
 
 	ck_net_completion_router_close_connection(&consumer, &handle_one);
 	ck_net_completion_router_close_connection(&consumer, &handle_two);
@@ -318,6 +316,8 @@ static void ck_net_completion_router_multi_listener(void)
 	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch_two) == 0);
 	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch_one) == 0);
 	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch_two) == 0);
+	assert(ck_net_listener_destroy(&listener_one) == 0);
+	assert(ck_net_listener_destroy(&listener_two) == 0);
 	assert(ck_net_iocp_connection_consumer_destroy(&consumer) == 0);
 	assert(ck_net_connection_registry_destroy(&registry) == 0);
 	assert(ck_net_runtime_destroy(&runtime) == 0);

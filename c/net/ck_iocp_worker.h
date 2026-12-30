@@ -44,8 +44,11 @@ int ck_net_iocp_worker_pool_test_start(ck_net_iocp_worker_pool_t *pool,
 
 /*
  * Stop is fail-closed: runtime admission must be closed and every operation,
- * socket, listener, connection and callback must already be drained. It posts
- * one private stop packet per worker, joins all threads and releases the pool.
+ * socket and connection must already be drained. Closed listener objects may
+ * remain alive because accept dispatchers borrow them through worker join;
+ * runtime_destroy remains responsible for requiring active_listeners == 0.
+ * It posts one private stop packet per worker, joins all threads and releases
+ * the pool.
  */
 int ck_net_iocp_worker_pool_stop(ck_net_iocp_worker_pool_t *pool);
 

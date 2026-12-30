@@ -4,7 +4,7 @@
 
 ## 0. Target state vs current executable slice
 
-本文件固定的是目標啟動／停止狀態機；目前 executable smoke 只實作 C main → config → JVM bootstrap → Java runtime → JNI request/completion → shutdown，尚未實作 NATIVE_RUNTIME_READY、NETWORK_READY 或 RUNNING 的完整 network data plane。不能把 smoke path 缺少的狀態寫成已完成。
+本文件固定的是目標啟動／停止狀態機；目前 executable smoke 只實作 C main → config → JVM bootstrap → Java runtime → JNI request/completion → shutdown，尚未實作 NATIVE_RUNTIME_READY、NETWORK_READY 或 RUNNING 的完整 network data plane。另有 standalone `ck_net_iocp_network_shutdown_t` 可接管已組裝的 sealed-router network stack teardown，但尚未接入 `main()`，亦未決定它與 Java container/JNI/JVM 停止階段的 production 整合順序。不能把 smoke path 缺少的狀態寫成已完成。
 
 ## 1. 正常啟動
 
@@ -48,7 +48,7 @@ JVM 建立失敗：bootstrap thread 回報錯誤 → 確認 thread 已 join → 
 
 Java bootstrap/start 失敗：若 JNI `start()` entry point 已被呼叫（即使 `CallStaticVoidMethod` 最後回傳 pending exception），仍須執行部分初始化 rollback：記錄原始 start error → 呼叫 Java `stop()` 關閉 admission → close completion queue → drain active JNI submitters → 呼叫 `awaitStopped()` 確認 executor 終止 → `DestroyJavaVM()`。Completion callback binding 必須在 queue close 與 publisher drain 期間維持有效；只有 `DestroyJavaVM()` 回傳 `JNI_OK` 才可 unbind。若 stop、await 或 destroy 失敗，保留 VM、closed queue、callback binding、runtime 與 borrowed storage 至 process termination。若 `start()` entry point 從未被呼叫，則不存在由該 entry point 建立的 executor，不執行 Java stop/await，但仍按 JVM/queue ownership 規則完成 teardown。
 
-Network 失敗：close listeners → stop Java container → 等待／取消 JNI-attached work → close completion admission → DestroyJavaVM → native cleanup → EXIT。
+Network 失敗：先將所有 AcceptEx dispatchers 設為 STOPPING 並關閉 listening sockets → close runtime submission admission（等待已進入的 submitters 離開）→ keep IOCP workers alive while ACCEPT completions/dispatcher cleanup and consumer RECEIVE/body borrows drain → verify operation/socket/connection counters → join workers → destroy router → destroy dispatchers → destroy borrowed listener objects → destroy consumer/registry/runtime → stop Java container → await JNI-attached work → DestroyJavaVM → native cleanup → EXIT。
 
 若 bootstrap-thread join 失敗，或 DestroyJavaVM 未成功，rollback 不得釋放任何可能仍被該 thread/JVM/callback 引用的 runtime、queue、lock、JVM module、class-path/configuration、request 或 borrowed buffer。這時只能記錄完整 OS/JNI error 並保留相關 storage 至 process termination；`ck_runtime_destroy()` 必須拒絕釋放仍有 live VM 或未確認 join 的 runtime。這是 fail-closed terminal path，不可假報 native cleanup 已完成。 被 pin 的 ck_runtime_t 不得再次呼叫 init 或由 caller 覆寫；init 只接受 zero-initialized、尚未使用的 runtime。
 
@@ -67,7 +67,7 @@ RUNNING
 
 先停止新 request admission（請求准入）並關閉 Java executor admission。對目前 JNI smoke path，Java `stop()` 只請求 executor shutdown，不在 completion publisher 仍可能阻塞時等待 worker；native 隨後 close completion queue 以喚醒 blocked publishers，drain in-flight JNI submission callers，再呼叫 Java `awaitStopped()` 確認 executor workers 已終止。所有 JNI-attached native thread 必須在退出前完成 detach。
 
-`CONNECTION_DRAINING` 的 network substage 必須依序關閉 runtime submission admission 並等待 admitted submitters 離開、停止每個 AcceptEx dispatcher/listener 並 retire pending ACCEPT completions、執行每個 consumer 的 retryable drain、確認 connection/operation/result/socket/listener counters 為零，再停止並 join network workers。Consumer drain 會等待 body-span acknowledgement 與 input waiters，但不等待或替代整個 process-level drain；workers 在 cancellation completions 全部 retire 前必須繼續運作。`ck_net_iocp_connection_consumer_drain()` 已實作這個 substage 的單一 consumer primitive；全域協調、worker/router/dispatcher/registry/runtime teardown 與 `main()` wiring 仍未實作。
+`CONNECTION_DRAINING` 的 network substage 必須依序關閉 runtime submission admission 並等待 admitted submitters 離開、停止每個 AcceptEx dispatcher/listener 並 retire pending ACCEPT completions、執行每個 consumer 的 retryable drain、確認 connection/operation/result/socket/listener counters 為零，再停止並 join network workers。Consumer drain 會等待 body-span acknowledgement 與 input waiters，但不等待或替代整個 process-level drain；workers 在 cancellation completions 全部 retire 前必須繼續運作。`ck_net_iocp_connection_consumer_drain()` 負責單一 consumer；新增的 `ck_net_iocp_network_shutdown_run()` 已將 runtime admission、所有 dispatcher/ACCEPT、consumer drain、worker join、router/dispatcher/listener/consumer/registry/runtime teardown 串成可重試的 network-stack shutdown。此協調器尚未接入 `main()`，也不替代 Java executor/JVM shutdown。
 
 `DestroyJavaVM()` 不能被當成任意背景清理動作；它會等待 non-daemon threads（非 daemon 執行緒）終止，因此 shutdown controller（停止控制器）必須先建立明確的 thread ownership 與 join 順序。若 Java executor termination 無法確認，必須跳過 `DestroyJavaVM()` 並保留 VM、closed queue、callback binding 與 runtime storage。 `DestroyJavaVM()` 失敗時同樣不得 unbind completion publisher 或回收其 closed queue/runtime backing storage；只有成功返回且 bootstrap thread、completion consumer 均已退出，才可進行最終 native cleanup。
 

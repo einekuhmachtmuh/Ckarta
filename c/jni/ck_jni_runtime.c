@@ -17,6 +17,46 @@ struct ck_worker_args
 	int result;
 };
 
+/*
+ * One JVM/completion runtime is active per process. Java receives no native
+ * address: the callback resolves the queue while holding a shared lifetime
+ * lock. Shutdown closes the queue before unbinding it, waking blocked
+ * publishers before the exclusive unbind waits for all callbacks to leave.
+ */
+static SRWLOCK native_completion_lock = SRWLOCK_INIT;
+static ck_completion_queue_t *native_completion_queue;
+
+static int ck_native_completion_queue_bind(ck_completion_queue_t *queue)
+{
+	int result = 0;
+
+	if (queue == NULL)
+	{
+		return -1;
+	}
+	AcquireSRWLockExclusive(&native_completion_lock);
+	if (native_completion_queue != NULL)
+	{
+		result = -1;
+	}
+	else
+	{
+		native_completion_queue = queue;
+	}
+	ReleaseSRWLockExclusive(&native_completion_lock);
+	return result;
+}
+
+static void ck_native_completion_queue_unbind(ck_completion_queue_t *queue)
+{
+	AcquireSRWLockExclusive(&native_completion_lock);
+	if (native_completion_queue == queue)
+	{
+		native_completion_queue = NULL;
+	}
+	ReleaseSRWLockExclusive(&native_completion_lock);
+}
+
 static int ck_check_java_exception(JNIEnv *env, const char *operation)
 {
 	if (!(*env)->ExceptionCheck(env))
@@ -25,7 +65,9 @@ static int ck_check_java_exception(JNIEnv *env, const char *operation)
 	}
 
 	fprintf(stderr, "CKARTA_JAVA_EXCEPTION=%s\n", operation);
+#ifdef CKARTA_DEBUG
 	(*env)->ExceptionDescribe(env);
+#endif
 	(*env)->ExceptionClear(env);
 	return -1;
 }
@@ -122,23 +164,18 @@ static void ck_runtime_unload_jvm(ck_runtime_t *runtime)
 }
 
 static jint ck_native_publish_completion(JNIEnv *env, jclass clazz,
-	jlong queue_handle, jlong request_id, jlong owner_token,
-	jlong lifetime_token, jlong cycle_id, jlong result, jint status)
+	jlong request_id, jlong owner_token, jlong lifetime_token,
+	jlong cycle_id, jlong result, jint status)
 {
 	ck_completion_record_t record;
 	ck_completion_queue_t *queue;
+	int publish_result;
 
 	(void)env;
 	(void)clazz;
 
-	if (queue_handle <= 0 || request_id <= 0
-			|| owner_token < 0 || lifetime_token < 0 || cycle_id <= 0)
-	{
-		return -1;
-	}
-
-	queue = (ck_completion_queue_t *)(uintptr_t)(uint64_t)queue_handle;
-	if (queue == NULL)
+	if (request_id <= 0 || owner_token < 0
+			|| lifetime_token < 0 || cycle_id <= 0)
 	{
 		return -1;
 	}
@@ -149,7 +186,17 @@ static jint ck_native_publish_completion(JNIEnv *env, jclass clazz,
 	record.cycle_id = (uint64_t)cycle_id;
 	record.result = (int64_t)result;
 	record.status = (int32_t)status;
-	return (jint)ck_completion_queue_push_wait(queue, &record);
+
+	AcquireSRWLockShared(&native_completion_lock);
+	queue = native_completion_queue;
+	if (queue == NULL)
+	{
+		ReleaseSRWLockShared(&native_completion_lock);
+		return -1;
+	}
+	publish_result = ck_completion_queue_push_wait(queue, &record);
+	ReleaseSRWLockShared(&native_completion_lock);
+	return (jint)publish_result;
 }
 
 static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
@@ -161,23 +208,13 @@ static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
 #pragma GCC diagnostic ignored "-Wpedantic"
 #endif
 	static const JNINativeMethod methods[] = {
-		{ "publishCompletion", "(JJJJJJI)I",
+		{ "publishCompletion", "(JJJJJI)I",
 				(void *)ck_native_publish_completion }
 	};
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
-	jlong queue_handle;
-
 	if (env == NULL || queue == NULL)
-	{
-		return -1;
-	}
-
-	_Static_assert(sizeof(uintptr_t) <= sizeof(jlong),
-			"runtime queue pointer must fit in jlong");
-	queue_handle = (jlong)(uintptr_t)(void *)queue;
-	if (queue_handle <= 0)
 	{
 		return -1;
 	}
@@ -196,7 +233,7 @@ static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
 		return -1;
 	}
 
-	method = (*env)->GetStaticMethodID(env, runtime_class, "start", "(J)V");
+	method = (*env)->GetStaticMethodID(env, runtime_class, "start", "()V");
 	if (ck_check_java_exception(env, "GetStaticMethodID(start)") != 0
 			|| method == NULL)
 	{
@@ -204,9 +241,16 @@ static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
 		return -1;
 	}
 
-	(*env)->CallStaticVoidMethod(env, runtime_class, method, queue_handle);
+	if (ck_native_completion_queue_bind(queue) != 0)
+	{
+		(*env)->DeleteLocalRef(env, runtime_class);
+		return -1;
+	}
+
+	(*env)->CallStaticVoidMethod(env, runtime_class, method);
 	if (ck_check_java_exception(env, "CallStaticVoidMethod(start)") != 0)
 	{
+		ck_native_completion_queue_unbind(queue);
 		(*env)->DeleteLocalRef(env, runtime_class);
 		return -1;
 	}
@@ -332,6 +376,7 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	{
 		runtime->shutdown_status = stop_status;
 	}
+	ck_native_completion_queue_unbind(&runtime->completion_queue);
 
 	create_result = (*vm)->DestroyJavaVM(vm);
 	if (create_result != JNI_OK)

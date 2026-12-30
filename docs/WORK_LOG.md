@@ -263,3 +263,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Hardened chunk extension parsing and chunk/trailer CRLF handling. Added parser, chunked, and input-layer regression tests, including distinct URI-too-long and not-implemented results.
 - Updated the canonical HTTP framing policy, security baseline, and this work-state/log handoff. Absolute-form target authority matching, path normalization/filesystem containment, production response-status mapping/connection-close integration, and fuzzing remain explicit follow-up gates.
 - Windows UCRT64 acceptance for the code-bearing commit is pending; no result from earlier baseline CI is reused as evidence for these changes.
+
+
+## 2026-12-30 — HTTP/1.1 hardening Windows verification
+
+- Fixed the parser test entry-point name after renaming the old CL/TE behavior test, then corrected two stale HTTP/1.1 fixtures that accidentally contained duplicate Host or omitted Host.
+- Exact code commit `9f2b4584b4aa68b449f287304dc5b08dac684ca7` passed GitHub Actions run 986 (ID `52648898130`) on Windows Server 2022 / MSYS2 UCRT64 / JDK 21.
+- All workflow steps passed: UCRT64 environment verification, complete Build and test, Release build, and Clean generated build. Debug and release PE audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
+- The earlier run failures were test/build integration defects, not reasons to weaken parser policy: ctype declaration, renamed test invocation, and fixtures inconsistent with the required single Host field.
+- Updated HTTP_FRAMING_POLICY to preserve the original input/body ownership and test-boundary contract while adding the new parser policy and exact CI evidence. Production response mapping/close behavior, absolute-form authority semantics, path canonicalization, and Windows transport integration remain pending.

@@ -1,31 +1,43 @@
 # Last Work Report — 2026-12-30
 
-## Scope
+## Scope and result
 
-Reviewed and implemented a focused HTTP/1.1 parser/chunked-framing hardening slice on UCRT64-dev. Read the extensionless WORKING_RULES first, then the startup and state documents, followed by the canonical HTTP/security policy and parser, chunked, input, and test sources.
+Read the extensionless `WORKING_RULES` first, then the startup/state documents, canonical HTTP/security documents, and the HTTP parser, chunked decoder, input, and corresponding tests. Implemented a focused HTTP/1.1 parser and chunked-framing hardening slice on `UCRT64-dev`.
 
-## Assessment of the proposed changes
+**Windows UCRT64 verification passed.** Code commit: `9f2b4584b4aa68b449f287304dc5b08dac684ca7`. GitHub Actions run 986 (ID `52648898130`) passed on Windows Server 2022 / MSYS2 UCRT64 / JDK 21. Environment verification, complete Build and test, Release build and Clean generated build all succeeded. Debug and release PE import audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
 
-The core recommendations were relevant. Existing code already rejected whitespace before a field-name colon and obsolete folded headers, and the chunk decoder already had hexadecimal overflow and strict data-CRLF handling; those protections were preserved and covered by tests. The chunk extension grammar and immediate rejection of a wrong first data-terminator octet were incomplete and have been tightened.
+## Assessment of the proposal
+
+The proposed areas were relevant, but some were already correctly handled:
+- The parser already rejected whitespace before a field-name colon and obsolete folded headers.
+- The chunk decoder already had hexadecimal overflow protection and strict chunk-data CRLF checks; the new work tightened extension grammar and immediate rejection when an available data terminator starts with a non-CR byte.
+- Identical duplicate/comma-separated Content-Length values remain accepted and normalized, as RFC 9112 permits.
 
 The RFC interpretation was refined:
-- RFC 9112 permits a recipient to reject a request containing both Content-Length and Transfer-Encoding. Ckarta chooses outright 400 rejection as its stricter anti-smuggling policy.
-- A transfer-coding chain without final chunked is malformed request framing (400). A syntactically valid chain ending in chunked but containing an unsupported coding is distinguished as 501.
-- An empty Host value is not rejected solely for being empty; RFC 9112 allows it where the target URI has no defined authority. Exactly one Host field remains required.
+- RFC 9112 allows a server to reject a request containing both Content-Length and Transfer-Encoding. Ckarta chooses outright 400 rejection as its stricter anti-smuggling policy. If a server instead processes such a request, TE controls framing and the connection must close after the response.
+- A request transfer-coding chain without final chunked cannot be reliably delimited and receives the 400 category. A syntactically valid chain ending in chunked but containing an unsupported coding is distinguished as 501.
+- HTTP/1.1 requires exactly one valid Host field. An empty Host value is not categorically invalid; it is required where the target URI has no defined authority.
+- A request-target over the configured limit is separated as 414, not merged into generic 400.
 
 ## Implementation
 
-- Strict single-SP request-line parsing and request-target ASCII/URI-character validation; rejects controls, whitespace, DEL, obs-text, backslash, fragment markers, and malformed percent escapes. Request-target overflow has a distinct 414 parse/input result.
-- Header parser rejects NUL, bare CR/LF, DEL, and controls other than HTAB; validates field values and retains existing strict field-name and obs-fold rejection.
-- Requires exactly one syntactically valid Host field, including bracketed IPv6/IPvFuture literal and port validation.
-- Content-Length requires non-empty ASCII decimal values with overflow protection; rejects empty list members, trailing commas and unequal values while retaining identical duplicate normalization.
-- Transfer-Encoding parses token/parameter lists, rejects empty/trailing elements, duplicate or non-final chunked, and chunked parameters. CL+TE is rejected.
-- Unsupported transfer-coding with final chunked maps to distinct 501 parse/input results.
-- Chunked decoding enforces chunk extension token/quoted-string syntax and exact CRLF for data and final trailer termination. Tests cover malformed extensions, trailer controls and split input.
-- Updated WORKING_RULES, HTTP_FRAMING_POLICY and SECURITY_BASELINE with incremental RFC 9112/network-security/memory-lifetime review guidance and Nginx advisory reference.
+- Exact single-SP request-line parsing; validates ASCII URI characters and rejects controls, SP, DEL, obs-text, raw backslash, fragment markers and malformed percent escapes.
+- Header parser rejects NUL, bare CR/LF, DEL and controls other than HTAB. Existing strict field-name and obs-fold rejection is preserved.
+- Enforces one syntactically valid Host field, including bracketed IPv6/IPvFuture literals and numeric ports.
+- Content-Length accepts only non-empty ASCII decimal values, checks uint64 overflow, rejects empty/trailing list elements and unequal duplicates, and normalizes identical values.
+- Transfer-Encoding list syntax is parsed; empty/trailing elements, duplicate/non-final chunked and chunked parameters are rejected. CL+TE is rejected.
+- Unsupported transfer coding with final chunked yields a distinct 501 parser/input result; overlong target yields a distinct 414 parser/input result.
+- Chunked decoding validates extension token/quoted-string grammar, chunk-size overflow, exact data/trailer CRLF, and trailer field syntax/control octets.
+- Added parser, chunked and input-layer regression tests. Updated `WORKING_RULES`, `HTTP_FRAMING_POLICY`, and `SECURITY_BASELINE` with incremental RFC 9112, network-security, memory-lifetime/error-path review requirements and Nginx advisory reference.
 
-## Verification limits
+## Commit sequence
 
-No Windows UCRT64 build or workflow result is claimed yet for this code-bearing change. Prior successful IOCP workflow runs predate these HTTP changes and are not evidence for this work. The branch's new exact-HEAD Windows CI must pass before this slice is considered verified.
+- `c5908eeb694b4fa879642c399527dfa0cbdb0bf0`: parser/chunked/input implementation, tests and documentation.
+- `b42d5858ef8d9411e0a34db2919e99830442b5f9`: restored `ctype.h` declaration used by the parser.
+- `9761cc91e3cf68df9c7831f22d8362ea3bcfea03`: synchronized the renamed test entry point.
+- `f9d62eb10c0dd8337780dfce60c9d708423a4db2`: corrected the duplicate-Content-Length fixture to contain one Host field.
+- `9f2b4584b4aa68b449f287304dc5b08dac684ca7`: added required Host to the chunked input pipeline fixture; exact code commit verified by run 986.
 
-Remaining scope includes absolute-form target authority/Host equivalence, path canonicalization and filesystem containment, production HTTP response-status/connection-close integration, HTTP/Winsock state-machine integration, fuzzing, and more memory-lifetime/error-path tests.
+## Remaining limits
+
+The parser/input components do not yet serialize an actual HTTP 400/414/431/501 response or enforce connection closure on malformed requests in the production Winsock path. Absolute-form target authority handling, filesystem path canonicalization/traversal containment, body-size policy, production trailer forwarding, Winsock-to-HTTP state-machine integration, fuzzing and expanded memory-lifetime/error-path tests remain pending. Therefore, this is a verified parser/component hardening slice, not evidence that a complete HTTP server or end-to-end request-smuggling defense is already deployed.

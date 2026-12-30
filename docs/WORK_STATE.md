@@ -88,10 +88,11 @@ Run 976–979 的失敗原因與更正軌跡見上文及 `docs/WORK_LOG.md`。Ru
 3. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
 4. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.
 
-## 9. HTTP/1.1 parser hardening — verification pending
+## 9. HTTP/1.1 parser hardening — verified by Windows UCRT64 CI
 
 - Scope is the transport-independent HTTP parser, chunked decoder, input result propagation, regression tests, and their canonical policy/security documentation. Existing HTTP_FRAMING_POLICY.md and SECURITY_BASELINE.md own these requirements; no duplicate document was added.
 - Policy: reject CL+TE outright as Ckarta's stricter anti-smuggling choice; preserve RFC-compatible identical Content-Length duplicates; reject malformed framing and request controls; unsupported but correctly delimited transfer-coding returns a distinct 501 result; overlong request-target returns a distinct 414 result.
 - Host parser accepts an empty value as a syntactic value where the request-target does not define an authority. Absolute-form target authority matching and path canonicalization/filesystem containment are not implemented by this parser and remain separate security gates.
 - The input layer carries 414/501 enum outcomes, but actual HTTP response serialization and close behavior are not integrated into the production Winsock path.
-- Windows UCRT64 workflow for the code-bearing commit is the required acceptance gate. Do not treat earlier baseline CI as verification of this slice.
+- Exact code commit `9f2b4584b4aa68b449f287304dc5b08dac684ca7` passed GitHub Actions run 986 (ID `52648898130`) on Windows Server 2022 / MSYS2 UCRT64 / JDK 21. Environment verification, complete Build and test, Release build and Clean generated build all passed. Debug and release PE audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
+- This verifies the transport-independent HTTP parser/chunked/input test slice on the Windows UCRT64 runner. It does not verify production HTTP response status serialization/connection-close behavior, since Winsock is not yet wired to the HTTP state machines.

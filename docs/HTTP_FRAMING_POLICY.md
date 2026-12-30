@@ -1,45 +1,60 @@
 # Ckarta HTTP/1.1 Framing Policy
 
-## 1. Authority and boundary
+## 1. Purpose and normative source
 
-This document owns HTTP/1.1 request parsing and message framing. RFC 9112 is normative: https://www.rfc-editor.org/rfc/rfc9112.html.
+This document owns Ckarta's HTTP/1.1 request framing and parser semantics. RFC 9112 is normative:
 
-The transport-independent implementation is:
-- c/http/ck_http_parser.[ch]
-- c/http/ck_http_chunked.[ch]
-- c/http/ck_http_input.[ch]
-- c/http/ck_http_request_body.[ch]
+https://www.rfc-editor.org/rfc/rfc9112.html
 
-Parser APIs consume pointer-length spans; they do not own SOCKET, OVERLAPPED, IOCP, or a network reader. All dispatch and future proxy paths must use this one framing decision.
+All frontend, Servlet dispatch and future proxy/forwarding paths must consume the same normalized framing result. Ambiguous or invalid framing is rejected before application dispatch.
 
-## 2. Request line and fields
+## 2. Parser boundary
 
-- Request-line separators are exactly one SP. Method and HTTP-version syntax are checked; request-target is limited to ASCII URI characters and rejects controls, SP, DEL, obs-text, backslash, fragment markers, and malformed percent escapes. Over-limit targets produce a distinct URI-too-long result.
-- HTTP/1.1 requires exactly one syntactically valid Host field. Reg-name, IPv6/IPvFuture literals, and numeric ports are checked. An empty Host value is not rejected solely for being empty; RFC 9112 permits it when the target URI has no defined authority. Target-authority/Host equivalence is a separate semantic check and remains pending.
-- Field names are tokens; whitespace before colon and obs-fold are rejected. Field values reject bare CR/LF, NUL, DEL, and controls other than HTAB. The input scanner also rejects these octets before line parsing; field-value obs-text is not treated as a control byte.
+Parser input is pointer + length. Output includes method, target, version, normalized headers, Content-Length semantics, Transfer-Encoding semantics, body framing state, consumed byte count and parse result.
+
+Current transport-independent source:
+- `c/http/ck_http_parser.[ch]`
+- `c/http/ck_http_chunked.[ch]`
+- `c/http/ck_http_input.[ch]`
+- `c/http/ck_http_request_body.[ch]`
+
+These components do not own SOCKET, OVERLAPPED, IOCP or a network reader. Future Winsock receive completions must feed bounded spans into these interfaces without reintroducing POSIX descriptor/readiness APIs.
+
+## 3. Request line, Host and fields
+
+- Request-line separators are exactly one SP. Method and HTTP-version syntax are checked. Request-target bytes are restricted to ASCII URI characters; controls, SP, DEL, obs-text, raw backslash, fragment markers and malformed percent escapes are rejected. Targets over the configured 8192-octet limit receive a distinct URI-too-long parser/input result.
+- HTTP/1.1 requires exactly one Host field. Syntax checks cover reg-name, bracketed IPv6/IPvFuture literals and numeric ports. An empty Host value is not rejected solely for being empty: RFC 9112 requires it when the target URI has no defined authority. Target-authority/Host handling for absolute-form requests remains a separate semantic gate.
+- Field names are tokens. Whitespace before colon and obsolete line folding (obs-fold) are rejected. Field values reject NUL, bare CR/LF, DEL and controls other than HTAB. Field-value obs-text is not treated as a control octet.
 - Parser errors are terminal for that parser instance; reinitialize it before parsing another request.
 
-## 3. Content-Length
+## 4. Content-Length
 
-Only non-empty ASCII decimal digits are accepted, with checked uint64 overflow. Empty values, empty list elements, trailing commas, signs, non-digits, overflow, and unequal duplicate/list values are rejected. Repeated or comma-separated values that are all identical remain accepted and normalize to one length, as allowed by RFC 9112.
+The parser accepts only non-empty ASCII decimal digits and checks uint64 overflow. Empty values, empty list elements, trailing commas, signs, non-digits, overflow and unequal duplicate/list values are rejected. Repeated or comma-separated values that are all identical are normalized to one value, as RFC 9112 permits.
 
-## 4. Transfer-Encoding and framing precedence
+## 5. Transfer-Encoding and chunked
 
-- Transfer-coding lists are parsed as token/parameter lists; empty elements and trailing commas are rejected.
+- Transfer-coding lists are parsed as token/parameter lists. Empty elements and trailing commas are rejected.
 - For requests, chunked must occur exactly once and be the final coding. Duplicate chunked, non-final chunked, chunked parameters, or a request coding list without final chunked are rejected as malformed framing.
-- A syntactically valid coding chain that ends in chunked but contains an unsupported coding is distinguished as Not Implemented (501); a chain with no final chunked cannot be safely delimited and is rejected as Bad Request (400).
-- Ckarta deliberately rejects any request containing both Content-Length and Transfer-Encoding with Bad Request (400). RFC 9112 requires recipients to treat the combination as an error and defines TE precedence; rejecting it outright is the stricter anti-smuggling policy selected here. Do not reinterpret it as “TE wins” in another layer.
+- A syntactically valid chain ending in chunked but containing an unsupported coding is distinguished as Not Implemented (501). A request coding chain that does not end in chunked is rejected as Bad Request (400), because its body length cannot be reliably determined.
+- Ckarta deliberately rejects any request containing both Content-Length and Transfer-Encoding with Bad Request (400). RFC 9112 permits rejection; this is Ckarta's stricter anti-smuggling policy. If another recipient elects to process such a request, RFC 9112 requires Transfer-Encoding to control framing and the connection to close after the response. No downstream layer may reinterpret this policy as “TE wins”.
+- The chunked decoder is incremental and bounded. Chunk-size is non-empty hexadecimal with uint64 overflow checking. Chunk extensions follow token/quoted-string syntax, with bounded line length. Each chunk-data terminator and the last-chunk/trailer terminator require exact CRLF. Trailer field names/values are syntax-checked and bounded.
 
-## 5. Chunked body
+## 6. Input and body ownership
 
-The decoder requires a non-empty hexadecimal chunk-size with uint64 overflow checking. Chunk extensions follow token/quoted-string syntax; arbitrary extension text, malformed quoted strings, signs, and leading whitespace are rejected. Every chunk-data terminator and the last-chunk/trailer terminator require CRLF. Trailer field names/values are checked for token/control syntax and remain bounded by the decoder's line, count, and byte limits.
+`ck_http_input` owns per-request framing progress and reports exactly how many bytes were consumed. Unconsumed bytes remain with the caller. `ck_http_request_body` is a bounded FIFO for already-framed body bytes; it is not a socket or completion source.
 
-## 6. Input results and remaining transport work
+The input layer preserves distinct parser outcomes for Bad Request, header-too-large, URI-too-long (414), and Not Implemented (501). The production HTTP response writer/status mapping and connection-close behavior are not yet integrated because the Winsock connection owner is not connected to the HTTP state machines. Header-too-large is the planned 431 response category, not yet an end-to-end response.
 
-ck_http_input preserves distinct Bad Request, header-too-large, URI-too-long (414), and Not Implemented (501) result categories at its transport-independent layer. Header-too-large corresponds to the planned 431 response. The production HTTP response writer/status mapping and connection-close behavior are not yet integrated because the Winsock connection owner is not connected to the HTTP state machines.
+## 7. Current test and verification boundary
 
-The parser does not normalize/decode paths or prove filesystem containment. Static-file routing must separately reject traversal after one canonical decoding/normalization policy. The decoded body cap and production trailer-forwarding policy remain pending.
+Tests cover HTTP parser, chunked decoder, input framing and request-body FIFO, including fragmentation and consumed-byte boundaries. Added regressions cover field controls, bare CR/LF, Host cardinality/syntax, request-line separators and target limits, Content-Length lists/overflow, Transfer-Encoding list/framing, CL+TE, chunk extensions, data/trailer CRLF, and 414/501 input-result propagation.
 
-## 7. Verification boundary
+Windows UCRT64 GitHub Actions run 986 passed on code commit `9f2b4584b4aa68b449f287304dc5b08dac684ca7`: UCRT64 environment verification, complete build/test, release build, and clean. Debug and release PE import audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
 
-Unit tests cover parser syntax/framing, header controls, Host cardinality/syntax, CL/TE combinations, transfer-coding lists, request-target limits, chunk-size/extension grammar, exact CRLF, trailers, input status propagation, and fragmentation. Windows loopback integration with the production HTTP state machine remains pending until the HTTP transport is wired to Winsock.
+Portable tests cover parser, chunked decoder, input framing and request-body FIFO. POSIX socketpair/epoll integration tests have been removed. Production Windows loopback/WSARecv integration with the HTTP state machines remains pending until the Winsock network backend is wired to these components.
+
+## 8. Security and remaining gates
+
+HTTP request smuggling is a parser-consistency issue. Ckarta must maintain one canonical framing decision before application dispatch or future upstream forwarding. Never let independent layers reinterpret ambiguous framing differently.
+
+This parser does not decode or canonicalize filesystem paths and does not prove filesystem containment. Static-file routing must separately apply one canonical decoding/normalization policy and reject traversal, including platform-specific separator and encoded-path cases. Absolute-form target-authority handling, production response-status/connection-close integration, decoded body cap, production trailer forwarding, HTTP/Winsock state-machine integration, fuzzing and additional memory-lifetime/error-path tests remain pending.

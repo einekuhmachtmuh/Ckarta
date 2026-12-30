@@ -65,6 +65,9 @@ These checks are integration-test semantics, not the final Servlet request imple
 
 The canonical request descriptor must not outlive its native owner. Java may retain only borrowed views whose lifetime is explicitly covered by the C request owner. Completion publication is value-only and does not retain Java Throwable, JNI environment pointers, or raw native pointers.
 
+In the current JNI smoke path, Java completion publication carries `request_id`, `owner_token`, `lifetime_token` and `cycle_id`; `ck_runtime_poll_completion()` matches this identity tuple against the still-live C descriptor before applying a request state transition. This validates the existing smoke boundary, not a production network/Servlet owner registry or request-recycle protocol.
+
+
 ## Upstream cross-check
 
 Tomcat 11.0.25 separates protocol processing from Catalina request creation: `Http11Processor.service()` parses the HTTP request, prepares it, then calls `CoyoteAdapter.service()`, where the Coyote request/response are connected to Catalina objects and the Container Pipeline is invoked.

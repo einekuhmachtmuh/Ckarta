@@ -63,4 +63,10 @@ int ck_runtime_wait_for_completions(ck_runtime_t *runtime,
 int ck_runtime_shutdown(ck_runtime_t *runtime);
 void ck_runtime_destroy(ck_runtime_t *runtime);
 
+#ifdef CKARTA_TEST_BUILD
+jint ck_runtime_test_destroy_jvm(ck_runtime_t *runtime);
+int ck_runtime_test_bind_completion_queue(ck_completion_queue_t *queue);
+void ck_runtime_test_unbind_completion_queue(ck_completion_queue_t *queue);
+#endif
+
 #endif

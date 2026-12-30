@@ -101,6 +101,7 @@ static void test_chunked_body_and_pipeline(void)
 {
 	static const char input[] =
 		"POST /chunked HTTP/1.1\r\n"
+		"Host: x\r\n"
 		"Transfer-Encoding: chunked\r\n"
 		"\r\n"
 		"4\r\nWiki\r\n"

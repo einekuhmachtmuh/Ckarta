@@ -22,8 +22,8 @@ These components do not own SOCKET, OVERLAPPED, IOCP or a network reader. Future
 
 ## 3. Request line, Host and fields
 
-- Request-line separators are exactly one SP. Method and HTTP-version syntax are checked. Request-target bytes are restricted to ASCII URI characters; controls, SP, DEL, obs-text, raw backslash, fragment markers and malformed percent escapes are rejected. Targets over the configured 8192-octet limit receive a distinct URI-too-long parser/input result.
-- HTTP/1.1 requires exactly one Host field. Syntax checks cover reg-name, bracketed IPv6/IPvFuture literals and numeric ports. An empty Host value is not rejected solely for being empty: RFC 9112 requires it when the target URI has no defined authority. Target-authority/Host handling for absolute-form requests remains a separate semantic gate.
+- Request-line separators are exactly one SP. Method and HTTP-version syntax are checked. Request-target bytes are restricted to ASCII URI characters; controls, SP, DEL, obs-text, raw backslash, fragment markers and malformed percent escapes are rejected. The parser also enforces the basic request-target form/method association: origin-form starts with `/`; absolute-form has a URI scheme; authority-form is limited to CONNECT and requires host plus non-empty decimal port; `*` is limited to OPTIONS. Raw square brackets are rejected in origin-form. Targets over the configured 8192-octet limit receive a distinct URI-too-long parser/input result.
+- HTTP/1.1 requires exactly one Host field. Syntax checks cover reg-name, bracketed IPv6/IPvFuture literals and numeric ports. An empty Host value is not rejected solely for being empty: RFC 9112 requires it when the target URI has no defined authority. Full absolute-URI authority parsing, target-authority/Host replacement or equivalence, and path canonicalization remain separate semantic gates; the current parser does not claim to implement proxy forwarding semantics.
 - Field names are tokens. Whitespace before colon and obsolete line folding (obs-fold) are rejected. Field values reject NUL, bare CR/LF, DEL and controls other than HTAB. Field-value obs-text is not treated as a control octet.
 - Parser and chunked-decoder errors are terminal for their instances. The input layer may advance to another request only after the current message is complete; incomplete or rejected framing cannot be reset and reused on the same connection.
 
@@ -47,7 +47,7 @@ The input layer preserves distinct parser outcomes for Bad Request, header-too-l
 
 ## 7. Current test and verification boundary
 
-Tests cover HTTP parser, chunked decoder, input framing and request-body FIFO, including fragmentation and consumed-byte boundaries, terminal decoder failures, and zero-length body feeds with a null data pointer. Added regressions cover field controls, bare CR/LF, Host cardinality/syntax, request-line separators and target limits, Content-Length lists/overflow, Transfer-Encoding list/framing, CL+TE, chunk extensions, data/trailer CRLF, and 414/501 input-result propagation.
+Tests cover HTTP parser, chunked decoder, input framing and request-body FIFO, including fragmentation and consumed-byte boundaries, request-target form/method association, terminal decoder failures, zero-length body feeds with a null data pointer, and rejection of next-request reuse after malformed framing. Added regressions cover field controls, bare CR/LF, Host cardinality/syntax, request-line separators and target limits, Content-Length lists/overflow, Transfer-Encoding list/framing, CL+TE, chunk extensions, data/trailer CRLF, and 414/501 input-result propagation.
 
 Windows UCRT64 GitHub Actions run 986 passed on code commit `9f2b4584b4aa68b449f287304dc5b08dac684ca7`: UCRT64 environment verification, complete build/test, release build, and clean. Debug and release PE import audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
 

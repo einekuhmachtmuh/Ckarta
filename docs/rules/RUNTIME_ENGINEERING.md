@@ -79,6 +79,10 @@ JNI crossing SHOULD 粗粒度化；不得為單一 byte、單一 header 或極�
 
 JNI exception state、Throwable reference、GlobalRef/LocalRef、direct buffer、native allocation、callback reentrancy、shutdown 與 cancellation 必須沿成功及失敗路徑檢查；不得以無條件 `ExceptionClear()` 掩蓋錯誤，也不得以 `ExceptionDescribe()` 取代正式錯誤傳輸。
 
+所有從 Java 傳入 C 的整數、長度、offset、count 與 handle 欄位，必須先依 JNI 宣告型別檢查 signedness、負值、上界及實際 buffer capacity，再做 unsigned/size_t cast、allocation size、pointer arithmetic 或 dereference。不得把 jlong 當成 native pointer 傳遞；Java 可見的 opaque integer capability 必須在 C 端經明確 registry/binding 驗證後才解析。
+
+在受輸入控制的 JNI 迴圈中，每次建立的 local reference 必須在該輪結束前 DeleteLocalRef，或使用有界 PushLocalFrame/PopLocalFrame；不能依賴 native method 返回時才批次釋放。每個可能建立 pending exception 的 JNI 呼叫後，必須先檢查 exception state，再執行下一個需要正常 JNI 狀態的操作。ThrowNew 只設定 pending exception，不會中止目前 C 函式；C 必須自行停止正常流程並走明確錯誤傳播路徑。
+
 ## 12. C/Java 非阻塞與 thread boundary
 
 C event loop MUST NOT 執行未知時間或不可接受的 blocking operation。需要阻塞的作業必須移入合適的 worker/executor、使用明確 asynchronous primitive，或在 architecture document 證明其不會阻塞。
@@ -95,7 +99,7 @@ HTTP/1.1 framing 必須只有一套 canonical parsing semantics。不同 parser�
 
 request body producer/consumer 若使用 bounded queue，必須定義 queue capacity、full behavior、partial-write behavior、ownership、backpressure、EOF、error、cancel 與 shutdown semantics。需要 transactional acknowledgement 時，必須避免 rejected input 被重新 feed 而重播 parser state。
 
-pipeline preservation 必須是明確 invariant：處理當前 request 後，屬於下一 request 的 leftover bytes 不得遺失、重複消費或被錯誤歸屬。
+pipeline preservation 必須是明確 invariant：處理當前 request 後，屬於下一 request 的 leftover bytes 不得遺失、重複消費或被錯誤歸屬。 Protocol upgrade 必須建立新的 protocol state object；在發布新 state 前，舊 state 的 pending I/O、timer、callback 與引用必須完成 cancellation/retirement。upgrade 失敗及半升級路徑同樣適用。
 
 HTTP request smuggling 是 blocking security requirement，不是 optional optimization。
 

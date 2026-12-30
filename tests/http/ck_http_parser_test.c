@@ -271,6 +271,35 @@ static void test_transfer_encoding_list_validation(void)
 		assert(parse_one(unsupported,sizeof(unsupported)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_NOT_IMPLEMENTED);
 	}
 }
+static void test_request_target_form_rules(void)
+{
+	ck_http_parser_t parser;
+	ck_http_request_t parsed;
+	size_t consumed = 0;
+	static const char options_asterisk[] =
+		"OPTIONS * HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n";
+	static const char absolute_form[] =
+		"GET http://example.test/a?q=1 HTTP/1.1\\r\\nHost: example.test\\r\\n\\r\\n";
+	static const char connect_authority[] =
+		"CONNECT example.test:443 HTTP/1.1\\r\\nHost: example.test\\r\\n\\r\\n";
+	static const unsigned char obs_text_target[] =
+		"GET /x" "\\x80" " HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n";
+
+	expect_bad("GET relative HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
+	expect_bad("GET * HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
+	expect_bad("CONNECT / HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
+	expect_bad("CONNECT example.test: HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
+	expect_bad("GET /bad[segment] HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n");
+	assert(parse_one(options_asterisk, sizeof(options_asterisk) - 1,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parse_one(absolute_form, sizeof(absolute_form) - 1,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parse_one(connect_authority, sizeof(connect_authority) - 1,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parse_one(obs_text_target, sizeof(obs_text_target) - 1,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_BAD_REQUEST);
+}
+
 int main(void)
 {
 	test_valid_content_length();
@@ -287,5 +316,6 @@ int main(void)
 	test_request_line_separator_and_target_validation();
 	test_content_length_empty_trailing_and_overflow();
 	test_transfer_encoding_list_validation();
+	test_request_target_form_rules();
 	return 0;
 }

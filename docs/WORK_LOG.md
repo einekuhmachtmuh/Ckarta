@@ -283,3 +283,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - The chunked decoder previously had no terminal error state. It now records BAD_REQUEST or TOO_LARGE, enters CK_HTTP_CHUNKED_FAILED, and returns the same error without consuming later bytes until reinitialized. Regression tests verify the failed decoder cannot resume on a valid-looking suffix.
 - Header contracts and canonical HTTP/security docs now state that body spans are borrowed and backing storage must remain valid until ck_http_input_ack_body; they also require terminal parser/decoder failure and safe zero-length feeds.
 - The exact current branch HEAD still requires a fresh Windows UCRT64 workflow after these source/test changes. Run 986 and 988 verify earlier commits only; they are not substitutes for that pending exact-HEAD gate.
+
+
+## 2026-12-30 — Prevent reuse after incomplete or rejected HTTP framing
+
+- A final input-lifecycle review found that ck_http_input_next_request previously reset parser/decoder state unconditionally. That could let a caller resume parsing on the same connection after a framing error, despite the message boundary being unknown.
+- Changed next-request advancement to be effective only after message_complete; incomplete or rejected input remains terminal. Added a regression that feeds malformed chunked framing, calls next_request, and proves a following request is still rejected.
+- Updated the HTTP framing policy, security baseline, input header contract, and work-state handoff. Fresh Windows UCRT64 CI for this newest guard is pending.

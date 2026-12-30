@@ -121,6 +121,9 @@ TLS private key 必須：
 Nginx TLS 模組文件：
 https://nginx.org/en/docs/http/ngx_http_ssl_module.html
 
+TLS identity binding is a precondition for virtual-host selection and authorization: when TLS is implemented, the authenticated SNI hostname, effective HTTP Host/authority and client-certificate authentication result must be bound into one request context before Servlet security constraints are evaluated. No layer may authorize from an incomplete identity supplied only by that layer.
+
+Until TLS is implemented, the runtime must not claim a request is secure or fabricate Jakarta Servlet secure-transport attributes such as jakarta.servlet.request.secure_protocol, cipher suite, key size or SSL session id. Populate those attributes only from the actual negotiated TLS connection and its validated request context.
 ## 9. HTTP security headers
 
 可由 C output filter（輸出過濾器）提供設定化安全標頭。

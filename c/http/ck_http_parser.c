@@ -317,8 +317,17 @@ static int valid_connect_authority(ck_http_span_t target)
 		port_start = colon + 1;
 	}
 	if (!valid_host(host) || port_start == target.length) return 0;
-	for (size_t i = port_start; i < target.length; i++)
-		if (target.data[i] < '0' || target.data[i] > '9') return 0;
+	{
+		uint32_t port = 0;
+		for (size_t i = port_start; i < target.length; i++)
+		{
+			unsigned char digit = (unsigned char)target.data[i];
+			if (digit < '0' || digit > '9') return 0;
+			if (port > (65535u - (uint32_t)(digit - '0')) / 10u)
+				return 0;
+			port = port * 10u + (uint32_t)(digit - '0');
+		}
+	}
 	return 1;
 }
 

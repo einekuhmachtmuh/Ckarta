@@ -1,0 +1,296 @@
+#include "../../c/net/ck_iocp_connection_consumer.h"
+#include "../../c/net/ck_iocp_accept_dispatch.h"
+
+#include <assert.h>
+#include <process.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct ck_net_consumer_shutdown_state
+{
+	ck_net_runtime_t *runtime;
+	HANDLE done_event;
+	int result;
+} ck_net_consumer_shutdown_state_t;
+
+typedef struct ck_net_consumer_publish_gate
+{
+	ck_net_iocp_connection_consumer_t *consumer;
+	HANDLE entered_event;
+	HANDLE release_event;
+} ck_net_consumer_publish_gate_t;
+
+static unsigned __stdcall ck_net_consumer_shutdown_main(void *opaque)
+{
+	ck_net_consumer_shutdown_state_t *state =
+			(ck_net_consumer_shutdown_state_t *)opaque;
+
+	state->result = ck_net_runtime_begin_shutdown(state->runtime);
+	(void)SetEvent(state->done_event);
+	return 0;
+}
+
+static int ck_net_consumer_publish_after_gate(
+		void *opaque, const ck_net_connection_handle_t *handle)
+{
+	ck_net_consumer_publish_gate_t *gate =
+			(ck_net_consumer_publish_gate_t *)opaque;
+
+	assert(SetEvent(gate->entered_event));
+	assert(WaitForSingleObject(gate->release_event, 5000) == WAIT_OBJECT_0);
+	return ck_net_iocp_connection_consumer_publish(gate->consumer, handle);
+}
+
+static SOCKET ck_net_consumer_connect(const SOCKADDR_IN *address)
+{
+	SOCKET socket_value = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, 0);
+
+	assert(socket_value != INVALID_SOCKET);
+	assert(connect(socket_value, (const SOCKADDR *)address,
+			(int)sizeof(*address)) == 0);
+	return socket_value;
+}
+
+static void ck_net_consumer_start_runtime(
+		ck_net_runtime_t *runtime,
+		ck_net_connection_registry_t *registry,
+		ck_net_listener_t *listener,
+		ck_net_iocp_connection_consumer_t *consumer,
+		SOCKADDR_IN *local_address)
+{
+	SOCKADDR_IN bind_address;
+
+	memset(&bind_address, 0, sizeof(bind_address));
+	assert(ck_net_runtime_init(runtime) == 0);
+	assert(ck_net_connection_registry_init(registry, runtime, 4) == 0);
+	assert(ck_net_iocp_connection_consumer_init(consumer, registry,
+			NULL, NULL) == 0);
+	bind_address.sin_family = AF_INET;
+	bind_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+	bind_address.sin_port = 0;
+	assert(ck_net_listener_open(runtime, listener, &bind_address, 8) == 0);
+	assert(ck_net_listener_get_local_address(listener, local_address) == 0);
+}
+
+static void ck_net_consumer_stop_runtime(
+		ck_net_runtime_t *runtime,
+		ck_net_connection_registry_t *registry,
+		ck_net_listener_t *listener,
+		ck_net_iocp_connection_consumer_t *consumer,
+		ck_net_iocp_worker_pool_t *workers,
+		ck_net_iocp_accept_dispatch_t *dispatch,
+		int shutdown_started)
+{
+	if (!shutdown_started)
+	{
+		assert(ck_net_runtime_begin_shutdown(runtime) == 0);
+	}
+	assert(ck_net_iocp_accept_dispatch_stop(dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_wait_idle(dispatch, 5000) == 0);
+	assert(ck_net_listener_destroy(listener) == 0);
+	assert(ck_net_iocp_worker_pool_stop(workers) == 0);
+	assert(ck_net_iocp_accept_dispatch_retry_cleanup(dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_destroy(dispatch) == 0);
+	assert(ck_net_iocp_connection_consumer_destroy(consumer) == 0);
+	assert(ck_net_connection_registry_destroy(registry) == 0);
+	assert(ck_net_runtime_destroy(runtime) == 0);
+}
+
+static ck_net_http_input_event_t ck_net_consumer_next_ready(
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_connection_handle_t *handle,
+		const ck_http_request_t **request,
+		const unsigned char **body_data,
+		size_t *body_length,
+		DWORD *transport_error)
+{
+	ck_net_http_input_event_t event = CK_NET_HTTP_INPUT_INVALID;
+	DWORD attempt;
+
+	for (attempt = 0; attempt < 4U; attempt++)
+	{
+		assert(ck_net_iocp_connection_consumer_next_input(consumer, handle,
+				&event, request, body_data, body_length,
+				transport_error) == 0);
+		if (event != CK_NET_HTTP_INPUT_NEED_RECEIVE)
+		{
+			return event;
+		}
+		assert(ck_net_iocp_connection_consumer_wait_input(consumer, handle,
+				5000) == 1);
+	}
+	return event;
+}
+
+static void ck_net_consumer_http_ingress_and_cancel(void)
+{
+	static const char request_bytes[] =
+			"POST /consumer HTTP/1.1\r\n"
+			"Host: localhost\r\n"
+			"Content-Length: 4\r\n"
+			"\r\n"
+			"DATA";
+	ck_net_runtime_t runtime;
+	ck_net_connection_registry_t registry;
+	ck_net_listener_t listener;
+	ck_net_iocp_connection_consumer_t consumer;
+	ck_net_iocp_worker_pool_t workers;
+	ck_net_iocp_accept_dispatch_t dispatch;
+	ck_net_connection_handle_t handle;
+	SOCKADDR_IN local_address;
+	SOCKET client = INVALID_SOCKET;
+	const ck_http_request_t *request = NULL;
+	const unsigned char *body_data = NULL;
+	size_t body_length = 0;
+	DWORD transport_error = ERROR_SUCCESS;
+	ck_net_http_input_event_t event;
+	int close_result;
+	DWORD sent = 0;
+
+	memset(&runtime, 0, sizeof(runtime));
+	memset(&registry, 0, sizeof(registry));
+	memset(&listener, 0, sizeof(listener));
+	memset(&consumer, 0, sizeof(consumer));
+	memset(&workers, 0, sizeof(workers));
+	memset(&dispatch, 0, sizeof(dispatch));
+	memset(&handle, 0, sizeof(handle));
+	memset(&local_address, 0, sizeof(local_address));
+
+	ck_net_consumer_start_runtime(&runtime, &registry, &listener,
+			&consumer, &local_address);
+	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
+			ck_net_iocp_connection_consumer_publish, &consumer,
+			ck_net_iocp_connection_consumer_completion, &consumer) == 0);
+	assert(ck_net_iocp_worker_pool_start(&workers, &runtime, 2,
+			ck_net_iocp_accept_dispatch_completion, &dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
+
+	client = ck_net_consumer_connect(&local_address);
+	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
+	assert(ck_net_iocp_connection_consumer_accept_next(&consumer, &handle) == 1);
+	assert(handle.generation != 0);
+	assert(consumer.entries[handle.slot_index].receive_pending);
+
+	assert(send(client, request_bytes, (int)(sizeof(request_bytes) - 1U), 0)
+			== (int)(sizeof(request_bytes) - 1U));
+	event = ck_net_consumer_next_ready(&consumer, &handle, &request,
+			&body_data, &body_length, &transport_error);
+	assert(event == CK_NET_HTTP_INPUT_BODY);
+	assert(request != NULL);
+	assert(body_data != NULL && body_length == 4U);
+	assert(memcmp(body_data, "DATA", 4U) == 0);
+	assert(ck_net_iocp_connection_consumer_ack_body(&consumer, &handle) == 0);
+
+	event = ck_net_consumer_next_ready(&consumer, &handle, &request,
+			&body_data, &body_length, &transport_error);
+	assert(event == CK_NET_HTTP_INPUT_REQUEST_COMPLETE);
+	assert(request != NULL);
+	assert(ck_net_iocp_connection_consumer_next_request(&consumer, &handle) == 0);
+	event = CK_NET_HTTP_INPUT_INVALID;
+	assert(ck_net_iocp_connection_consumer_next_input(&consumer, &handle,
+			&event, &request, &body_data, &body_length,
+			&transport_error) == 0);
+	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
+	assert(consumer.entries[handle.slot_index].receive_pending);
+
+	close_result = ck_net_iocp_connection_consumer_close(&consumer, &handle);
+	assert(close_result == -ERROR_BUSY);
+	while (close_result == -ERROR_BUSY)
+	{
+		assert(ck_net_iocp_connection_consumer_wait_input(&consumer, &handle,
+				5000) == 1);
+		close_result = ck_net_iocp_connection_consumer_close(
+				&consumer, &handle);
+	}
+	assert(close_result == 0);
+	assert(consumer.entries[handle.slot_index].active == 0);
+	assert(closesocket(client) == 0);
+	client = INVALID_SOCKET;
+
+	ck_net_consumer_stop_runtime(&runtime, &registry, &listener, &consumer,
+			&workers, &dispatch, 0);
+	puts("CKARTA_IOCP_CONNECTION_CONSUMER_HTTP_INGRESS_CANCEL_OK");
+}
+
+static void ck_net_consumer_admitted_lease_survives_shutdown(void)
+{
+	ck_net_runtime_t runtime;
+	ck_net_connection_registry_t registry;
+	ck_net_listener_t listener;
+	ck_net_iocp_connection_consumer_t consumer;
+	ck_net_iocp_worker_pool_t workers;
+	ck_net_iocp_accept_dispatch_t dispatch;
+	ck_net_consumer_publish_gate_t gate;
+	ck_net_consumer_shutdown_state_t shutdown;
+	SOCKADDR_IN local_address;
+	SOCKET client = INVALID_SOCKET;
+	HANDLE shutdown_thread;
+	uintptr_t thread_value;
+	DWORD elapsed = 0;
+
+	memset(&runtime, 0, sizeof(runtime));
+	memset(&registry, 0, sizeof(registry));
+	memset(&listener, 0, sizeof(listener));
+	memset(&consumer, 0, sizeof(consumer));
+	memset(&workers, 0, sizeof(workers));
+	memset(&dispatch, 0, sizeof(dispatch));
+	memset(&gate, 0, sizeof(gate));
+	memset(&shutdown, 0, sizeof(shutdown));
+	memset(&local_address, 0, sizeof(local_address));
+
+	ck_net_consumer_start_runtime(&runtime, &registry, &listener,
+			&consumer, &local_address);
+	gate.consumer = &consumer;
+	gate.entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	gate.release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(gate.entered_event != NULL && gate.release_event != NULL);
+	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
+			ck_net_consumer_publish_after_gate, &gate, NULL, NULL) == 0);
+	assert(ck_net_iocp_worker_pool_start(&workers, &runtime, 1,
+			ck_net_iocp_accept_dispatch_completion, &dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
+	client = ck_net_consumer_connect(&local_address);
+	assert(WaitForSingleObject(gate.entered_event, 5000) == WAIT_OBJECT_0);
+
+	shutdown.runtime = &runtime;
+	shutdown.done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(shutdown.done_event != NULL);
+	thread_value = _beginthreadex(NULL, 0, ck_net_consumer_shutdown_main,
+			&shutdown, 0, NULL);
+	assert(thread_value != 0);
+	shutdown_thread = (HANDLE)thread_value;
+	while (InterlockedCompareExchange(&runtime.shutting_down, 0, 0) == 0
+			&& elapsed < 5000U)
+	{
+		Sleep(1);
+		elapsed++;
+	}
+	assert(InterlockedCompareExchange(&runtime.shutting_down, 0, 0) != 0);
+	assert(WaitForSingleObject(shutdown.done_event, 0) == WAIT_TIMEOUT);
+	assert(SetEvent(gate.release_event));
+	assert(WaitForSingleObject(shutdown.done_event, 5000) == WAIT_OBJECT_0);
+	assert(shutdown.result == 0);
+	assert(WaitForSingleObject(shutdown_thread, 5000) == WAIT_OBJECT_0);
+	assert(CloseHandle(shutdown_thread));
+	assert(CloseHandle(shutdown.done_event));
+
+	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
+	assert(ck_net_iocp_connection_consumer_discard_next(&consumer) == 1);
+	assert(ck_net_iocp_connection_consumer_discard_next(&consumer) == 0);
+	assert(closesocket(client) == 0);
+	client = INVALID_SOCKET;
+
+	ck_net_consumer_stop_runtime(&runtime, &registry, &listener, &consumer,
+			&workers, &dispatch, 1);
+	assert(CloseHandle(gate.entered_event));
+	assert(CloseHandle(gate.release_event));
+	puts("CKARTA_IOCP_CONNECTION_CONSUMER_ADMITTED_LEASE_SHUTDOWN_OK");
+}
+
+int main(void)
+{
+	ck_net_consumer_http_ingress_and_cancel();
+	ck_net_consumer_admitted_lease_survives_shutdown();
+	return 0;
+}

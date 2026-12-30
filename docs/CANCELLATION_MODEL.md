@@ -8,7 +8,7 @@ Java `CkartaAsyncContext` and `CkartaAsyncCycleBinding` implement Servlet async 
 
 ## Current cancellation boundary
 
-A request terminal state does not imply that a future network operation has been canceled or retired. Similarly, a Java executor shutdown request is not by itself proof that all native publisher references are gone. Runtime shutdown stops Java execution/admission before closing the native completion queue, then waits for JVM destruction.
+A request terminal state does not imply that a future network operation has been canceled or retired. Similarly, a Java executor shutdown request is not by itself proof that all native publisher references are gone. The JNI smoke shutdown closes Java admission, closes the completion queue to wake blocked publishers, drains JNI submission callers, and then requires an explicit Java executor-termination result before DestroyJavaVM. A missing/false termination result leaves the JVM, closed queue and callback binding pinned; shutdown must not report teardown success.
 
 ## Implemented Winsock I/O cancellation boundary
 

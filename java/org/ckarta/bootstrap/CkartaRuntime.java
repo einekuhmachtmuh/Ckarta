@@ -34,6 +34,7 @@ public final class CkartaRuntime
 	}
 
 	private static ThreadPoolExecutor executor;
+	private static ThreadPoolExecutor stoppingExecutor;
 
 	private CkartaRuntime()
 	{
@@ -45,6 +46,11 @@ public final class CkartaRuntime
 		{
 			if (executor == null)
 			{
+				if (stoppingExecutor != null)
+				{
+					throw new IllegalStateException(
+							"previous Ckarta executor has not terminated");
+				}
 				executor = new ThreadPoolExecutor(
 						1,
 						1,
@@ -59,31 +65,69 @@ public final class CkartaRuntime
 
 	public static void stop()
 	{
+		synchronized (EXECUTOR_LOCK)
+		{
+			ThreadPoolExecutor currentExecutor = executor;
+			executor = null;
+			if (currentExecutor != null)
+			{
+				stoppingExecutor = currentExecutor;
+				currentExecutor.shutdown();
+			}
+		}
+	}
+
+	/**
+	 * Waits for the executor after native completion publishers have been
+	 * closed. Queue closure is deliberately performed by the native owner
+	 * between stop() and this method so tasks blocked in publishCompletion()
+	 * can return before the JVM is destroyed.
+	 *
+	 * @return true only after every executor worker has terminated
+	 */
+	public static boolean awaitStopped()
+	{
 		ThreadPoolExecutor currentExecutor;
 		synchronized (EXECUTOR_LOCK)
 		{
-			currentExecutor = executor;
-			executor = null;
+			currentExecutor = stoppingExecutor;
 		}
 
-		if (currentExecutor != null)
+		if (currentExecutor == null)
 		{
-			currentExecutor.shutdown();
-			try
-			{
-				if (!currentExecutor.awaitTermination(5, TimeUnit.SECONDS))
-				{
-					currentExecutor.shutdownNow();
-				}
-			}
-			catch (InterruptedException exception)
+			return true;
+		}
+
+		try
+		{
+			if (!currentExecutor.awaitTermination(5, TimeUnit.SECONDS))
 			{
 				currentExecutor.shutdownNow();
-				Thread.currentThread().interrupt();
+				if (!currentExecutor.awaitTermination(5, TimeUnit.SECONDS))
+				{
+					return false;
+				}
 			}
+		}
+		catch (InterruptedException exception)
+		{
+			currentExecutor.shutdownNow();
+			Thread.currentThread().interrupt();
+			return false;
+		}
+
+		synchronized (EXECUTOR_LOCK)
+		{
+			if (stoppingExecutor != currentExecutor
+					|| !currentExecutor.isTerminated())
+			{
+				return false;
+			}
+			stoppingExecutor = null;
 		}
 
 		System.out.println("CKARTA_JAVA_STOP");
+		return true;
 	}
 
 	public static void dispatchAsync(long requestHandle, long ownerToken,

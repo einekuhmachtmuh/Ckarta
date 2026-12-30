@@ -65,9 +65,9 @@ RUNNING
 → NATIVE_CLEANUP
 → EXITED
 
-先停止新 request admission（請求准入），再等待／取消既有 Servlet 工作與 AsyncContext；所有 JNI-attached native thread 必須在退出前完成 detach。
+先停止新 request admission（請求准入）並關閉 Java executor admission。對目前 JNI smoke path，Java `stop()` 只請求 executor shutdown，不在 completion publisher 仍可能阻塞時等待 worker；native 隨後 close completion queue 以喚醒 blocked publishers，drain in-flight JNI submission callers，再呼叫 Java `awaitStopped()` 確認 executor workers 已終止。所有 JNI-attached native thread 必須在退出前完成 detach。
 
-`DestroyJavaVM()` 不能被當成任意背景清理動作；它會等待 non-daemon threads（非 daemon 執行緒）終止，因此 shutdown controller（停止控制器）必須先建立明確的 thread ownership 與 join 順序。 `DestroyJavaVM()` 失敗時不得 unbind completion publisher 或回收其 closed queue/runtime backing storage；只有成功返回且 bootstrap thread 已 join，才可進行最終 native cleanup。
+`DestroyJavaVM()` 不能被當成任意背景清理動作；它會等待 non-daemon threads（非 daemon 執行緒）終止，因此 shutdown controller（停止控制器）必須先建立明確的 thread ownership 與 join 順序。若 Java executor termination 無法確認，必須跳過 `DestroyJavaVM()` 並保留 VM、closed queue、callback binding 與 runtime storage。 `DestroyJavaVM()` 失敗時同樣不得 unbind completion publisher 或回收其 closed queue/runtime backing storage；只有成功返回且 bootstrap thread、completion consumer 均已退出，才可進行最終 native cleanup。
 
 ## 5. Nginx 對照
 

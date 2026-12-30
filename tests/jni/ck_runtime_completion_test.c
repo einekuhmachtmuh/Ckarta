@@ -298,7 +298,7 @@ int main(void)
 	assert(teardown_runtime.completion_queue.initialized == 1);
 	assert(ck_runtime_test_bind_completion_queue(&other_queue) != 0);
 	/* Keep this partially dismantled mock runtime pinned until process exit. */
-	ck_completion_queue_destroy(&other_queue);
+	assert(ck_completion_queue_destroy(&other_queue) == 0);
 
 	/*
 	 * A real invalid Win32 thread handle forces the shutdown join-failure

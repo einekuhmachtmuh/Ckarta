@@ -7,14 +7,25 @@ static int ck_completion_queue_publish_locked(
 	const ck_completion_record_t *record)
 {
 	DWORD error;
+	int was_empty = queue->count == 0U;
 
 	queue->entries[queue->tail] = *record;
 	queue->tail = (queue->tail + 1U) % CK_COMPLETION_QUEUE_CAPACITY;
 	queue->count++;
 
+	/*
+	 * The ring is authoritative. One data packet wakes the single consumer
+	 * when an empty ring becomes non-empty; per-record packets can accumulate
+	 * as stale notifications when a consumer partially drains a batch.
+	 */
+	if (!was_empty || queue->data_notification_posted)
+	{
+		return 0;
+	}
 	if (PostQueuedCompletionStatus(queue->completion_port, 0,
 			CK_COMPLETION_QUEUE_DATA_KEY, NULL))
 	{
+		queue->data_notification_posted = 1;
 		return 0;
 	}
 
@@ -35,6 +46,7 @@ int ck_completion_queue_init(ck_completion_queue_t *queue)
 	memset(queue, 0, sizeof(*queue));
 	InitializeCriticalSection(&queue->lock);
 	InitializeConditionVariable(&queue->not_full);
+	InitializeConditionVariable(&queue->waiters_drained);
 
 	queue->completion_port = CreateIoCompletionPort(
 			INVALID_HANDLE_VALUE, NULL, 0, 0);
@@ -87,8 +99,12 @@ int ck_completion_queue_push_wait(ck_completion_queue_t *queue,
 	EnterCriticalSection(&queue->lock);
 	while (!queue->closed && queue->count == CK_COMPLETION_QUEUE_CAPACITY)
 	{
-		if (!SleepConditionVariableCS(&queue->not_full,
-				&queue->lock, INFINITE))
+		BOOL waited;
+		++queue->waiting_producers;
+		waited = SleepConditionVariableCS(&queue->not_full,
+				&queue->lock, INFINITE);
+		--queue->waiting_producers;
+		if (!waited)
 		{
 			DWORD error = GetLastError();
 			LeaveCriticalSection(&queue->lock);
@@ -138,9 +154,12 @@ int ck_completion_queue_wait(ck_completion_queue_t *queue,
 	OVERLAPPED_ENTRY entries[CK_COMPLETION_QUEUE_CAPACITY];
 	ULONG entry_count = 0;
 	ULONG i;
-	int data_count = 0;
-	int close_seen = 0;
+	DWORD error = ERROR_SUCCESS;
 	DWORD timeout = timeout_ms == UINT32_MAX ? INFINITE : (DWORD)timeout_ms;
+	int has_records;
+	int invalid_packet = 0;
+	int result;
+	BOOL dequeued;
 
 	if (queue == NULL || !queue->initialized)
 	{
@@ -148,50 +167,91 @@ int ck_completion_queue_wait(ck_completion_queue_t *queue,
 	}
 
 	EnterCriticalSection(&queue->lock);
-	if (queue->closed && queue->count == 0U)
+	if (queue->destroying)
 	{
 		LeaveCriticalSection(&queue->lock);
 		return -ERROR_OPERATION_ABORTED;
 	}
+	if (queue->active_waiters != 0U)
+	{
+		LeaveCriticalSection(&queue->lock);
+		return -ERROR_BUSY;
+	}
+	has_records = queue->count != 0U;
+	if (!has_records && queue->closed)
+	{
+		LeaveCriticalSection(&queue->lock);
+		return -ERROR_OPERATION_ABORTED;
+	}
+	++queue->active_waiters;
 	LeaveCriticalSection(&queue->lock);
 
-	if (!GetQueuedCompletionStatusEx(queue->completion_port,
+	/*
+	 * When records already exist, poll rather than block. This retires a
+	 * pending coalesced wake packet when present; the ring count remains the
+	 * source of truth if the caller previously consumed only part of a batch.
+	 */
+	dequeued = GetQueuedCompletionStatusEx(queue->completion_port,
 			entries, CK_COMPLETION_QUEUE_CAPACITY, &entry_count,
-			timeout, FALSE))
+			has_records ? 0U : timeout, FALSE);
+	if (!dequeued)
 	{
-		DWORD error = GetLastError();
-		if (error == WAIT_TIMEOUT)
-		{
-			return 0;
-		}
-		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		error = GetLastError();
 	}
-
-	for (i = 0; i < entry_count; i++)
+	else
 	{
-		if (entries[i].lpOverlapped != NULL)
+		for (i = 0; i < entry_count; i++)
 		{
-			return -ERROR_INVALID_DATA;
-		}
-		if (entries[i].lpCompletionKey == CK_COMPLETION_QUEUE_DATA_KEY)
-		{
-			data_count++;
-		}
-		else if (entries[i].lpCompletionKey == CK_COMPLETION_QUEUE_CLOSE_KEY)
-		{
-			close_seen = 1;
-		}
-		else
-		{
-			return -ERROR_INVALID_DATA;
+			if (entries[i].lpOverlapped != NULL
+					|| (entries[i].lpCompletionKey != CK_COMPLETION_QUEUE_DATA_KEY
+					&& entries[i].lpCompletionKey != CK_COMPLETION_QUEUE_CLOSE_KEY))
+			{
+				invalid_packet = 1;
+				break;
+			}
 		}
 	}
 
-	if (data_count != 0)
+	EnterCriticalSection(&queue->lock);
+	if (dequeued)
 	{
-		return data_count;
+		for (i = 0; i < entry_count; i++)
+		{
+			if (entries[i].lpCompletionKey == CK_COMPLETION_QUEUE_DATA_KEY)
+			{
+				queue->data_notification_posted = 0;
+			}
+		}
 	}
-	return close_seen ? -ERROR_OPERATION_ABORTED : 0;
+	--queue->active_waiters;
+	WakeConditionVariable(&queue->waiters_drained);
+
+	if (invalid_packet)
+	{
+		result = -ERROR_INVALID_DATA;
+	}
+	else if (queue->count != 0U)
+	{
+		result = (int)queue->count;
+	}
+	else if (queue->closed)
+	{
+		result = -ERROR_OPERATION_ABORTED;
+	}
+	else if (!dequeued && error == WAIT_TIMEOUT)
+	{
+		result = 0;
+	}
+	else if (!dequeued)
+	{
+		result = -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
+	else
+	{
+		result = 0;
+	}
+	LeaveCriticalSection(&queue->lock);
+	return result;
 }
 
 int ck_completion_queue_close(ck_completion_queue_t *queue)
@@ -204,14 +264,13 @@ int ck_completion_queue_close(ck_completion_queue_t *queue)
 	}
 
 	EnterCriticalSection(&queue->lock);
-	if (queue->closed)
+	queue->closed = 1;
+	WakeAllConditionVariable(&queue->not_full);
+	if (queue->close_notification_posted)
 	{
 		LeaveCriticalSection(&queue->lock);
 		return 1;
 	}
-
-	queue->closed = 1;
-	WakeAllConditionVariable(&queue->not_full);
 	if (!PostQueuedCompletionStatus(queue->completion_port, 0,
 			CK_COMPLETION_QUEUE_CLOSE_KEY, NULL))
 	{
@@ -219,21 +278,57 @@ int ck_completion_queue_close(ck_completion_queue_t *queue)
 		LeaveCriticalSection(&queue->lock);
 		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
+	queue->close_notification_posted = 1;
 
 	LeaveCriticalSection(&queue->lock);
 	return 0;
 }
 
-void ck_completion_queue_destroy(ck_completion_queue_t *queue)
+int ck_completion_queue_destroy(ck_completion_queue_t *queue)
 {
-	if (queue == NULL || !queue->initialized)
+	int close_result;
+	DWORD error;
+
+	if (queue == NULL)
 	{
-		return;
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (!queue->initialized)
+	{
+		return 0;
 	}
 
-	(void)ck_completion_queue_close(queue);
-	(void)CloseHandle(queue->completion_port);
+	close_result = ck_completion_queue_close(queue);
+	EnterCriticalSection(&queue->lock);
+	if (close_result < 0 && queue->active_waiters != 0U)
+	{
+		LeaveCriticalSection(&queue->lock);
+		return close_result;
+	}
+
+	/* Prevent new waiters and join the current consumer before CloseHandle. */
+	queue->destroying = 1;
+	while (queue->active_waiters != 0U)
+	{
+		if (!SleepConditionVariableCS(&queue->waiters_drained,
+				&queue->lock, INFINITE))
+		{
+			error = GetLastError();
+			LeaveCriticalSection(&queue->lock);
+			return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		}
+	}
+	LeaveCriticalSection(&queue->lock);
+
+	/* The owner must already have stopped and joined every publisher. */
+	if (!CloseHandle(queue->completion_port))
+	{
+		error = GetLastError();
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
 	queue->completion_port = NULL;
 	queue->initialized = 0;
 	DeleteCriticalSection(&queue->lock);
+	memset(queue, 0, sizeof(*queue));
+	return 0;
 }

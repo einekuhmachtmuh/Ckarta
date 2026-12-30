@@ -235,3 +235,13 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - `scripts/build.sh clean` and all post-job cleanup steps passed.
 - This evidence validates the JNI/software-completion smoke and standalone IPv4 IOCP listener/connection/worker loopback test scope reported by the workflow. The Actions log explicitly continues to mark production HTTP dispatch/Servlet integration as pending; it does not prove that integration or full server operation.
 - This is a successful CI run on the exact tested source commit. No separate local Windows execution is claimed.
+
+## 21. JNI executor shutdown and software-completion queue lifetime
+
+- Java shutdown is now two-phase: `CkartaRuntime.stop()` closes executor admission and requests orderly shutdown; after native queue closure, `awaitStopped()` waits for executor termination, requests interruption on timeout, and returns false unless termination is confirmed. A runtime restart is rejected while the prior executor remains stopping.
+- Native bootstrap shutdown now closes native dispatch admission, calls Java stop, closes the software completion queue to wake blocked publishers, drains in-flight JNI submission callers, then verifies Java executor termination before DestroyJavaVM. A stop/termination failure leaves the JVM, closed queue, callback binding and runtime storage pinned; it does not proceed to DestroyJavaVM.
+- The software completion ring is authoritative. IOCP data wakeups are coalesced on empty-to-nonempty transition; wait polls/retire wakeups and returns the current ring count, so partial batch consumption cannot strand records behind already-consumed IOCP packets. Close notification posting can be retried. Queue destroy prevents new waiters and joins an active waiter before closing the port; if it cannot wake an active waiter, it retains the queue.
+- Added Java lifecycle coverage for active-task stop/restart/termination, and native completion-queue regressions for partial consumption with close, blocked-publisher close wakeup, and destroy while an IOCP consumer is waiting. Added the Java test to `make test`.
+- **Verification:** source/document changes are committed; Windows UCRT64 CI for the exact commit is the required build/test gate. No local MSYS2/Windows build, Java execution, IOCP test, or runtime test is claimed in this editing environment.
+- **Remaining:** this only hardens the JNI smoke completion path. Production network worker drain, global network completion drain, Java task error/ByteBuffer findings, Servlet TCK, fuzz/sanitizer and clean-machine deployment remain separate gates.
+

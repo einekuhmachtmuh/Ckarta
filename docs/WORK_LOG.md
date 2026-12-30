@@ -566,3 +566,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added a deterministic regression that holds an accepted data dispatcher, queues all-data and error callbacks behind it, rejects the next submission, and checks both flags, the queue contents/running state and diagnostic Throwable identity.
 - Updated `SERVLET_INPUT_STREAM_MODEL.md`, `SECURITY_BASELINE.md`, `WORK_STATE.md` and this log. JAVA-5 remains partial because persistent Executor rejection cannot deliver the callback and production native BodySource/request failure integration is not implemented.
 - Verification at commit preparation: source-level path analysis and guarded transformation/read-back only. The Windows UCRT64 CI for the preceding PE audit change passed run #1228; that run predates this Java change and does not verify this regression. Exact new Java build/test CI is pending. No local JDK compile or Windows execution is claimed.
+
+## 2026-12-30 — Harden JNI executor and completion-queue shutdown
+
+- Replaced Java executor's one-step stop with close-admission/request-shutdown followed by an explicit termination check after native queue closure. Restart is rejected while the prior executor remains live; a failed termination check prevents JVM destruction.
+- Changed native shutdown ordering to close Java admission, close the bounded completion queue (waking blocked completion publishers), drain active JNI submission callers, verify Java executor termination, then call DestroyJavaVM. Stop/termination failure preserves the live VM and its queue/binding/runtime storage.
+- Made the software completion ring authoritative across partial batch consumption. IOCP data notifications are coalesced on empty-to-nonempty transition; wait polls existing notifications and returns current ring count; close notification can be retried. Queue destruction now waits for an active consumer waiter and returns an error rather than closing the port underneath it.
+- Added native regressions for partial consumption with co-pending close, a blocked publisher released by close, and destruction with an active IOCP waiter. Added a Java executor lifecycle test and wired it into `make test`.
+- Updated THREAD_MODEL, COMPLETION_NOTIFICATION_RESEARCH, CANCELLATION_MODEL, JNI_ABI, STARTUP_STATE_MACHINE, SECURITY_BASELINE and WORK_STATE. DOCUMENT_MAP ownership did not change.
+- Verification is pending exact-commit Windows UCRT64 Actions. No local MSYS2/Windows compile, Java execution or IOCP runtime test is claimed.
+

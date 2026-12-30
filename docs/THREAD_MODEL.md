@@ -14,7 +14,7 @@ Ckarta's only product target is Windows x64/MSYS2 UCRT64. Product code does not 
 - Windows JDK `jvm.dll` loaded using `AddDllDirectory`, `LoadLibraryExW` and `GetProcAddress`.
 - Each `ck_runtime_t` owns a typed `ck_jni_create_java_vm_fn_t` resolved from its loaded module. The pointer is valid only while that module remains loaded and is cleared before module release.
 
-The runtime bootstrap thread creates the JVM through that function pointer, registers the native completion publisher, calls Java runtime start, and waits for shutdown request. Shutdown first closes native dispatch admission and drains the active JNI submission-worker count, then calls Java stop so Java executor workers stop before the native completion queue is closed. It then closes completion admission and attempts DestroyJavaVM. The JVM module, singleton callback binding, closed queue, runtime synchronization objects and caller-owned class-path/config storage are released only after successful JVM destruction and confirmed bootstrap-thread join. On DestroyJavaVM or join failure, retain all still-referenced storage until process termination; never clear the runtime or free a borrowed class path to make rollback appear complete.
+The runtime bootstrap thread creates the JVM through that function pointer, registers the native completion publisher, calls Java runtime start, and waits for shutdown request. Shutdown closes native dispatch admission, asks Java to stop accepting work, and closes the native completion queue before waiting for in-flight JNI submission callers. Queue close wakes publishers blocked on bounded-ring backpressure, including synchronous rejection publication by a submission caller. After native submitters leave, the bootstrap thread asks Java to confirm executor termination; only a positive result permits DestroyJavaVM. If Java stop/termination cannot be confirmed, the VM, singleton callback binding, closed queue, runtime synchronization objects and caller-owned class-path/config storage remain pinned. These smoke-runtime rules do not yet constitute production network-worker shutdown integration.
 
 JNI smoke dispatch reserves `active_dispatch_workers` under the runtime lock before allocating/creating the worker. Failed allocation or thread creation rolls the reservation back. A worker releases the reservation only after its final runtime access and wakes the bootstrap thread. If the caller's wait fails, an atomic ownership handoff keeps the worker argument alive and gives exactly one side responsibility for freeing it. Runtime destruction refuses while the active count is non-zero. The pinned `ck_runtime_t` is not reusable: `ck_runtime_init` requires a zero-initialized unused object and rejects one whose `sync_initialized` flag remains set.
 
@@ -30,14 +30,14 @@ Each native worker that calls `AttachCurrentThread` detaches on that same worker
 - Request state: C11 atomic state transitions.
 - Native worker creation: _beginthreadex.
 
-The completion queue is single-consumer. It uses a bounded fixed-size ring; producers wait when full and wake when a consumer pops a record. Queue close wakes blocked producers. Data and close control packets use separate completion keys.
+The completion queue is single-consumer. It uses a bounded fixed-size ring; producers wait when full and wake when a consumer pops a record or closes the queue. The ring count is authoritative: wait returns the currently queued record count, not the number of IOCP packets dequeued. A caller that consumes only part of a batch can wait again and immediately receive the remaining count. The IOCP carries a coalesced data wakeup and a separate close-control packet, avoiding an unbounded backlog of per-record wakeups. Queue destruction marks the queue as destroying and waits for an IOCP waiter already registered inside the wait function; if close notification cannot be posted while a waiter remains, destruction fails closed and retains the queue. The owner must stop and join every publisher and externally exclude new queue API entrants before calling destroy; the internal waiter count does not make concurrent object reclamation safe for a caller that has not yet acquired the queue lock.
 
 ## Required invariants
 
 1. Every mutable object has one explicit owner or a documented lock protecting shared access.
 2. Do not hold a registry/runtime lock while waiting for I/O, invoking JNI, or executing Servlet application code.
 3. No Servlet application code runs on an IOCP worker.
-4. Stop Java admission/executor workers before closing a native completion publisher.
+4. Close Java admission before closing the native completion queue; use queue close to release blocked publishers, then confirm executor termination before DestroyJavaVM.
 5. No queue/VM/runtime object is destroyed while a producer/worker can still reference it.
 6. Do not use TerminateThread for normal shutdown.
 7. Do not assume SRWLOCK is recursive; it is not a drop-in replacement for recursive pthread mutex behavior.

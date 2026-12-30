@@ -391,6 +391,38 @@ static int ck_call_stop(JNIEnv *env)
 	return 0;
 }
 
+static int ck_call_await_stopped(JNIEnv *env)
+{
+	jclass runtime_class;
+	jmethodID method;
+	jboolean stopped;
+
+	runtime_class = (*env)->FindClass(env, "org/ckarta/bootstrap/CkartaRuntime");
+	if (ck_check_java_exception(env, "FindClass(awaitStopped)") != 0
+			|| runtime_class == NULL)
+	{
+		return -1;
+	}
+
+	method = (*env)->GetStaticMethodID(env, runtime_class, "awaitStopped", "()Z");
+	if (ck_check_java_exception(env, "GetStaticMethodID(awaitStopped)") != 0
+			|| method == NULL)
+	{
+		(*env)->DeleteLocalRef(env, runtime_class);
+		return -1;
+	}
+
+	stopped = (*env)->CallStaticBooleanMethod(env, runtime_class, method);
+	if (ck_check_java_exception(env, "CallStaticBooleanMethod(awaitStopped)") != 0)
+	{
+		(*env)->DeleteLocalRef(env, runtime_class);
+		return -1;
+	}
+
+	(*env)->DeleteLocalRef(env, runtime_class);
+	return stopped == JNI_TRUE ? 0 : -ERROR_TIMEOUT;
+}
+
 static unsigned __stdcall ck_bootstrap_main(void *argument)
 {
 	ck_runtime_t *runtime = (ck_runtime_t *)argument;
@@ -460,28 +492,6 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 			break;
 		}
 	}
-
-	/*
-	 * Admission is closed by shutdown_requested. Drain every JNI submission
-	 * worker before stopping Java, destroying the JVM, or releasing runtime
-	 * storage. A condition-wait failure pins the runtime rather than guessing
-	 * that the workers have stopped.
-	 */
-	while (!shutdown_wait_failed && start_status == 0
-			&& runtime->active_dispatch_workers != 0UL)
-	{
-		if (!SleepConditionVariableCS(&runtime->condition,
-				&runtime->lock, INFINITE))
-		{
-			DWORD error = GetLastError();
-			if (runtime->shutdown_status == 0)
-			{
-				runtime->shutdown_status = -(int)(error == ERROR_SUCCESS
-						? ERROR_GEN_FAILURE : error);
-			}
-			shutdown_wait_failed = 1;
-		}
-	}
 	LeaveCriticalSection(&runtime->lock);
 
 	if (shutdown_wait_failed)
@@ -490,9 +500,16 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 		return 0;
 	}
 
+	/*
+	 * Close Java admission first, then close the completion queue. Queue close
+	 * wakes Java publishers blocked by bounded-ring backpressure and
+	 * synchronous rejection publication from an in-flight JNI submitter.
+	 * Only after those publishers are released can the native submitter count
+	 * be drained without a shutdown cycle.
+	 */
+	stop_status = 0;
 	if (start_status == 0)
 	{
-		/* Stop Java admission and executor workers before closing publishers. */
 		stop_status = ck_call_stop(env);
 		if (stop_status != 0 && runtime->shutdown_status == 0)
 		{
@@ -504,10 +521,57 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 		runtime->shutdown_status = start_status;
 	}
 
-	stop_status = ck_completion_queue_close(&runtime->completion_queue);
-	if (stop_status != 0 && stop_status != 1 && runtime->shutdown_status == 0)
 	{
-		runtime->shutdown_status = stop_status;
+		int close_status = ck_completion_queue_close(&runtime->completion_queue);
+		if (close_status < 0 && runtime->shutdown_status == 0)
+		{
+			runtime->shutdown_status = close_status;
+		}
+	}
+
+	EnterCriticalSection(&runtime->lock);
+	while (runtime->active_dispatch_workers != 0UL)
+	{
+		if (!SleepConditionVariableCS(&runtime->condition,
+				&runtime->lock, INFINITE))
+		{
+			DWORD error = GetLastError();
+			if (runtime->shutdown_status == 0)
+			{
+				runtime->shutdown_status = -(int)(error == ERROR_SUCCESS
+						? ERROR_GEN_FAILURE : error);
+			}
+			shutdown_wait_failed = 1;
+			break;
+		}
+	}
+	LeaveCriticalSection(&runtime->lock);
+
+	if (shutdown_wait_failed)
+	{
+		/* Keep the VM, closed queue, binding and runtime pinned. */
+		return 0;
+	}
+	if (stop_status != 0)
+	{
+		/* Java admission/stop state is unknown; never destroy a live executor. */
+		return 0;
+	}
+
+	if (start_status == 0)
+	{
+		stop_status = ck_call_await_stopped(env);
+		if (stop_status != 0)
+		{
+			if (runtime->shutdown_status == 0)
+			{
+				runtime->shutdown_status = stop_status;
+			}
+			fprintf(stderr,
+					"CKARTA_JAVA_EXECUTOR_STOP_ERROR status=%d; JVM retained\n",
+					stop_status);
+			return 0;
+		}
 	}
 
 	create_result = ck_runtime_destroy_jvm(runtime, vm);
@@ -515,7 +579,7 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	{
 		/*
 		 * Keep the closed queue bound and all referenced storage alive if
-		 * the JVM may still have native publishers attached.
+		 * DestroyJavaVM fails while a native publisher may still exist.
 		 */
 	}
 	return 0;
@@ -913,7 +977,12 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 	if (thread_value == 0)
 	{
 		status = errno == 0 ? -ERROR_NOT_ENOUGH_MEMORY : -errno;
-		ck_completion_queue_destroy(&runtime->completion_queue);
+		if (ck_completion_queue_destroy(&runtime->completion_queue) != 0)
+		{
+			runtime->shutdown_complete = 1;
+			runtime->shutdown_status = status;
+			return status;
+		}
 		DeleteCriticalSection(&runtime->lock);
 		memset(runtime, 0, sizeof(*runtime));
 		return status;
@@ -1114,7 +1183,10 @@ void ck_runtime_destroy(ck_runtime_t *runtime)
 	LeaveCriticalSection(&runtime->lock);
 	if (runtime->completion_queue_initialized)
 	{
-		ck_completion_queue_destroy(&runtime->completion_queue);
+		if (ck_completion_queue_destroy(&runtime->completion_queue) != 0)
+		{
+			return;
+		}
 		runtime->completion_queue_initialized = 0;
 	}
 	DeleteCriticalSection(&runtime->lock);

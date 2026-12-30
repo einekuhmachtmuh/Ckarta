@@ -35,9 +35,9 @@ The requested incremental security principle already existed in root `WORKING_RU
 | [#1003](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52650530588) | `5031d10f96a879a185870e7186c9aea72e3b5412` | Passed | Null zero-length input, terminal decoder failure and borrowed-span contract |
 | [#1011](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52650943046) | `b720d1d7cd4b8a900419d57ebb8eaa358271227c` | Passed | Input reset guard after complete message only |
 | [#1017](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52651811710) | `2a84f24584053540f5979cf252f526779419acb3` | Passed | Request-target basic forms/method association and previous HTTP input guards |
-| [#1019](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52651970888) | `22566efa8db23b80c07113a47d5da17848e1e1af` | Pending at report update | CONNECT port upper-bound check and regression |
+| [#1019](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52651970888) | `22566efa8db23b80c07113a47d5da17848e1e1af` | Passed | CONNECT port upper-bound check and regression |
 
-Each listed passed run completed the Windows Server 2022 / MSYS2 UCRT64 environment step, debug Build and test, Release build and Clean generated build. Run #986's debug/release PE audits reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`. Runs #1003, #1011 and #1017 additionally provide evidence for their respective follow-up changes. Run #1013 failed because the newly added test fixture encoded literal backslash-r/backslash-n characters instead of CRLF; this was a test-fixture defect, corrected before run #1017 passed. Do not count #1013 as a code pass.
+Each listed passed run completed the Windows Server 2022 / MSYS2 UCRT64 environment step, debug Build and test, Release build and Clean generated build. Run #986's debug/release PE audits reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`. Runs #1003, #1011 and #1017 additionally provide evidence for their respective follow-up changes. Run #1013 failed because the newly added test fixture encoded literal backslash-r/backslash-n characters instead of CRLF; this was a test-fixture defect, corrected before run #1017 passed. Do not count #1013 as a code pass. The latest source/test commit in this work slice is `22566efa8db23b80c07113a47d5da17848e1e1af`, verified by run #1019. Commits after it only update documentation; exact latest documentation HEAD run #1023 remains in progress.
 
 ## Documentation changes
 
@@ -58,4 +58,4 @@ This is component-level parser/framing hardening, not evidence of a complete HTT
 - Production trailer policy/forwarding and an explicit decoded-body cap.
 - Fuzzing, sanitizers, broader memory-lifetime/error-path tests and transport-level framing/pipelining/backpressure tests.
 
-The current source/test changes for the CONNECT port upper-bound check still require the pending exact-commit Windows UCRT64 result before being called verified.
+The CONNECT port upper-bound source/test changes passed run #1019. Subsequent changes were documentation-only; the latest documentation HEAD is still undergoing Windows UCRT64 workflow verification.

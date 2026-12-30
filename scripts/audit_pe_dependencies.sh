@@ -114,7 +114,7 @@ audit_root "$PRODUCT_EXE" "$(dirname "$PRODUCT_EXE")" "$SYSTEM32"
 PRODUCT_HEADERS="$("$OBJDUMP" -p "$PRODUCT_EXE" 2>&1)" ||
   fail "objdump could not inspect product PE headers"
 DLL_CHARACTERISTICS="$(printf '%s\n' "$PRODUCT_HEADERS" |
-  awk '$1 == "DllCharacteristics" { print $2; exit }')"
+  awk '$1 == "DllCharacteristics" && !found { print $2; found = 1 }')"
 if [[ "$DLL_CHARACTERISTICS" == 0x* || "$DLL_CHARACTERISTICS" == 0X* ]]; then
   DLL_CHARACTERISTICS="${DLL_CHARACTERISTICS:2}"
 fi

@@ -276,7 +276,7 @@ https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueu
 Microsoft, *System Error Codes (0-499)*, `ERROR_NETNAME_DELETED` (64):
 https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-
 
-Use these official contracts to distinguish Winsock's remote-reset semantic (`WSAECONNRESET`), the Win32 status returned by `GetQueuedCompletionStatus` for a failed I/O completion, and local closesocket cancellation. The current runner observed `ERROR_NETNAME_DELETED` (64) for the abortive peer-reset loopback; Microsoft's system error table identifies that value as 'The specified network name is no longer available.' (原文：指定的網路名稱已無法使用。) This is an observed IOCP status for this scenario, not a universal mapping from `WSAECONNRESET`. The connection-owner result separately records whether Ckarta's local owner successfully closed its socket; raw completion status must be preserved.
+Use these official contracts to distinguish Winsock's remote-reset semantic (`WSAECONNRESET`), the Win32 status returned by `GetQueuedCompletionStatus` for a failed I/O completion, and local closesocket cancellation. The current Windows runner observed `ERROR_NETNAME_DELETED` (64) for the abortive peer-reset loopback; Microsoft's system error table lists the exact message “The specified network name is no longer available.”（「指定的網路名稱已無法使用。」）This is an observed IOCP status for this scenario, not a universal mapping from `WSAECONNRESET`. The connection-owner result separately records whether Ckarta's local owner successfully closed its socket; raw completion status must be preserved.
 
 ### Windows sanitizer toolchain limitation
 

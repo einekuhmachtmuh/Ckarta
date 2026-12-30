@@ -192,6 +192,29 @@ static void test_trailer_controls_and_colon_whitespace(void)
 	}
 }
 
+static void test_decoder_failure_is_terminal(void)
+{
+	ck_http_chunked_decoder_t decoder;
+	size_t consumed = 0;
+	const unsigned char *body = NULL;
+	size_t body_length = 0;
+	static const char invalid[] = "x\\r\\n";
+	static const char valid[] = "1\\r\\na\\r\\n0\\r\\n\\r\\n";
+
+	ck_http_chunked_init(&decoder);
+	assert(ck_http_chunked_feed(&decoder, invalid, sizeof(invalid) - 1,
+			&consumed, &body, &body_length) == CK_HTTP_CHUNKED_BAD_REQUEST);
+	assert(ck_http_chunked_state(&decoder) == CK_HTTP_CHUNKED_FAILED);
+	assert(body == NULL && body_length == 0);
+
+	consumed = 99;
+	assert(ck_http_chunked_feed(&decoder, valid, sizeof(valid) - 1,
+			&consumed, &body, &body_length) == CK_HTTP_CHUNKED_BAD_REQUEST);
+	assert(consumed == 0);
+	assert(body == NULL && body_length == 0);
+	assert(ck_http_chunked_state(&decoder) == CK_HTTP_CHUNKED_FAILED);
+}
+
 int main(void)
 {
 	test_incremental_chunked_body();
@@ -201,5 +224,6 @@ int main(void)
 	test_chunk_extensions_are_grammatical();
 	test_chunk_data_crlf_and_last_chunk_crlf();
 	test_trailer_controls_and_colon_whitespace();
+	test_decoder_failure_is_terminal();
 	return 0;
 }

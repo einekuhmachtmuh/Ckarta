@@ -34,6 +34,11 @@ typedef struct ck_http_input
 } ck_http_input_t;
 
 void ck_http_input_init(ck_http_input_t *input);
+/*
+ * body_data is borrowed from the caller's input span. Keep that storage alive
+ * until ck_http_input_ack_body has acknowledged the corresponding body span.
+ * A zero-length call with data == NULL is valid while awaiting more input.
+ */
 ck_http_input_result_t ck_http_input_feed(
 	ck_http_input_t *input,
 	const void *data,

@@ -7,6 +7,7 @@
 - 唯一產品平台：Windows x64 / MSYS2 UCRT64（MinGW-w64 GCC + UCRT）。
 - Native API：documented Win32/Winsock/IOCP；C baseline C11。
 - JVM：Windows OpenJDK 21；Servlet target：Jakarta Servlet 6.1。
+- TLS 是 C data plane 的核心組件，預設配置必須啟用 TLS listener；不得默默降級成 plaintext。OpenSSL 選定為 UCRT64 shared-DLL implementation。這是目標產品契約，不代表 TLS source/handshake 已實作。
 - Linux/POSIX backend、pthread、epoll、eventfd、io_uring 與 Linux CI 不構成 acceptance requirements。
 - Nginx reference 1.30.4：`017cf98dcce217946572a896f0992370475e189f`。
 - Tomcat reference 11.0.25：`cbe6e15ee81e2fc6232954292a80cca5d1e84009`。
@@ -18,6 +19,8 @@
 - Windows JDK JNI include path 使用 `include` + `include/win32`；不得使用 `include/linux`。
 - Windows Actions workflow 使用 Windows 2022、MSYS2 UCRT64、Windows JDK 21，僅觸發 UCRT64-dev。
 - Build target 是 JNI/software-completion smoke + transport-independent HTTP core，不是完整 Web server。
+- `scripts/build.sh` 已有條件式 OpenSSL PE import 檢查與 app-local DLL staging：當 executable 匯入 OpenSSL 時，複製 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 至其旁；若選入 `c/tls/*.c` 卻未匯入兩者則 build fail。因目前沒有 TLS source，該 staging 分支尚未在 CI 實際觸發。
+- Windows UCRT64 workflow 安裝 `mingw-w64-ucrt-x86_64-openssl`；目前 no-TLS smoke build 不會因此宣稱使用 OpenSSL。
 - Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags。Debug/release PE audit 均驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）；run 1059/1061/1076/1077/1078 通過。Release 另有 isolated-PATH PowerShell runtime probe。
 
 ## 3. Implemented source slices
@@ -48,6 +51,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
 - Java `NativeRequest` metadata layout/range validation and read-only buffer views。
 - JNI/JVM smoke：Windows JDK 21 dynamic JVM load、兩筆 async dispatch、IOCP software completion、orderly stop。
+- 新增 bootstrap-init join failure 與 dispatch-worker join failure 的指定注入點；測試另外模型化 DestroyJavaVM 部分拆解後仍有 native publisher 存活的狀態，並以獨立成功 VM 測試 JNI_OK 清理路徑。上述新增測試目前等待本輪 Windows CI。
 
 ## 6. Explicitly pending
 
@@ -89,10 +93,13 @@ GitHub Actions run 1076 (ID `52661807794`) passed the peer-reset regression. Run
 
 ## 9. Next gates
 
-1. Expand standalone owner coverage for close-vs-success races across more schedules, repeated/multiple pending operations, stale-generation rejection, multi-connection peer disconnect, and exact-once retirement under concurrency; one same-connection receive/send simultaneous-cancellation case and one abortive peer-reset case now have passing regressions.
-2. Integrate completed receive spans with the existing HTTP parser/input state and response output cursor; add framing/pipelining/backpressure transport tests.
-3. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
-4. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.
+1. Run and inspect the pending Windows UCRT64 CI for the newly added bootstrap-init join, dispatch-worker join, and partial-JVM-teardown failure tests plus conditional OpenSSL build logic. Do not count any of these as passing until that exact source HEAD has a successful workflow.
+2. Expand standalone connection-owner coverage for repeated/multiple pending operations, additional close-vs-success schedules, stale-generation rejection, multi-connection peer disconnect and exact-once retirement under concurrency.
+3. Integrate request/owner/lifetime identity tokens into production network completion handling.
+4. Integrate completed Winsock receive spans with HTTP parser/input state and response output cursors; test framing, pipelining, backpressure, response status and close behavior.
+5. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
+6. Implement the TLS listener/handshake/data path using the selected OpenSSL shared DLLs, default-on configuration, certificate/key loading, SNI/Host/client-certificate binding and TLS regression suite. The current build only prepares conditional DLL deployment; no TLS engine is implemented.
+7. Implement Servlet routing/security constraints and run the Servlet 6.1 TCK. Fuzzing, sanitizer profile, isolated-PATH/clean-machine deployment and reproducible Windows benchmarks remain separate verification gates.
 
 ## 10. HTTP/1.1 parser hardening — core verified; integration follow-ups pending
 
@@ -132,3 +139,12 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - ck_runtime_shutdown now persists a failed bootstrap WaitForSingleObject status in shutdown_status, emits a diagnostic and preserves runtime/queue/handle storage; it does not signal teardown success on a failed join.
 - tests/jni/ck_runtime_completion_test.c verifies that ck_runtime_destroy preserves runtime/queue while vm != NULL, rejects reinitializing the pinned runtime, and performs cleanup after the VM pointer is cleared. It now also uses a fake JNI Invocation API vtable to inject DestroyJavaVM JNI_ERR then JNI_OK, proving failed destroy retains vm/queue/callback binding and success unbinds/clears them. A separate invalid Win32 thread HANDLE drives the real ck_runtime_shutdown WAIT_FAILED path, asserting ERROR_INVALID_HANDLE persistence and retained runtime/queue/handle.
 - Windows UCRT64 run 1077 (ID 52661892439) and run 1078 (ID 52661948688) passed runtime-storage lifetime changes. Run 1098 (ID 52663138209) passed pinned-runtime reinitialization rejection and worker-join admission shutdown. Run 1104 (ID 52663459919) passed shutdown join-error persistence; run 1105 (ID 52663495993) passed the final diagnostic format. New failure-injection tests passed run 1113 (ID 52664632513, commit 52e0e95ef522e484932d1f26e07921e4f23292d8) and final full workflow run 1115 (ID 52664812578, commit 8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0). Run 1115 log shows the expected `CKARTA_SHUTDOWN_JOIN_ERROR wait=4294967295 os_error=6`; Debug Build and test, Release build, Clean and PE audits all passed. The fake JVM vtable test verifies JNI_ERR retention and JNI_OK release. These are deterministic injected API results; actual in-JVM failure caused by HotSpot internals and arbitrary scheduler/hardware failures remain outside the simulated cases. Documentation-only commit 6494185d950b49ace14b6981e012d1cb8c6cb93a passed run 1121 (ID 52665537254), and final documentation HEAD 4187296122e06be0660167b7b9cacd7d8b7956fe passed run 1122 (ID 52666113094); no source/test changes were made after the run-1115 tested source commit.
+
+## 13. TLS product contract and follow-up implementation
+
+- Product contract: TLS is a core C data-plane component and the default configuration must enable a TLS listener. A missing/invalid default certificate configuration must not silently downgrade to plaintext; any plaintext listener must be a separately explicit endpoint.
+- OpenSSL is selected through the UCRT64 external shared DLLs, not static linkage. The current package file names are `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`; the build stages both beside each executable when its PE imports OpenSSL. The build script requires both imports for any selected `c/tls/*.c` source and recursively audits the application-local DLL dependency closure.
+- This branch still contains no TLS implementation, production listener, TLS handshake, certificate lifecycle, SNI/Host binding or TLS-to-HTTP stream integration. OpenSSL DLL staging is a build rule, not evidence of functional TLS.
+- The repository has no `build.h`. Runtime DLL copying belongs to the canonical build implementation `scripts/build.sh`, not a C header; `docs/BUILD_SYSTEM.md` owns the exact behavior.
+- Additional JNI test coverage now injects failures at the separate bootstrap-init and dispatch-worker wait sites. The partial teardown mock records stopped admission, started executor shutdown, one released internal resource and a still-active native publisher after `JNI_ERR`; that runtime and callback binding remain pinned. A separate mock VM validates the successful `JNI_OK` path. This remains a deterministic model and cannot reproduce internal HotSpot teardown races.
+- The new code/tests have not yet been verified by a Windows UCRT64 Actions run. Treat them as pending until the exact current source commit completes environment verification, Debug Build and test, Release build and Clean.

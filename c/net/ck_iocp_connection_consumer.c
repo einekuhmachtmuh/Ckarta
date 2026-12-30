@@ -1,0 +1,714 @@
+#include "ck_iocp_connection_consumer.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static int ck_net_consumer_win32_error(DWORD error)
+{
+	return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+}
+
+static ck_net_connection_consumer_entry_t *
+ck_net_consumer_find_entry_locked(
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_connection_handle_t *handle)
+{
+	ck_net_connection_consumer_entry_t *entry;
+
+	if (handle == NULL || handle->slot_index >= consumer->capacity)
+	{
+		return NULL;
+	}
+	entry = &consumer->entries[handle->slot_index];
+	if (!entry->active || entry->handle.generation != handle->generation)
+	{
+		return NULL;
+	}
+	return entry;
+}
+
+static ck_net_connection_consumer_entry_t *
+ck_net_consumer_find_generation_locked(
+		ck_net_iocp_connection_consumer_t *consumer, LONG64 generation)
+{
+	DWORD index;
+
+	for (index = 0; index < consumer->capacity; index++)
+	{
+		ck_net_connection_consumer_entry_t *entry =
+				&consumer->entries[index];
+
+		if (entry->active && entry->handle.generation == (uint64_t)generation)
+		{
+			return entry;
+		}
+	}
+	return NULL;
+}
+
+static void ck_net_consumer_remove_queue_head_locked(
+		ck_net_iocp_connection_consumer_t *consumer)
+{
+	consumer->head = (consumer->head + 1U) % consumer->capacity;
+	consumer->count--;
+	if (consumer->count == 0)
+	{
+		(void)ResetEvent(consumer->queued_event);
+	}
+}
+
+int ck_net_iocp_connection_consumer_init(
+		ck_net_iocp_connection_consumer_t *consumer,
+		ck_net_connection_registry_t *registry,
+		ck_net_iocp_dispatch_fn fallback,
+		void *fallback_context)
+{
+	DWORD index;
+
+	if (consumer == NULL || registry == NULL || !registry->initialized
+			|| registry->runtime == NULL || registry->capacity == 0)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	memset(consumer, 0, sizeof(*consumer));
+	InitializeCriticalSection(&consumer->lock);
+	consumer->items = (ck_net_connection_consumer_item_t *)calloc(
+			registry->capacity, sizeof(*consumer->items));
+	consumer->entries = (ck_net_connection_consumer_entry_t *)calloc(
+			registry->capacity, sizeof(*consumer->entries));
+	if (consumer->items == NULL || consumer->entries == NULL)
+	{
+		free(consumer->items);
+		free(consumer->entries);
+		DeleteCriticalSection(&consumer->lock);
+		memset(consumer, 0, sizeof(*consumer));
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+
+	consumer->queued_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	if (consumer->queued_event == NULL)
+	{
+		DWORD error = GetLastError();
+		free(consumer->items);
+		free(consumer->entries);
+		DeleteCriticalSection(&consumer->lock);
+		memset(consumer, 0, sizeof(*consumer));
+		return ck_net_consumer_win32_error(error);
+	}
+	for (index = 0; index < registry->capacity; index++)
+	{
+		consumer->entries[index].input_event =
+				CreateEventW(NULL, TRUE, FALSE, NULL);
+		if (consumer->entries[index].input_event == NULL)
+		{
+			DWORD error = GetLastError();
+			while (index != 0)
+			{
+				index--;
+				(void)CloseHandle(consumer->entries[index].input_event);
+			}
+			(void)CloseHandle(consumer->queued_event);
+			free(consumer->items);
+			free(consumer->entries);
+			DeleteCriticalSection(&consumer->lock);
+			memset(consumer, 0, sizeof(*consumer));
+			return ck_net_consumer_win32_error(error);
+		}
+	}
+	consumer->runtime = registry->runtime;
+	consumer->registry = registry;
+	consumer->capacity = registry->capacity;
+	consumer->fallback = fallback;
+	consumer->fallback_context = fallback_context;
+	consumer->initialized = 1;
+	return 0;
+}
+
+int ck_net_iocp_connection_consumer_publish(
+		void *context, const ck_net_connection_handle_t *handle)
+{
+	ck_net_iocp_connection_consumer_t *consumer =
+			(ck_net_iocp_connection_consumer_t *)context;
+	ck_net_connection_lease_t lease;
+	DWORD queue_index;
+	int result;
+
+	memset(&lease, 0, sizeof(lease));
+	if (consumer == NULL || !consumer->initialized || handle == NULL
+			|| handle->slot_index >= consumer->capacity)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	/*
+	 * The accept dispatcher holds an outer runtime-admission reservation while
+	 * invoking this callback. Acquiring now pins the published connection even
+	 * if shutdown closes admission before the queue is consumed.
+	 */
+	result = ck_net_connection_registry_acquire(consumer->registry, handle,
+			&lease);
+	if (result != 0)
+	{
+		return result;
+	}
+	if (!TryEnterCriticalSection(&consumer->lock))
+	{
+		(void)ck_net_connection_registry_release(&lease);
+		return -ERROR_BUSY;
+	}
+	if (consumer->count == consumer->capacity
+			|| consumer->entries[handle->slot_index].active)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		(void)ck_net_connection_registry_release(&lease);
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+
+	queue_index = (consumer->head + consumer->count) % consumer->capacity;
+	consumer->items[queue_index].handle = *handle;
+	consumer->items[queue_index].lease = lease;
+	memset(&lease, 0, sizeof(lease));
+	consumer->count++;
+	if (!SetEvent(consumer->queued_event))
+	{
+		DWORD error = GetLastError();
+		consumer->count--;
+		lease = consumer->items[queue_index].lease;
+		memset(&consumer->items[queue_index], 0,
+				sizeof(consumer->items[queue_index]));
+		if (consumer->count == 0)
+		{
+			(void)ResetEvent(consumer->queued_event);
+		}
+		LeaveCriticalSection(&consumer->lock);
+		(void)ck_net_connection_registry_release(&lease);
+		return ck_net_consumer_win32_error(error);
+	}
+	LeaveCriticalSection(&consumer->lock);
+	return 0;
+}
+
+int ck_net_iocp_connection_consumer_wait_queued(
+		ck_net_iocp_connection_consumer_t *consumer, DWORD timeout_ms)
+{
+	DWORD wait_result;
+	DWORD error = ERROR_SUCCESS;
+
+	if (consumer == NULL || !consumer->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&consumer->lock);
+	if (consumer->count != 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return 1;
+	}
+	InterlockedIncrement(&consumer->active_waiters);
+	LeaveCriticalSection(&consumer->lock);
+
+	wait_result = WaitForSingleObject(consumer->queued_event, timeout_ms);
+	if (wait_result == WAIT_FAILED)
+	{
+		error = GetLastError();
+	}
+	EnterCriticalSection(&consumer->lock);
+	InterlockedDecrement(&consumer->active_waiters);
+	LeaveCriticalSection(&consumer->lock);
+
+	if (wait_result == WAIT_OBJECT_0)
+	{
+		return 1;
+	}
+	if (wait_result == WAIT_TIMEOUT)
+	{
+		return 0;
+	}
+	return ck_net_consumer_win32_error(error);
+}
+
+int ck_net_iocp_connection_consumer_accept_next(
+		ck_net_iocp_connection_consumer_t *consumer,
+		ck_net_connection_handle_t *handle)
+{
+	ck_net_connection_consumer_item_t *item;
+	ck_net_connection_consumer_entry_t *entry;
+	DWORD slot_index;
+	int result;
+
+	if (consumer == NULL || !consumer->initialized || handle == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	memset(handle, 0, sizeof(*handle));
+	EnterCriticalSection(&consumer->lock);
+	if (consumer->count == 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return 0;
+	}
+	item = &consumer->items[consumer->head];
+	slot_index = item->handle.slot_index;
+	if (slot_index >= consumer->capacity)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_INVALID_DATA;
+	}
+	entry = &consumer->entries[slot_index];
+	if (entry->active || !item->lease.active
+			|| item->lease.connection == NULL)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_BUSY;
+	}
+	result = ck_net_http_input_init(&entry->input, item->lease.connection);
+	if (result != 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return result;
+	}
+
+	entry->handle = item->handle;
+	entry->lease = item->lease;
+	memset(item, 0, sizeof(*item));
+	entry->active = 1;
+	entry->closing = 0;
+	entry->receive_pending = 1;
+	entry->waiters = 0;
+	(void)ResetEvent(entry->input_event);
+	*handle = entry->handle;
+	ck_net_consumer_remove_queue_head_locked(consumer);
+
+	result = ck_net_connection_post_receive(entry->lease.connection);
+	if (result < 0)
+	{
+		entry->receive_pending = 0;
+		entry->input.transport_failed = 1;
+		entry->input.transport_error = (DWORD)(-result);
+		(void)SetEvent(entry->input_event);
+	}
+	LeaveCriticalSection(&consumer->lock);
+	return 1;
+}
+
+int ck_net_iocp_connection_consumer_completion(
+		void *context, const ck_net_iocp_completion_t *completion)
+{
+	ck_net_iocp_connection_consumer_t *consumer =
+			(ck_net_iocp_connection_consumer_t *)context;
+	ck_net_io_result_t io_result;
+	ck_net_connection_consumer_entry_t *entry;
+	ck_net_operation_kind_t kind;
+	int result;
+	int accepted;
+
+	if (consumer == NULL || !consumer->initialized || completion == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	result = ck_net_iocp_completion_kind(completion, &kind);
+	if (result != 0)
+	{
+		return result;
+	}
+	if (kind != CK_NET_OPERATION_RECEIVE)
+	{
+		return consumer->fallback == NULL ? -ERROR_INVALID_DATA
+				: consumer->fallback(consumer->fallback_context, completion);
+	}
+
+	InterlockedIncrement(&consumer->active_callbacks);
+	result = ck_net_connection_retire(completion, &io_result);
+	if (result != 1)
+	{
+		InterlockedDecrement(&consumer->active_callbacks);
+		return result < 0 ? result : -ERROR_INVALID_DATA;
+	}
+
+	EnterCriticalSection(&consumer->lock);
+	entry = ck_net_consumer_find_generation_locked(consumer,
+			io_result.connection_generation);
+	if (entry == NULL || !entry->receive_pending)
+	{
+		ck_net_io_result_release(&io_result);
+		LeaveCriticalSection(&consumer->lock);
+		InterlockedDecrement(&consumer->active_callbacks);
+		return -ERROR_NOT_FOUND;
+	}
+	entry->receive_pending = 0;
+	if (entry->closing)
+	{
+		ck_net_io_result_release(&io_result);
+		accepted = 0;
+	}
+	else
+	{
+		accepted = ck_net_http_input_accept_receive(&entry->input,
+				&io_result);
+		if (accepted != 0)
+		{
+			if (io_result.operation != NULL)
+			{
+				ck_net_io_result_release(&io_result);
+			}
+			entry->input.terminal = 1;
+			entry->input.terminal_event = CK_NET_HTTP_INPUT_INVALID;
+			entry->input.transport_error = (DWORD)(-accepted);
+		}
+	}
+	if (!SetEvent(entry->input_event) && accepted == 0)
+	{
+		DWORD error = GetLastError();
+		accepted = ck_net_consumer_win32_error(error);
+	}
+	LeaveCriticalSection(&consumer->lock);
+	InterlockedDecrement(&consumer->active_callbacks);
+	return accepted == 0 ? 0 : accepted;
+}
+
+int ck_net_iocp_connection_consumer_next_input(
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_connection_handle_t *handle,
+		ck_net_http_input_event_t *event,
+		const ck_http_request_t **request,
+		const unsigned char **body_data,
+		size_t *body_length,
+		DWORD *transport_error)
+{
+	ck_net_connection_consumer_entry_t *entry;
+	ck_net_http_input_event_t input_event;
+	int result;
+
+	if (consumer == NULL || !consumer->initialized || event == NULL
+			|| request == NULL || body_data == NULL || body_length == NULL
+			|| transport_error == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&consumer->lock);
+	entry = ck_net_consumer_find_entry_locked(consumer, handle);
+	if (entry == NULL || entry->closing)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -WSAESHUTDOWN;
+	}
+	input_event = ck_net_http_input_next(&entry->input, request, body_data,
+			body_length, transport_error);
+	if (input_event == CK_NET_HTTP_INPUT_NEED_RECEIVE
+			&& !entry->receive_pending)
+	{
+		(void)ResetEvent(entry->input_event);
+		entry->receive_pending = 1;
+		result = ck_net_connection_post_receive(entry->lease.connection);
+		if (result < 0)
+		{
+			entry->receive_pending = 0;
+			entry->input.transport_failed = 1;
+			entry->input.transport_error = (DWORD)(-result);
+			(void)SetEvent(entry->input_event);
+			input_event = ck_net_http_input_next(&entry->input, request,
+					body_data, body_length, transport_error);
+		}
+	}
+	*event = input_event;
+	LeaveCriticalSection(&consumer->lock);
+	return 0;
+}
+
+int ck_net_iocp_connection_consumer_wait_input(
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_connection_handle_t *handle, DWORD timeout_ms)
+{
+	ck_net_connection_consumer_entry_t *entry;
+	HANDLE input_event;
+	DWORD wait_result;
+	DWORD error = ERROR_SUCCESS;
+
+	if (consumer == NULL || !consumer->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&consumer->lock);
+	entry = ck_net_consumer_find_entry_locked(consumer, handle);
+	if (entry == NULL)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_NOT_FOUND;
+	}
+	entry->waiters++;
+	input_event = entry->input_event;
+	LeaveCriticalSection(&consumer->lock);
+
+	wait_result = WaitForSingleObject(input_event, timeout_ms);
+	if (wait_result == WAIT_FAILED)
+	{
+		error = GetLastError();
+	}
+	EnterCriticalSection(&consumer->lock);
+	entry = ck_net_consumer_find_entry_locked(consumer, handle);
+	if (entry == NULL || entry->waiters <= 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_INVALID_DATA;
+	}
+	entry->waiters--;
+	LeaveCriticalSection(&consumer->lock);
+
+	if (wait_result == WAIT_OBJECT_0)
+	{
+		return 1;
+	}
+	if (wait_result == WAIT_TIMEOUT)
+	{
+		return 0;
+	}
+	return ck_net_consumer_win32_error(error);
+}
+
+int ck_net_iocp_connection_consumer_ack_body(
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_connection_handle_t *handle)
+{
+	ck_net_connection_consumer_entry_t *entry;
+	int result;
+
+	if (consumer == NULL || !consumer->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&consumer->lock);
+	entry = ck_net_consumer_find_entry_locked(consumer, handle);
+	if (entry == NULL)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_NOT_FOUND;
+	}
+	result = ck_net_http_input_ack_body(&entry->input);
+	LeaveCriticalSection(&consumer->lock);
+	return result;
+}
+
+int ck_net_iocp_connection_consumer_next_request(
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_connection_handle_t *handle)
+{
+	ck_net_connection_consumer_entry_t *entry;
+	int result;
+
+	if (consumer == NULL || !consumer->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&consumer->lock);
+	entry = ck_net_consumer_find_entry_locked(consumer, handle);
+	if (entry == NULL || entry->closing)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -WSAESHUTDOWN;
+	}
+	result = ck_net_http_input_next_request(&entry->input);
+	LeaveCriticalSection(&consumer->lock);
+	return result;
+}
+
+int ck_net_iocp_connection_consumer_close(
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_connection_handle_t *handle)
+{
+	ck_net_connection_consumer_entry_t *entry;
+	ck_net_connection_t *connection = NULL;
+	int result;
+
+	if (consumer == NULL || !consumer->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&consumer->lock);
+	entry = ck_net_consumer_find_entry_locked(consumer, handle);
+	if (entry == NULL)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_NOT_FOUND;
+	}
+	entry->closing = 1;
+	(void)SetEvent(entry->input_event);
+
+	if (entry->cleanup_connection != NULL)
+	{
+		connection = entry->cleanup_connection;
+	}
+	else if (entry->lease.active)
+	{
+		connection = entry->lease.connection;
+		result = ck_net_connection_close(connection);
+		if (result != 0)
+		{
+			LeaveCriticalSection(&consumer->lock);
+			return result;
+		}
+	}
+	if (entry->receive_pending || entry->waiters != 0
+			|| entry->input.body_pending)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_BUSY;
+	}
+	if (connection != NULL
+			&& (InterlockedCompareExchange(
+					&connection->outstanding_operations, 0, 0) != 0
+				|| InterlockedCompareExchange(
+					&connection->active_results, 0, 0) != 0))
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_BUSY;
+	}
+	if (entry->lease.active)
+	{
+		result = ck_net_connection_registry_release(&entry->lease);
+		if (result != 0)
+		{
+			LeaveCriticalSection(&consumer->lock);
+			return result;
+		}
+	}
+	if (entry->cleanup_connection == NULL)
+	{
+		result = ck_net_connection_registry_retire(consumer->registry,
+				&entry->handle, &connection);
+		if (result != 0)
+		{
+			LeaveCriticalSection(&consumer->lock);
+			return result;
+		}
+		entry->cleanup_connection = connection;
+	}
+	result = ck_net_connection_destroy(entry->cleanup_connection);
+	if (result != 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return result;
+	}
+	free(entry->cleanup_connection);
+	entry->cleanup_connection = NULL;
+	entry->active = 0;
+	entry->receive_pending = 0;
+	entry->closing = 0;
+	entry->waiters = 0;
+	memset(&entry->handle, 0, sizeof(entry->handle));
+	memset(&entry->input, 0, sizeof(entry->input));
+	memset(&entry->lease, 0, sizeof(entry->lease));
+	(void)ResetEvent(entry->input_event);
+	LeaveCriticalSection(&consumer->lock);
+	return 0;
+}
+
+int ck_net_iocp_connection_consumer_discard_next(
+		ck_net_iocp_connection_consumer_t *consumer)
+{
+	ck_net_connection_consumer_item_t *item;
+	ck_net_connection_t *connection;
+	DWORD index;
+	int result;
+
+	if (consumer == NULL || !consumer->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&consumer->lock);
+	if (consumer->count == 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return 0;
+	}
+	item = &consumer->items[consumer->head];
+	if (item->cleanup_connection != NULL)
+	{
+		connection = item->cleanup_connection;
+	}
+	else if (item->lease.active)
+	{
+		connection = item->lease.connection;
+		result = ck_net_connection_close(connection);
+		if (result != 0)
+		{
+			LeaveCriticalSection(&consumer->lock);
+			return result;
+		}
+		result = ck_net_connection_registry_release(&item->lease);
+		if (result != 0)
+		{
+			LeaveCriticalSection(&consumer->lock);
+			return result;
+		}
+		connection = NULL;
+	}
+	else
+	{
+		connection = NULL;
+	}
+
+	if (item->cleanup_connection == NULL)
+	{
+		result = ck_net_connection_registry_retire(consumer->registry,
+				&item->handle, &connection);
+		if (result != 0)
+		{
+			LeaveCriticalSection(&consumer->lock);
+			return result;
+		}
+		item->cleanup_connection = connection;
+	}
+	result = ck_net_connection_destroy(item->cleanup_connection);
+	if (result != 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return result;
+	}
+	free(item->cleanup_connection);
+	memset(item, 0, sizeof(*item));
+	ck_net_consumer_remove_queue_head_locked(consumer);
+	LeaveCriticalSection(&consumer->lock);
+	return 1;
+}
+
+int ck_net_iocp_connection_consumer_destroy(
+		ck_net_iocp_connection_consumer_t *consumer)
+{
+	DWORD index;
+
+	if (consumer == NULL || !consumer->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&consumer->lock);
+	if (consumer->count != 0
+			|| InterlockedCompareExchange(&consumer->active_callbacks, 0, 0) != 0
+			|| InterlockedCompareExchange(&consumer->active_waiters, 0, 0) != 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_BUSY;
+	}
+	for (index = 0; index < consumer->capacity; index++)
+	{
+		if (consumer->entries[index].active
+				|| consumer->entries[index].waiters != 0)
+		{
+			LeaveCriticalSection(&consumer->lock);
+			return -ERROR_BUSY;
+		}
+	}
+	consumer->initialized = 0;
+	LeaveCriticalSection(&consumer->lock);
+
+	for (index = 0; index < consumer->capacity; index++)
+	{
+		(void)CloseHandle(consumer->entries[index].input_event);
+	}
+	(void)CloseHandle(consumer->queued_event);
+	free(consumer->items);
+	free(consumer->entries);
+	DeleteCriticalSection(&consumer->lock);
+	memset(consumer, 0, sizeof(*consumer));
+	return 0;
+}

@@ -4,10 +4,12 @@
 
 - Repository: `einekuhmachtmuh/Ckarta`
 - Branch: `UCRT64-dev`
-- 依根目錄 extensionless `WORKING_RULES` 指示，先讀 `docs/WORK_PROMPT.txt`、`DOCUMENT_MAP.md`、`WORK_STATE.md)，再檢查文件權責、JNI/runtime、IOCP、build、security 與 test 實作。
+- 依根目錄 extensionless `WORKING_RULES` 指示，先讀 `docs/WORK_PROMPT.txt`、`DOCUMENT_MAP.md`、`WORK_STATE.md`，再檢查文件權責、JNI/runtime、IOCP、build、security 與 test 實作。
 - 本分支的驗收平台是 Windows x64 / MSYS2 UCRT64 / OpenJDK 21。它目前仍是 JNI/software-completion smoke executable、transport-independent HTTP components，以及 standalone IPv4 Winsock/IOCP test slice；不是已完成的 production HTTP server。
-- 最新完整程式/build/test 驗證是 Windows UCRT64 Actions run [#1158](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668916781)，source/build/test revision `14d81d77ce6f3993a262a7a124ef7e35a24feb0d)。Environment verification、Debug Build and test、Release build、Clean、post-job cleanup 全部成功。
-- run 1158 之後，`README.md`、`docs/REFERENCE_SOURCES.md`、`docs/WORKING_TREE.md`、`docs/WORK_STATE.md` 及本報告的變更都只是文件更新，沒有再修改 source、build script 或 test code。應以 branch 當前 HEAD 核對最新文件。
+- 本報告更新時的 branch HEAD：`16bdfa1e5b67a4dbf6b0b318f84a470280af86b1`。這個 HEAD 包含 JNI completion identity 錯配 regression；其 exact-head Actions run [#1179](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670560279) 仍在 UCRT64 environment setup，尚未驗證。
+- OpenSSL 部署與 JNI teardown 基準 run [#1158](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668916781) 完整成功；live-owner stale-generation test 的 run [#1166](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52669633647) 完整成功；multi-connection peer-reset test 的 run [#1171](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670102589) 完整成功。
+- JNI identity-mismatch test commit `04ead47b52be68610be323c17cc6fc3d4f5ec18e` 的 run [#1173](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670372748) 已通過 Debug Build and test；Release build、Clean 與 post-job cleanup 在本報告更新時仍在執行。
+- run 1179 相對程式／測試 revision `04ead47b52be68610be323c17cc6fc3d4f5ec18e` 只有文件變更；故當前 exact HEAD 還需完成 run 1179。
 
 ## 2. 前次工作的覆核結果
 
@@ -30,7 +32,10 @@
 - Bootstrap-init 測試以無效的 `JAVA_HOME` 子目錄使 JVM bootstrap 失敗，再在 bootstrap thread join site 注入 `WAIT_FAILED`。測試確認 thread、runtime 與 completion queue 保留，並先等待真實 thread 結束再做測試清理。
 - Dispatch-worker 測試使 mock `AttachCurrentThread` 失敗，並在該 worker 的 join site 注入 `WAIT_FAILED`。test hook 複製 thread HANDLE，讓測試可等待實際 worker 結束；production failure path 仍保留 worker/runtime backing storage，不以測試清理方式改變產品策略。
 - fake JVM lifecycle model 分別驗證成功及部分失敗：部分失敗會停止 admission、啟動 executor shutdown、釋放一項 mock resource，但仍留下 active native publisher；Ckarta 必須保留 VM pointer、queue 與 singleton callback binding。另一個獨立 mock VM 驗證 `JNI_OK` 的清理路徑。測試不會在部分拆解的 mock VM 上重試 DestroyJavaVM。
-- 以上新增測試隨 run 1158 通過 Windows UCRT64 Debug Build and test。
+- Bootstrap-init join failure、dispatch-worker join failure 與 partial-JVM-teardown model 隨 run 1158 通過 Windows UCRT64。
+- Live-owner stale-generation regression 隨 run 1166 通過；run 1171 也在包含此測試的 revision 上完整成功。它在 completion dequeue 後、retire 前暫時推進 live owner generation，要求 `ERROR_INVALID_DATA`、清除 receive slot，並釋放 result。
+- Two-connection peer-reset regression 隨 run 1171 通過：兩個 accepted connections 都先持有 pending receive，兩端再分別 abortive-close；兩筆 IOCP completion 依各自 owner retire，outstanding operation 與 active connection count 歸零，兩個 owner 均能 destroy。
+- JNI smoke completion identity 錯配測試新增 owner-token、lifetime-token、request-id、cycle-id 四種錯配；每項都要求 poll 回傳 unmatched `-3`、request 維持 RUNNING、runtime 不進入 shutdown。該 code revision 的 run 1173 已過 Debug Build and test，Release/Clean 尚待完成。
 
 ## 4. TLS/OpenSSL 規格覆核與正式化
 
@@ -91,6 +96,8 @@ MSYS2 UCRT64 OpenSSL package metadata（本輪檢查版本 4.1.1-3）列出上�
 - `docs/REFERENCE_SOURCES.md`：核實 MSYS2 package 與 Microsoft DLL search/security 文件及網址。
 - `docs/DOCUMENT_MAP.md`：指定 TLS contract 與 OpenSSL build/deployment 的文件權責。
 - `README.md`、`docs/WORKING_TREE.md`：明確區分「TLS 是核心預設產品契約」與「TLS implementation 尚未完成」。
+- `docs/JNI_ABI.md`、`docs/REQUEST_HANDOFF.md`：記錄 JNI smoke completion identity tuple 的實際匹配規則，並區分 smoke validation 與 production network/Servlet lifecycle。
+- `docs/CONNECTION_OWNERSHIP.md`：記錄 stale-generation completion 的 error/retire/lifetime semantics，以及已通過的雙 connection peer-reset regression。
 - `docs/WORK_STATE.md`、`docs/WORK_LOG.md`、本報告：記錄缺漏、修正、測試與下一步。
 
 未新增 `build.h`，也未改變 `WORKING_RULES` 的文件權責架構。
@@ -101,7 +108,10 @@ MSYS2 UCRT64 OpenSSL package metadata（本輪檢查版本 4.1.1-3）列出上�
 - Run [#1151](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668444211) 已先驗證 JNI 新 fault-injection tests 與 OpenSSL conditional build helper。
 - Run [#1153](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668813970) 驗證 OpenSSL import probe、app-local staging 與 PE closure。
 - 最嚴格的完整驗證是 run [#1158](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668916781)，commit `14d81d77ce6f3993a262a7a124ef7e35a24feb0d`；所有 workflow steps 均成功。log 包含 DLL staging、PE resolution、System32-only load、JNI join failure diagnostics、`CKARTA_SMOKE_OK`、Debug `CKARTA_BUILD_OK` 及 Release `CKARTA_BUILD_OK`。
-- run 1158 之後的最終文件修正未更動任何 source/build/test 檔案。若需要完全依當前 branch HEAD 重新驗證文件變更，可檢查最新 Actions run；本輪 source/build/test evidence 的精確基準仍是 run 1158 的 commit。
+- Run [#1166](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52669633647) 完整成功，驗證 stale-generation completion regression。
+- Run [#1170](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670070555) 與 [#1171](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670102589) 完整成功；run 1171 的 revision 包含雙 connection peer reset、stale-generation test 及前述 JNI/OpenSSL changes。build script 的 Debug sequence 明確執行 `iocp-listener.exe`。
+- Run [#1173](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670372748) 已驗證 JNI completion identity mismatch cases 的 Debug Build and test；截至本報告更新，Release build、Clean 與 post-job cleanup 尚未完成。
+- 最新 branch HEAD `16bdfa1e5b67a4dbf6b0b318f84a470280af86b1` 的 run [#1179](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52670560279) 尚在 UCRT64 setup。不得把 exact-head workflow 標成通過，直到 run 1179 完成。
 
 ## 7. 明確尚未完成／不可宣稱的部分
 
@@ -117,10 +127,10 @@ MSYS2 UCRT64 OpenSSL package metadata（本輪檢查版本 4.1.1-3）列出上�
 
 依 `WORK_STATE.md` 的 gates 繼續，不要跳過依賴順序：
 
-1. 擴充 standalone connection-owner regression：repeated/multiple pending operations、更多 close-vs-success schedules、stale-generation rejection、multi-connection peer disconnect、exact-once retirement under concurrency。
-2. 將 request/owner/lifetime identity tokens 整合至 production network completion handling。
-3. 將 Winsock receive/output cursor 與既有 HTTP parser/input/body/response state machines 整合；加入 framing、pipelining、backpressure、status、connection-close 測試。
-4. 實作 production IOCP worker pool/sharding 與 global network drain，整合 process/JVM shutdown。
+1. 擴充 standalone connection-owner regression：repeated/multiple pending operations、更多 close-vs-success／concurrent close-submit schedules、exact-once retirement under concurrency。live-owner stale-generation rejection 與 two-connection peer-reset 已分別由 runs 1166、1171 驗證。
+2. 將 connection-owner receive result 與 HTTP parser/input state、body view、response output cursor 整合；加入 framing、pipelining、backpressure、response status 與 close behavior 測試。
+3. 實作 production IOCP worker pool/sharding 與 global network drain，整合 process/JVM shutdown。
+4. 將既有 `request_id`／`owner_token`／`lifetime_token`／`cycle_id` identity tuple 串接到 production HTTP-to-Servlet async lifecycle，明確規定 token issuance/reuse、owner pin 與 storage lifetime。JNI smoke path 已有 value-only completion tuple validation；不能把它等同 production routing。
 5. 按已決定的 OpenSSL shared-DLL contract 實作 TLS listener/handshake/data path、certificate/key loading、SNI/Host/client-certificate binding 與 TLS regression tests；預設配置必須啟用 TLS 且 fail closed。
 6. 完成 Servlet routing/security constraints，再進行 Servlet 6.1 TCK。
 7. 之後處理 fuzzing、sanitizer、clean-machine deployment 與 benchmark gates。

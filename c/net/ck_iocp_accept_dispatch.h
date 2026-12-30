@@ -66,7 +66,9 @@ int ck_net_iocp_accept_dispatch_init(
 int ck_net_iocp_accept_dispatch_start(
 		ck_net_iocp_accept_dispatch_t *dispatch);
 
-/* Routes ACCEPT completions for this listener and forwards other kinds. */
+/* Routes this listener's ACCEPT completions; forwards other kinds and foreign
+ * listener completions to fallback. A shared IOCP with multiple listeners
+ * must provide a router fallback for correct owner dispatch. */
 int ck_net_iocp_accept_dispatch_completion(
 		void *context, const ck_net_iocp_completion_t *completion);
 

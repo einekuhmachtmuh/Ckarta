@@ -448,6 +448,27 @@ int ck_net_iocp_accept_dispatch_completion(
 		{
 			return dispatch->fallback(dispatch->fallback_context, completion);
 		}
+		/*
+		 * A shared IOCP with multiple listeners must supply a fallback router.
+		 * Without one, retire this valid operation through its recorded owner
+		 * so the foreign OVERLAPPED/socket is not abandoned.
+		 */
+		if (operation->listener == NULL
+				|| operation->listener->runtime != dispatch->runtime)
+		{
+			return -ERROR_INVALID_DATA;
+		}
+		{
+			SOCKET orphan_socket = INVALID_SOCKET;
+			(void)ck_net_accept_retire(operation, ERROR_INVALID_DATA,
+					&orphan_socket);
+			if (orphan_socket != INVALID_SOCKET)
+			{
+				(void)ck_net_accept_dispatch_close_socket(
+						dispatch, &orphan_socket);
+			}
+			ck_net_accept_dispatch_fail(dispatch, ERROR_INVALID_DATA);
+		}
 		return -ERROR_INVALID_DATA;
 	}
 	return ck_net_accept_dispatch_accept_completion(dispatch, completion);
@@ -609,7 +630,8 @@ int ck_net_iocp_accept_dispatch_destroy(
 		return -ERROR_BUSY;
 	}
 	EnterCriticalSection(&dispatch->lock);
-	busy = dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING
+	busy = dispatch->state == CK_NET_ACCEPT_DISPATCH_READY
+			|| dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING
 			|| dispatch->accept_pending || dispatch->cleanup_in_progress
 			|| dispatch->cleanup_kind != CK_NET_ACCEPT_CLEANUP_NONE
 			|| InterlockedCompareExchange(

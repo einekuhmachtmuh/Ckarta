@@ -95,14 +95,13 @@ GitHub Actions run 1076 (ID `52661807794`) passed the peer-reset regression. Run
 
 ## 9. Next gates
 
-1. Expand standalone connection-owner tests for repeated/multiple pending operations, more close-vs-success schedules and exact-once retirement under concurrency. Live-owner stale-generation rejection and two simultaneous peer-reset connections are now verified (runs 1166 and 1171); broader concurrent close/submit and network-drain coverage remains open.
+1. Expand standalone connection-owner tests for repeated/multiple pending operations, more close-vs-success schedules and exact-once retirement under concurrency. Live-owner stale-generation rejection and two simultaneous peer-reset connections are verified by runs 1166 and 1171; broader concurrent close/submit and network-drain coverage remains open.
 2. Integrate the connection-owner receive result with HTTP parser/input state and the response output cursor; preserve connection-generation validation before publishing byte spans.
 3. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
 4. Carry the existing request identity tuple (`request_id`, `owner_token`, `lifetime_token`, `cycle_id`) through the production HTTP-to-Servlet async path, with explicit token issuance/reuse and owner pin/lifetime rules. The JNI smoke path already publishes and matches this tuple; it is not yet connected to a production network request/Servlet lifecycle registry.
-4. Integrate completed Winsock receive spans with HTTP parser/input state and response output cursors; test framing, pipelining, backpressure, response status and close behavior.
-5. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
 5. Implement the TLS listener/handshake/data path using the selected OpenSSL shared DLLs, default-on configuration, certificate/key loading, SNI/Host/client-certificate binding and TLS regression suite. The debug import probe verifies app-local DLL deployment; no production TLS engine is implemented.
-6. Implement Servlet routing/security constraints and run the Servlet 6.1 TCK. Fuzzing, sanitizer profile, clean-machine deployment and reproducible Windows benchmarks remain separate verification gates.
+6. Implement Servlet routing/security constraints and run the Servlet 6.1 TCK.
+7. Add fuzzing, sanitizer profile, clean-machine deployment and reproducible Windows benchmarks as separate verification gates.
 
 ## 10. HTTP/1.1 parser hardening — core verified; integration follow-ups pending
 

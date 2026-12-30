@@ -146,7 +146,7 @@ int ck_net_iocp_connection_consumer_publish(
 	 * invoking this callback. Acquiring now pins the published connection even
 	 * if shutdown closes admission before the queue is consumed.
 	 */
-	result = ck_net_connection_registry_acquire(consumer->registry, handle,
+	result = ck_net_connection_registry_acquire_admitted(consumer->registry, handle,
 			&lease);
 	if (result != 0)
 	{

@@ -255,7 +255,8 @@ if [[ "$MODE" == "debug" ]]; then
   compile_test completion-queue tests/completion/ck_completion_queue_test.c \
     c/completion/ck_completion_queue.c
   compile_test iocp-worker tests/net/ck_iocp_worker_test.c \
-    c/net/ck_iocp_listener.c c/net/ck_iocp_worker.c
+    c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
+    c/net/ck_iocp_worker.c
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_http_input.c c/net/ck_iocp_http_output.c \

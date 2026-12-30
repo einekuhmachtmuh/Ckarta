@@ -26,6 +26,8 @@ HTTP framing、Content-Length、Transfer-Encoding、chunked encoding、重複或
 
 Servlet externally observable semantics 以 Jakarta Servlet 6.1 specification/API 為準。Tomcat 只作 implementation reference；Nginx 只作 native networking/buffering/event architecture reference。
 
+security-constraint 合併、url-pattern 最佳匹配、@ServletSecurity 與 web.xml 混合配置、http-method/http-method-omission、uncovered HTTP methods 與 deny-uncovered-http-methods 必須直接依 Servlet 6.1 規範實作與測試。C parser 和 JNI bridge 不得建立另一套近似 Servlet authorization semantics；Tomcat 只能作 cross-check。
+
 涉及 `ServletInputStream`、`ReadListener`、async dispatch、EOF、non-blocking read readiness、callback sequencing、request lifecycle 或 cancellation 時，修改前必須直接核對對應版本 Servlet specification/API，不得只依 Tomcat source 或記憶推定。
 
 ### 6.3 Java
@@ -37,6 +39,8 @@ Java style convention 僅規範可讀性與一致性，不得用 style conventio
 ### 6.4 JNI
 
 JNI 語意以對應 JDK/JNI Specification 為準。任何 `JNIEnv*`、reference、exception、thread attachment、direct buffer、native method registration、callback 或 invocation 行為，都必須依該版本規格確認。
+
+Java-origin numeric values must be range-checked before casts or pointer arithmetic; raw native addresses must not cross the Java ABI as jlong. Local-reference scope and exception handling follow the selected JDK's JNI specification.
 
 ## 7. C 語言與編譯器基線
 

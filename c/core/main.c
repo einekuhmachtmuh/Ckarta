@@ -55,6 +55,20 @@ static int parse_arguments(int argc, char **argv,
 	return 0;
 }
 
+static void cleanup_runtime_if_safe(ck_runtime_t *runtime,
+	ck_config_t *config)
+{
+	ck_runtime_destroy(runtime);
+	/*
+	 * config.class_path is borrowed by the bootstrap/runtime path. Keep the
+	 * config allocation alive whenever the runtime itself remains pinned.
+	 */
+	if (!runtime->sync_initialized)
+	{
+		ck_config_destroy(config);
+	}
+}
+
 static int apply_class_path(void *data, size_t argc,
 	const char *const *argv, size_t line, char *error, size_t error_size)
 {
@@ -192,11 +206,7 @@ int main(int argc, char **argv)
 				(void)check_result("INIT_SHUTDOWN", shutdown_result);
 			}
 		}
-		if (!runtime.bootstrap_thread_started)
-		{
-			ck_runtime_destroy(&runtime);
-			ck_config_destroy(&config);
-		}
+		cleanup_runtime_if_safe(&runtime, &config);
 		/*
 		 * runtime/config/request storage has static duration. If bootstrap
 		 * could not be joined, keep the borrowed class path and all state
@@ -208,8 +218,7 @@ int main(int argc, char **argv)
 	if (check_result("DISPATCH_SUBMIT", result) != 0)
 	{
 		(void)ck_runtime_shutdown(&runtime);
-		ck_runtime_destroy(&runtime);
-		ck_config_destroy(&config);
+		cleanup_runtime_if_safe(&runtime, &config);
 		return EXIT_FAILURE;
 	}
 
@@ -241,8 +250,7 @@ int main(int argc, char **argv)
 	if (check_result("DISPATCH", result) != 0)
 	{
 		(void)ck_runtime_shutdown(&runtime);
-		ck_runtime_destroy(&runtime);
-		ck_config_destroy(&config);
+		cleanup_runtime_if_safe(&runtime, &config);
 		return EXIT_FAILURE;
 	}
 
@@ -261,8 +269,7 @@ int main(int argc, char **argv)
 		return EXIT_FAILURE;
 	}
 
-	ck_runtime_destroy(&runtime);
-	ck_config_destroy(&config);
+	cleanup_runtime_if_safe(&runtime, &config);
 	printf("CKARTA_SMOKE_OK\n");
 	return EXIT_SUCCESS;
 }

@@ -215,9 +215,11 @@ public final class CkartaServletAsyncContextTest
 	private static final class CloseAwareBodySource
 			implements CkartaServletInputStream.BodySource
 	{
-		private final AtomicInteger activeReads = new AtomicInteger();
+		private final Object lifecycleLock = new Object();
 		private final AtomicInteger closeCalls = new AtomicInteger();
 		private final AtomicBoolean released = new AtomicBoolean();
+		private int activeReads;
+		private boolean closeRequested;
 		private final CountDownLatch readEntered = new CountDownLatch(1);
 		private final CountDownLatch cancelRequested = new CountDownLatch(1);
 		private final CountDownLatch cancelObserved = new CountDownLatch(1);
@@ -227,7 +229,14 @@ public final class CkartaServletAsyncContextTest
 		@Override
 		public int read(ByteBuffer destination, boolean blocking) throws IOException
 		{
-			activeReads.incrementAndGet();
+			synchronized (lifecycleLock)
+			{
+				if (closeRequested || released.get())
+				{
+					throw new IOException("body source is closed");
+				}
+				activeReads++;
+			}
 			readEntered.countDown();
 			try
 			{
@@ -249,9 +258,13 @@ public final class CkartaServletAsyncContextTest
 			}
 			finally
 			{
-				if (activeReads.decrementAndGet() == 0)
+				synchronized (lifecycleLock)
 				{
-					readExited.countDown();
+					activeReads--;
+					if (activeReads == 0)
+					{
+						readExited.countDown();
+					}
 				}
 			}
 		}
@@ -282,8 +295,14 @@ public final class CkartaServletAsyncContextTest
 		public void close() throws IOException
 		{
 			closeCalls.incrementAndGet();
-			cancelRequested.countDown();
-			if (activeReads.get() != 0)
+			boolean waitForRead;
+			synchronized (lifecycleLock)
+			{
+				closeRequested = true;
+				cancelRequested.countDown();
+				waitForRead = activeReads != 0;
+			}
+			if (waitForRead)
 			{
 				try
 				{
@@ -298,7 +317,14 @@ public final class CkartaServletAsyncContextTest
 					throw new IOException("close interrupted", error);
 				}
 			}
-			released.set(true);
+			synchronized (lifecycleLock)
+			{
+				if (activeReads != 0)
+				{
+					throw new IOException("source read remained active after close");
+				}
+				released.set(true);
+			}
 		}
 	}
 

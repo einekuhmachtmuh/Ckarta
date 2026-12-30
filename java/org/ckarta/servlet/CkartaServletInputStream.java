@@ -33,10 +33,10 @@ public final class CkartaServletInputStream extends ServletInputStream
 		/*
 		 * All BodySource methods may race with close(). Implementations must
 		 * synchronize their own storage lifetime: close atomically rejects new
-		 * operations, signals cancellation to blocking reads, waits for active
-		 * read/interest-registration calls to return, and only then releases
-		 * backing storage. A stream-level closed check is not a substitute for
-		 * this source-side check/use boundary.
+		 * operations, signals cancellation to blocking reads, waits for every
+		 * in-flight source method (including readiness/interest queries) to
+		 * return, and only then releases backing storage. A stream-level closed
+		 * check is not a substitute for this source-side check/use boundary.
 		 */
 		int read(ByteBuffer destination, boolean blocking) throws IOException;
 
@@ -58,8 +58,9 @@ public final class CkartaServletInputStream extends ServletInputStream
 		void setErrorInterest(Consumer<Throwable> onError);
 
 		/*
-		 * Must be safe concurrently with read/readiness/error registration.
-		 * It must not free storage referenced by an in-flight source call.
+		 * Must be safe concurrently with every source method. It rejects new
+		 * operations, cancels blocking reads, waits for in-flight calls to
+		 * leave, and only then releases storage.
 		 */
 		@Override
 		void close() throws IOException;

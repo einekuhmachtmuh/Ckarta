@@ -75,7 +75,7 @@ The standalone Java tests now exercise callback lock availability, serialized ca
 The stream's closed flag prevents new application reads after close begins, but that check alone cannot synchronize a read that already passed the check with source reclamation. BodySource is therefore responsible for the final storage-lifetime boundary:
 
 - Every BodySource method that can touch source state (read, readiness/error-interest registration, isReady and isFinished) must be safe when called concurrently with close.
-- close atomically prevents new source operations, signals cancellation to any blocking read, and waits for all in-flight read/interest-registration calls to leave before releasing storage referenced by those calls.
+- close atomically prevents new source operations, signals cancellation to any blocking read, and waits for all in-flight source method calls (read, readiness query and interest registration) to leave before releasing storage referenced by those calls.
 - Cancellation and reclamation are separate events. A close request may wake a blocking read, but it must not release the read's backing memory until that read has returned.
 - Source callbacks must not be invoked while holding a source lock. A readiness/error registration may notify synchronously, so it must obey the same lock/callback boundary.
 - The stream calls BodySource.close at most once. A source implementation must still enforce its own atomic check/use and in-flight-call lifetime rules; the stream's close flag is not a substitute.

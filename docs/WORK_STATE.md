@@ -19,7 +19,7 @@
 - Windows JDK JNI include path 使用 `include` + `include/win32`；不得使用 `include/linux`。
 - Windows Actions workflow 使用 Windows 2022、MSYS2 UCRT64、Windows JDK 21，僅觸發 UCRT64-dev。
 - Build target 是 JNI/software-completion smoke + transport-independent HTTP core，不是完整 Web server。
-- `scripts/build.sh` 已有條件式 OpenSSL PE import 檢查與 app-local DLL staging：當 executable 匯入 OpenSSL 時，複製 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 至其旁；若選入 `c/tls/*.c` 卻未匯入兩者則 build fail。因目前沒有 TLS source，該 staging 分支尚未在 CI 實際觸發。
+- `scripts/build.sh` 已有條件式 OpenSSL PE import 檢查與 app-local DLL staging：當 executable 匯入 OpenSSL 時，複製 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 至其旁；若選入 `c/tls/*.c` 卻未匯入 `libssl-4-x64.dll` 則 build fail；兩個 DLL 仍會一併部署。因目前沒有 TLS source，該 staging 分支尚未在 CI 實際觸發。
 - Windows UCRT64 workflow 安裝 `mingw-w64-ucrt-x86_64-openssl`；目前 no-TLS smoke build 不會因此宣稱使用 OpenSSL。
 - Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags。Debug/release PE audit 均驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）；run 1059/1061/1076/1077/1078 通過。Release 另有 isolated-PATH PowerShell runtime probe。
 
@@ -143,7 +143,7 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 ## 13. TLS product contract and follow-up implementation
 
 - Product contract: TLS is a core C data-plane component and the default configuration must enable a TLS listener. A missing/invalid default certificate configuration must not silently downgrade to plaintext; any plaintext listener must be a separately explicit endpoint.
-- OpenSSL is selected through the UCRT64 external shared DLLs, not static linkage. The current package file names are `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`; the build stages both beside each executable when its PE imports OpenSSL. The build script requires both imports for any selected `c/tls/*.c` source and recursively audits the application-local DLL dependency closure.
+- OpenSSL is selected through the UCRT64 external shared DLLs, not static linkage. The current package file names are `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`; the build stages both beside each executable when its PE imports either OpenSSL DLL, or when a selected TLS source requires `libssl`. The build script requires both imports for any selected `c/tls/*.c` source and recursively audits the application-local DLL dependency closure.
 - This branch still contains no TLS implementation, production listener, TLS handshake, certificate lifecycle, SNI/Host binding or TLS-to-HTTP stream integration. OpenSSL DLL staging is a build rule, not evidence of functional TLS.
 - The repository has no `build.h`. Runtime DLL copying belongs to the canonical build implementation `scripts/build.sh`, not a C header; `docs/BUILD_SYSTEM.md` owns the exact behavior.
 - Additional JNI test coverage now injects failures at the separate bootstrap-init and dispatch-worker wait sites. The partial teardown mock records stopped admission, started executor shutdown, one released internal resource and a still-active native publisher after `JNI_ERR`; that runtime and callback binding remain pinned. A separate mock VM validates the successful `JNI_OK` path. This remains a deterministic model and cannot reproduce internal HotSpot teardown races.

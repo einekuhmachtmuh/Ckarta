@@ -1,5 +1,6 @@
 #include "../../c/net/ck_iocp_connection.h"
 #include "../../c/net/ck_iocp_http_input.h"
+#include "../../c/net/ck_iocp_http_output.h"
 
 #include <assert.h>
 #include <limits.h>
@@ -406,6 +407,102 @@ static void test_http_input_bridge(ck_net_runtime_t *runtime,
 	close_client(&client_socket);
 }
 
+static void test_http_output_bridge(ck_net_runtime_t *runtime,
+	ck_net_listener_t *listener, const SOCKADDR_IN *local_address)
+{
+	static const unsigned char body[] = "hello";
+	static const unsigned char expected[] =
+			"HTTP/1.1 201 \r\n"
+			"Content-Length: 5\r\n"
+			"Connection: close\r\n"
+			"\r\n"
+			"hello";
+	ck_http_response_t response;
+	ck_net_http_output_t output;
+	ck_net_connection_t connection;
+	ck_net_iocp_completion_t completion;
+	ck_net_operation_kind_t kind;
+	ck_net_io_result_t io_result;
+	SOCKET client_socket;
+	SOCKET accepted_socket = INVALID_SOCKET;
+	SOCKET unclosed_accept_socket = INVALID_SOCKET;
+	unsigned char received[sizeof(expected) - 1U];
+	DWORD receive_timeout = 5000U;
+	size_t total_received = 0;
+	int received_count;
+	int submission;
+	int retired;
+
+	memset(&connection, 0, sizeof(connection));
+	assert(ck_net_listener_post_accept(listener, &unclosed_accept_socket) == 0);
+	assert(unclosed_accept_socket == INVALID_SOCKET);
+	client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, WSA_FLAG_OVERLAPPED);
+	assert(client_socket != INVALID_SOCKET);
+	assert(setsockopt(client_socket, SOL_SOCKET, SO_RCVTIMEO,
+			(const char *)&receive_timeout, (int)sizeof(receive_timeout)) == 0);
+	assert(connect(client_socket, (const SOCKADDR *)local_address,
+			(int)sizeof(*local_address)) == 0);
+	wait_for_accept(runtime, listener, &accepted_socket);
+	assert(ck_net_connection_init(runtime, &connection, accepted_socket) == 0);
+	accepted_socket = INVALID_SOCKET;
+
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_status(&response, 201U) == 0);
+	assert(ck_http_response_set_content_length(&response, sizeof(body) - 1U) == 0);
+	assert(ck_http_response_set_connection_close(&response, 1) == 0);
+	assert(ck_http_response_write_body(&response, body, sizeof(body) - 1U) == 0);
+	assert(ck_http_response_finish(&response) == 0);
+
+	ck_net_http_output_init(&output);
+	assert(ck_net_http_output_prepare(&output, &response) == 0);
+	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_PREPARED);
+	assert(ck_net_http_output_length(&output) == sizeof(expected) - 1U);
+	assert(memcmp(ck_net_http_output_bytes(&output), expected,
+			sizeof(expected) - 1U) == 0);
+	assert(ck_net_http_output_close_after_send(&output));
+	submission = ck_net_http_output_submit(&output, &connection);
+	assert(submission == CK_NET_SUBMISSION_PENDING
+			|| submission == CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY);
+	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_SUBMITTED);
+	assert(ck_net_http_output_submit(&output, &connection)
+			== -ERROR_INVALID_PARAMETER);
+
+	while (total_received < sizeof(expected) - 1U)
+	{
+		received_count = recv(client_socket,
+				(char *)received + total_received,
+				(int)(sizeof(expected) - 1U - total_received), 0);
+		assert(received_count > 0);
+		total_received += (size_t)received_count;
+	}
+	assert(memcmp(received, expected, sizeof(expected) - 1U) == 0);
+
+	do
+	{
+		assert(ck_net_iocp_wait(runtime, 5000, &completion) == 1);
+		assert(completion.completion_key == (ULONG_PTR)runtime);
+		assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+		assert(kind == CK_NET_OPERATION_SEND);
+		retired = ck_net_connection_retire(&completion, &io_result);
+		assert(retired == 0 || retired == 1);
+		if (retired == 0)
+		{
+			continue;
+		}
+		assert(io_result.kind == CK_NET_OPERATION_SEND);
+		assert(ck_net_http_output_accept_result(&output, &io_result) == 0);
+		assert(io_result.operation == NULL);
+	} while (retired == 0);
+
+	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_SENT);
+	assert(ck_net_http_output_error(&output) == ERROR_SUCCESS);
+	assert(ck_net_http_output_close_after_send(&output));
+	assert(ck_net_connection_close(&connection) == 0);
+	assert(ck_net_connection_destroy(&connection) == 0);
+	close_client(&client_socket);
+}
+
 int main(void)
 {
 	ck_net_runtime_t runtime;
@@ -749,6 +846,7 @@ int main(void)
 	/* Race both submit directions against duplicate concurrent closes. */
 	test_connection_close_submit_race(&runtime, &listener, &local_address);
 	test_http_input_bridge(&runtime, &listener, &local_address);
+	test_http_output_bridge(&runtime, &listener, &local_address);
 
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
 	cancel_client = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,

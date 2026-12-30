@@ -162,9 +162,11 @@ PRODUCT_SOURCES=(
   c/net/ck_iocp_listener.c
   c/net/ck_iocp_connection.c
   c/net/ck_iocp_http_input.c
+  c/net/ck_iocp_http_output.c
   c/http/ck_http_parser.c
   c/http/ck_http_chunked.c
   c/http/ck_http_input.c
+  c/output/ck_http_response.c
 )
 PRODUCT_HAS_TLS=0
 for source in "${PRODUCT_SOURCES[@]}"; do
@@ -253,7 +255,8 @@ if [[ "$MODE" == "debug" ]]; then
     c/completion/ck_completion_queue.c
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
-    c/net/ck_iocp_http_input.c c/http/ck_http_input.c \
+    c/net/ck_iocp_http_input.c c/net/ck_iocp_http_output.c \
+    c/http/ck_http_input.c c/output/ck_http_response.c \
     c/http/ck_http_parser.c c/http/ck_http_chunked.c
   compile_test http-parser tests/http/ck_http_parser_test.c c/http/ck_http_parser.c
   compile_test http-chunked tests/http/ck_http_chunked_test.c c/http/ck_http_chunked.c

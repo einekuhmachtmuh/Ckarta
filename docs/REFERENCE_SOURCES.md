@@ -270,7 +270,13 @@ https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
 Microsoft, *closesocket function (winsock.h)*:
 https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-closesocket
 
-Use these official contracts to distinguish a successful zero-byte stream receive (graceful peer shutdown), WSAECONNRESET (remote abortive reset), and WSA_OPERATION_ABORTED (an overlapped operation canceled by socket closure). The connection-owner result separately identifies whether Ckarta's local owner successfully closed its socket; raw completion status must be preserved.
+Microsoft, *GetQueuedCompletionStatus function (ioapiset.h):*
+https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
+
+Microsoft, *System Error Codes (0-499)*, `ERROR_NETNAME_DELETED` (64):
+https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-
+
+Use these official contracts to distinguish Winsock's remote-reset semantic (`WSAECONNRESET`), the Win32 status returned by `GetQueuedCompletionStatus` for a failed I/O completion, and local closesocket cancellation. The current runner observed `ERROR_NETNAME_DELETED` (64) for the abortive peer-reset loopback; Microsoft's system error table identifies that value as 'The specified network name is no longer available.' (原文：指定的網路名稱已無法使用。) This is an observed IOCP status for this scenario, not a universal mapping from `WSAECONNRESET`. The connection-owner result separately records whether Ckarta's local owner successfully closed its socket; raw completion status must be preserved.
 
 ### Windows sanitizer toolchain limitation
 

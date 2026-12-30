@@ -68,7 +68,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Standalone IOCP HTTP ingress/egress adapters 已有 loopback tests，但 production listener/worker dispatch、HTTP response status mapping、response facade integration 與 close/drain policy 仍 pending。
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
 - PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；current static PE audit scope is the Ckarta executable closure plus debug-only direct OpenSSL probe resolution, with no JDK JVM or OpenSSL internal closure traversal. DllCharacteristics mitigation checks remain enabled.
-- End-to-end JNI saturation/rejection test that verifies the C request reaches `FAILED` with RESOURCE/503 remains pending; the current deterministic saturation test exercises the Java result without loading the native publisher.
+- Added a native/JVM executor-saturation integration test: a test-only Java helper deterministically blocks the executor worker and fills its queue; a native JNI dispatch then asserts `ck_request_t` reaches `FAILED` with RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 and that no completion record is published. The new test is wired into `make test`; exact-commit Windows UCRT64 CI verification is pending until the workflow for this source commit completes.
 - Fuzz/sanitizer、reproducible Windows benchmarks。
 
 ## 7. Verification status

@@ -20,7 +20,7 @@ BEFORE RESEARCH OR EDITING
 1. Define the requested scope, non-goals, affected boundaries, acceptance criteria, and required verification.
 2. Search the canonical owner for the same topic, source path, symbol, caller, field, state, format, decision, or test before creating analysis.
 3. Reuse verified work when the source revision and scope match. Record only new evidence, changed baselines, uncovered callers, contradictions, or verification results.
-4. Identify the normative authority: applicable specification/standard, official API, Ckarta canonical contract, pinned reference implementation, academic evidence, or observed implementation. Do not treat these evidence classes as interchangeable.
+4. Identify the normative authority: applicable specification/standard, official API, Ckarta canonical contract, pinned reference implementation, academic evidence, or observed implementation. Do not treat these evidence classes as interchangeable. For all external citations and premise audits, follow the mandatory source-selection, peer-review, URL/metadata, exact-quotation/translation, and cross-verification rules in docs/rules/EVIDENCE_AND_VERIFICATION.md.
 5. Trace the relevant end-to-end path, including callers, indirect calls, callbacks, ownership, lifetime, error/cancellation, shutdown, persistence, and tests. If coverage is incomplete, state the unchecked boundaries.
 6. Before editing a file, fetch its current contents and version/SHA. Check related files and current branch state. Reconcile concurrent changes; never overwrite from a stale snapshot.
 

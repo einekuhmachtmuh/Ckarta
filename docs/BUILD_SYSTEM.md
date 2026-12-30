@@ -112,6 +112,7 @@ Native tests：
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
 - JNI completion runtime lifecycle：closed-queue callbacks remain bound through rollback; successful DestroyJavaVM unbinds, failed DestroyJavaVM preserves the callback binding and queue.
+- JNI executor-rejection integration：a native test executable starts the real Windows JVM, a test-only Java helper blocks the executor worker and fills its bounded queue, then a native JNI dispatch verifies the request reaches `FAILED` with RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 and no completion record; the helper is released before orderly runtime shutdown.
 - Winsock IOCP listener/connection plus HTTP ingress/egress loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；ingress 測 Content-Length body 跨 receive、fragmented header、pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF；egress 測 finished response header/body wire bytes、copied WSASend submission、final SEND result release、Interlocked state transition、duplicate submit rejection 與 close-after-send intent。Egress loopback 未強迫 partial-send/backpressure。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
@@ -122,8 +123,9 @@ Java tests：
 - `CkartaServletRequestAsyncTest`
 - `NativeRequestTest`（metadata layout、range validation、buffer views）。
 - `CkartaRuntimeTest`（executor saturation rejection and partial `start()` initialization rollback through stop/await termination）。
+- `CkartaRuntimeTestSupport`（test-only executor saturation/release controls used by the native JNI integration harness）。
 
-最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
+最後執行 JNI executor-rejection integration executable，以 Windows JDK 21 啟動 JVM、確定性填滿 Java executor，透過 native JNI worker 提交 request 並檢查 FAILED/RESOURCE/503 與零 completion publication；接著執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
 
 這是 script 設定的 test inventory。GitHub Actions run 980（commit `1ba415f0e34b208f5f877f25902ae8dda5093d54`）已在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成 environment verification、debug build/tests、release build、clean generated build，全部成功。該 run 的 debug/release PE import audit 均輸出 `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`；debug 與 release 均輸出 `CKARTA_BUILD_OK`。此 run 包含修正後的 cancellation assertion。
 

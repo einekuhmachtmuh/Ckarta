@@ -48,7 +48,7 @@ The build also compiles the Java product source set against Jakarta Servlet API 
 
 ## Tests
 
-Debug build includes config/error/request lifecycle and races, completion queue concurrency/backpressure/close, HTTP parser/chunked/input/body/response tests, and Java AsyncContext/Servlet async semantic tests.
+Debug build includes config/error/request lifecycle and races, completion queue concurrency/backpressure/close, HTTP parser/chunked/input/body/response tests, and Java AsyncContext/Servlet async semantic tests. A dedicated native/JVM integration test saturates the real Java executor, submits a native request through the JNI worker, asserts FAILED/RESOURCE/RESOURCE_EXHAUSTED/503 and verifies that rejection publishes no completion record; it releases the test task and shuts down the JVM before reporting success.
 
 ## Explicitly not implemented
 

@@ -638,3 +638,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Debug log contains `CKARTA_JAVA_PARTIAL_START_ROLLBACK_OK` and `CKARTA_JNI_CALLBACK_BINDING_RETIREMENT_OK`; Servlet async API/request, native request, runtime lifecycle and smoke markers also passed. Debug/Release PE mitigation and import-closure audits passed.
 - The Java regression injects an exception from the readiness publication after executor creation and verifies stop/await termination. Native regression verifies closed-queue callback behavior, unbind after JNI_OK, and binding retention after JNI_ERR.
 - The separate end-to-end native-submission saturation-to-FAILED/RESOURCE/503 regression remains pending. No local MSYS2 UCRT64 execution of this commit is claimed.
+
+## 2026-12-30 — Add native JNI executor-rejection integration coverage (RT-2)
+
+- Added a dedicated native integration executable that starts the actual Windows JVM through `ck_runtime_init()`, invokes a test-only Java helper to block the executor's sole worker and fill its bounded queue, and submits a native `ck_request_t` through `ck_runtime_dispatch_async_smoke()`.
+- The integration assertions cover the complete rejection path: JNI returns the Java rejection status, the native worker transitions the request to `CK_REQUEST_FAILED`, and the stored error must be RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 with the client-visible flag, expected phase and request identity. The native completion queue must remain empty. The test releases the blocked task before Java/JVM shutdown.
+- Added the test-only Java saturation helper, compiled it into the existing Java test class directory, and wired the native integration executable into `scripts/build.sh` / `make test`. Updated JNI ABI, function-flow, build-system, and work-state documentation. Citation and premise-review requirements are also being integrated into the canonical evidence policy.
+- Verification at commit preparation: source read-back and guarded edit assertions only. Exact-commit Windows UCRT64 Actions and user-side MSYS2 verification are pending; no local Windows/UCRT64 execution is claimed.

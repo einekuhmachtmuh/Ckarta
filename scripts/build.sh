@@ -244,6 +244,9 @@ if [[ "$MODE" == "debug" ]]; then
   compile_test jni-completion-status tests/jni/ck_runtime_completion_test.c \
     c/jni/ck_jni_runtime.c c/jni/ck_request.c c/completion/ck_completion_queue.c \
     c/error/ck_error.c c/http/ck_http_parser.c
+  compile_test jni-rejection-integration tests/jni/ck_runtime_rejection_integration_test.c \
+    c/jni/ck_jni_runtime.c c/jni/ck_request.c c/completion/ck_completion_queue.c \
+    c/error/ck_error.c c/http/ck_http_parser.c
   compile_test request-lifecycle tests/request_lifecycle_test.c \
     c/jni/ck_request.c c/error/ck_error.c c/http/ck_http_parser.c
   compile_test request-error-race tests/error/request_error_race_test.c \
@@ -275,7 +278,8 @@ if [[ "$MODE" == "debug" ]]; then
     "$ROOT/tests/java/CkartaServletAsyncContextTest.java" \
     "$ROOT/tests/java/CkartaServletRequestAsyncTest.java" \
     "$ROOT/tests/java/NativeRequestTest.java" \
-    "$ROOT/tests/java/CkartaRuntimeTest.java"; do
+    "$ROOT/tests/java/CkartaRuntimeTest.java" \
+    "$ROOT/tests/java/CkartaRuntimeTestSupport.java"; do
     [[ -f "$source" ]] || fail "missing Java test source: $source"
     JAVA_TEST_SOURCES_WIN+=("$(cygpath -aw "$source")")
   done
@@ -303,6 +307,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/http-response.exe"
 
   JAVA_TEST_CP_WIN="$JAVA_TEST_DIR_WIN;$CLASS_DIR_WIN;$SERVLET_API_WIN"
+  MSYS2_ARG_CONV_EXCL='*' "$TEST_DIR/jni-rejection-integration.exe" "$JAVA_TEST_CP_WIN"
   MSYS2_ARG_CONV_EXCL='*' "$JAVA" -ea -cp "$JAVA_TEST_CP_WIN" \
     org.ckarta.servlet.CkartaAsyncContextTest
   MSYS2_ARG_CONV_EXCL='*' "$JAVA" -ea -cp "$JAVA_TEST_CP_WIN" \

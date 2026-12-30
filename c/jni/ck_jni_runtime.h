@@ -59,6 +59,15 @@ int ck_runtime_shutdown(ck_runtime_t *runtime);
 void ck_runtime_destroy(ck_runtime_t *runtime);
 
 #ifdef CKARTA_TEST_BUILD
+enum ck_runtime_test_wait_site
+{
+	CK_RUNTIME_TEST_WAIT_BOOTSTRAP_INIT = 1,
+	CK_RUNTIME_TEST_WAIT_DISPATCH_WORKER = 2,
+	CK_RUNTIME_TEST_WAIT_SHUTDOWN = 3
+};
+
+void ck_runtime_test_fail_next_wait(enum ck_runtime_test_wait_site site,
+		DWORD error);
 jint ck_runtime_test_destroy_jvm(ck_runtime_t *runtime);
 int ck_runtime_test_bind_completion_queue(ck_completion_queue_t *queue);
 void ck_runtime_test_unbind_completion_queue(ck_completion_queue_t *queue);

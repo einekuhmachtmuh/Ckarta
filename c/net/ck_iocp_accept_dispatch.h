@@ -1,0 +1,95 @@
+#ifndef CKARTA_NET_IOCP_ACCEPT_DISPATCH_H
+#define CKARTA_NET_IOCP_ACCEPT_DISPATCH_H
+
+#include "ck_iocp_worker.h"
+#include "ck_iocp_connection_registry.h"
+
+typedef int (*ck_net_accept_publish_fn)(
+		void *context, const ck_net_connection_handle_t *handle);
+
+typedef enum ck_net_accept_dispatch_state
+{
+	CK_NET_ACCEPT_DISPATCH_READY = 0,
+	CK_NET_ACCEPT_DISPATCH_RUNNING = 1,
+	CK_NET_ACCEPT_DISPATCH_STOPPING = 2,
+	CK_NET_ACCEPT_DISPATCH_FAILED = 3
+} ck_net_accept_dispatch_state_t;
+
+typedef enum ck_net_accept_cleanup_kind
+{
+	CK_NET_ACCEPT_CLEANUP_NONE = 0,
+	CK_NET_ACCEPT_CLEANUP_SOCKET = 1,
+	CK_NET_ACCEPT_CLEANUP_CONNECTION = 2,
+	CK_NET_ACCEPT_CLEANUP_HANDLE = 3
+} ck_net_accept_cleanup_kind_t;
+
+typedef struct ck_net_iocp_accept_dispatch
+{
+	ck_net_runtime_t *runtime;
+	ck_net_listener_t *listener;
+	ck_net_connection_registry_t *registry;
+	ck_net_accept_publish_fn publish;
+	void *publish_context;
+	ck_net_iocp_dispatch_fn fallback;
+	void *fallback_context;
+	CRITICAL_SECTION lock;
+	HANDLE idle_event;
+	volatile LONG active_accept_callbacks;
+	volatile LONG first_error;
+	ck_net_accept_cleanup_kind_t cleanup_kind;
+	SOCKET cleanup_socket;
+	ck_net_connection_t *cleanup_connection;
+	ck_net_connection_handle_t cleanup_handle;
+	int cleanup_in_progress;
+	int accept_pending;
+	ck_net_accept_dispatch_state_t state;
+	int initialized;
+} ck_net_iocp_accept_dispatch_t;
+
+/*
+ * Borrows listener/registry/runtime, all of which must already be initialized
+ * for the same runtime and outlive this object. Storage must be zeroed first.
+ * The notifier receives a value-only handle: return zero only after accepting
+ * it into a bounded queue; on error, do not retain it. The notifier must not
+ * block, call JNI, or execute Servlet/application code.
+ */
+int ck_net_iocp_accept_dispatch_init(
+		ck_net_iocp_accept_dispatch_t *dispatch,
+		ck_net_listener_t *listener,
+		ck_net_connection_registry_t *registry,
+		ck_net_accept_publish_fn publish,
+		void *publish_context,
+		ck_net_iocp_dispatch_fn fallback,
+		void *fallback_context);
+
+/* Posts one AcceptEx. Use completion() as the worker-pool dispatch callback. */
+int ck_net_iocp_accept_dispatch_start(
+		ck_net_iocp_accept_dispatch_t *dispatch);
+
+/* Routes ACCEPT completions for this listener and forwards other kinds. */
+int ck_net_iocp_accept_dispatch_completion(
+		void *context, const ck_net_iocp_completion_t *completion);
+
+/* Call after runtime admission closes; closes listener and stops re-arming. */
+int ck_net_iocp_accept_dispatch_stop(
+		ck_net_iocp_accept_dispatch_t *dispatch);
+
+/* Waits until its AcceptEx operation and accept callback have retired. */
+int ck_net_iocp_accept_dispatch_wait_idle(
+		ck_net_iocp_accept_dispatch_t *dispatch, DWORD timeout_ms);
+
+/* Retries a retained socket, unpublished connection, or registry handle. */
+int ck_net_iocp_accept_dispatch_retry_cleanup(
+		ck_net_iocp_accept_dispatch_t *dispatch);
+
+DWORD ck_net_iocp_accept_dispatch_error(
+		const ck_net_iocp_accept_dispatch_t *dispatch);
+
+/*
+ * Requires stop, wait_idle, successful cleanup, and external quiescence:
+ * every worker capable of invoking completion() must have been joined.
+ */
+int ck_net_iocp_accept_dispatch_destroy(
+		ck_net_iocp_accept_dispatch_t *dispatch);
+
+#endif

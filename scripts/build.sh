@@ -163,6 +163,7 @@ PRODUCT_SOURCES=(
   c/net/ck_iocp_connection.c
   c/net/ck_iocp_connection_registry.c
   c/net/ck_iocp_worker.c
+  c/net/ck_iocp_accept_dispatch.c
   c/net/ck_iocp_http_input.c
   c/net/ck_iocp_http_output.c
   c/http/ck_http_parser.c
@@ -263,6 +264,10 @@ if [[ "$MODE" == "debug" ]]; then
   compile_test iocp-worker tests/net/ck_iocp_worker_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_worker.c
+  compile_test iocp-accept-dispatch tests/net/ck_iocp_accept_dispatch_test.c \
+    c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
+    c/net/ck_iocp_connection_registry.c c/net/ck_iocp_worker.c \
+    c/net/ck_iocp_accept_dispatch.c
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_http_input.c c/net/ck_iocp_http_output.c \
@@ -308,6 +313,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/iocp-connection-registry.exe"
   "$TEST_DIR/iocp-listener.exe"
   "$TEST_DIR/iocp-worker.exe"
+  "$TEST_DIR/iocp-accept-dispatch.exe"
   "$TEST_DIR/http-parser.exe"
   "$TEST_DIR/http-chunked.exe"
   "$TEST_DIR/http-input.exe"

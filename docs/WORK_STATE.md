@@ -222,3 +222,16 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - Suppressed parent JUL console handlers only in the diagnostic tests while preserving assertions that the original Throwable reaches the capture handler. The tests capture deliberate terminal-sink, terminal-listener and async-start-task Throwables; BodySource tests inject a reporter and assert deliberate source failures are each reported once. Production default logging behavior is unchanged.
 - The exact post-change Windows UCRT64 Actions result is pending. No local Windows/MSYS2 UCRT64 compiler or JDK execution is available in this environment; do not treat the created source blobs as compiled or tested until the branch workflow completes.
 - Remaining explicit follow-ups include callback-queue rejection retirement for already queued tasks, Java executor stop timeout/lifetime, JNI completion-queue publication backpressure, native runtime state publication, the separate IOCP worker-pool race, and outstanding HTTP/parser/configuration findings. See the triage in `docs/SECURITY_BASELINE.md`.
+
+
+## 20. Verification of lifecycle/security reassessment commit — 2026-12-30
+
+- Tested commit: `60700847f6bdf8bfc18cf6ff8bb404c592e3e2e5`.
+- Windows UCRT64 workflow: [run #1226, ID 52702305574](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52702305574), conclusion **success**.
+- Environment: Windows Server 2022 runner, MSYS2 UCRT64, MSYS2 GCC 16.2.0, Temurin JDK 21.0.13. UCRT64 environment verification passed.
+- `make test` / Debug Build and test passed, including the JNI lifecycle/completion regressions, Servlet async API/request tests, native request tests and smoke. The injected join-failure diagnostic markers are expected test branches; the test step and workflow completed successfully.
+- Debug PE audit passed, including mitigation flags `00000160`, JVM import closure `roots=2`, OpenSSL import probe and app-local load check.
+- Release build passed with `CKARTA_BUILD_OK mode=release target=x86_64-w64-mingw32 jdk=21`; its PE mitigation and import-closure audits passed.
+- `scripts/build.sh clean` and all post-job cleanup steps passed.
+- This evidence validates the JNI/software-completion smoke and standalone IPv4 IOCP listener/connection/worker loopback test scope reported by the workflow. The Actions log explicitly continues to mark production HTTP dispatch/Servlet integration as pending; it does not prove that integration or full server operation.
+- This is a successful CI run on the exact tested source commit. No separate local Windows execution is claimed.

@@ -1,27 +1,42 @@
 # Ckarta implementation report — 2026-12-30
 
-## Scope
+## Scope and branch
 
-Work was performed on `UCRT64-dev`, preserving the Windows x64/MSYS2 UCRT64 product baseline. The root `secure_advice.txt` was assessed against its stated historical baseline instead of being copied wholesale into the current security policy.
+Implemented on `UCRT64-dev` and committed as [`60700847f6bdf8bfc18cf6ff8bb404c592e3e2e5`](https://github.com/einekuhmachtmuh/Ckarta/commit/60700847f6bdf8bfc18cf6ff8bb404c592e3e2e5). The work preserves the Windows x64/MSYS2 UCRT64 product baseline.
 
-## Confirmed diagnostic interpretation
+## Diagnosis of the supplied output
 
-The supplied `status=-1` and `status=-2` completion records are the test's application-failure and resource-failure cases. `status=7` is deliberately injected as an unknown private JNI status; the test expects a fatal runtime state. The shutdown/bootstrap/dispatch-worker join messages are injected `WAIT_FAILED` / `ERROR_INVALID_HANDLE` branches. The Java sink/listener/task/BodySource exceptions are deliberately thrown by tests and asserted through diagnostic capture. They are not, on their own, evidence of normal-path application failures.
+The supplied completion records `status=-1` and `status=-2` and unknown status `7` belong to intentional native completion/error-path tests. The shutdown/bootstrap/dispatch-worker join lines exercise injected `WAIT_FAILED` / `ERROR_INVALID_HANDLE` branches. The Java terminal sink/listener/task and BodySource exceptions are deliberately thrown test inputs. They are not, by themselves, evidence of an ordinary product-path failure.
 
-## Implementation changes
+The Java tests previously propagated these deliberate diagnostics to the default JUL console handler as `SEVERE`, making expected test behavior look like an unhandled application failure. Test-only parent-handler suppression was added; capture handlers and injected reporters still assert the original Throwable. Production logging behavior was not globally disabled.
 
-- JNI runtime: active dispatch-worker reservation and drain, failed-join storage pinning with a single-owner worker-argument handoff, and exclusive bootstrap HANDLE join/close ownership. Concurrent shutdown calls return `ERROR_BUSY` while another caller owns the join.
-- Java AsyncContext: lifecycle reservation during native arbitration (bridge call remains outside the lock), task/listener admission serialization, in-flight task tracking with exactly-once retirement, recycle protection, fail-closed `TERMINAL_PENDING` for `ALREADY_SAME`/`ALREADY_DIFFERENT`, and native-cycle invalidation before `COMPLETED` publication.
-- Servlet input stream: thread-local readiness permits, wait-state publication/recheck to avoid a lost readiness notification, BodySource queries outside `listenerLock`, rejection of reads after terminal source error, and rollback of directly rejected terminal callback flags.
-- Tests: deterministic native failed-worker-join lifetime and concurrent bootstrap-shutdown ownership schedules; Java arbitration/admission and in-flight-task/recycle checks; cross-thread and stale-error readiness-permit checks; and diagnostic capture without console noise or loss of Throwable assertions.
-- Documents: updated security triage, thread model, Servlet input-stream lifecycle, WORK_STATE, WORK_LOG and this report. `DOCUMENT_MAP.md` was not changed because existing document ownership and routing remain valid.
+## Code changes
 
-## Security-advice triage
+- **JNI worker lifetime:** count active dispatch workers under the runtime lock, roll back on allocation/thread-creation failure, drain before Java/JVM teardown, pin runtime/queue storage after join failure, and use a race-safe single-owner worker-argument cleanup handoff.
+- **Shutdown HANDLE ownership:** serialize bootstrap thread wait/close with `shutdown_joining`; concurrent shutdown callers receive `ERROR_BUSY` rather than joining/closing the same HANDLE. Failed wait retains the HANDLE/runtime for retry.
+- **Java AsyncContext:** reserve terminal admission while native arbitration runs outside the lifecycle lock; track accepted tasks until exactly-once retirement; block recycle while work is in flight; only `CLAIMED` may publish Java terminal callbacks/state. `ALREADY_SAME`/`ALREADY_DIFFERENT` enters fail-closed `TERMINAL_PENDING` and blocks new task/listener/recycle operations.
+- **Servlet input stream:** thread-local readiness permits, readiness publication/recheck to reduce lost-wakeup races, source queries outside `listenerLock`, terminal-error check before consuming a stale permit, and direct executor-rejection rollback for all-data/error notifications.
+- Added deterministic native and Java regressions for worker lifetime, concurrent shutdown, terminal arbitration/admission, in-flight task/recycle, pending state and readiness permit isolation.
+- Updated `JNI_ABI.md`, `ERROR_STATE_MATRIX.md`, `SECURITY_BASELINE.md`, `THREAD_MODEL.md`, `SERVLET_INPUT_STREAM_MODEL.md`, `WORK_STATE.md`, `WORK_LOG.md` and this report. `DOCUMENT_MAP.md` did not require a routing change.
 
-`secure_advice.txt` identifies 32 historical findings at `102ba9e`; the pre-change HEAD was 15 commits ahead and 0 behind. RT-1, RT-3, JAVA-1 and JAVA-2 are addressed in this change. JAVA-3 and JAVA-4 had already been addressed. JAVA-5 is only partially addressed; queued-callback rejection cleanup remains. The rest are not claimed fixed and remain open/unrevalidated. The current Java bridge also lacks a correlated native-winner notification path to reconcile `TERMINAL_PENDING`; this remains an integration requirement. In particular, the independent IOCP worker-pool race, other Winsock/HTTP/configuration findings, Java runtime stop timeout, JNI queue backpressure and runtime state publication remain follow-up work.
+## Security-advice reassessment
+
+Root `secure_advice.txt` is a historical review based on `102ba9e`. Before this work, `UCRT64-dev` was 15 commits ahead and 0 behind that baseline. Its 32 findings are review leads, not a verified current vulnerability count; its 16 reported native PoC results were not independently reproduced in this pass.
+
+RT-1 and RT-3 are addressed for the JNI smoke runtime/bootstrap path. JAVA-1 and JAVA-2 are addressed at the current Java/native arbitration boundary. JAVA-3/JAVA-4 were already addressed. JAVA-5 remains partial because already queued callbacks still need per-item rejection/retirement handling. Native-winner-to-Java correlated notification is not implemented: `TERMINAL_PENDING` intentionally blocks reuse but cannot self-complete. Other NET/HTTP/parser/request-state/configuration/runtime findings remain open or not revalidated. This work does not claim the complete list is fixed or the security maturity target achieved.
 
 ## Verification
 
-The code and documentation blobs have been prepared for a single commit to `UCRT64-dev`. The post-change Windows UCRT64 Actions run is pending; no local Windows/MSYS2 build or Java test is claimed. The previous pre-change HEAD `4414b192a231238aab59872651f27f53c4123014` passed Actions run [#1225](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52698702322), but that result does not verify this change.
+**Windows UCRT64 CI：通過**
 
-Next handoff remains: verify the exact new commit's Windows workflow, inspect the complete build/test logs, then proceed with the still-open RT-2/RT-5/RT-6/JAVA-9 and IOCP/HTTP/configuration reviews.
+Exact tested commit: `60700847f6bdf8bfc18cf6ff8bb404c592e3e2e5`.
+
+[GitHub Actions run #1226 — ID 52702305574](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52702305574) completed successfully on Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13.
+
+All workflow steps passed: UCRT64 environment verification, `make test` / Debug Build and test, Release build, `scripts/build.sh clean`, and post-job cleanup. The logs include `CKARTA_SERVLET_ASYNC_API_OK`, `CKARTA_SERVLET_REQUEST_ASYNC_OK`, `CKARTA_NATIVE_REQUEST_OK`, `CKARTA_SMOKE_OK`, debug/release `CKARTA_BUILD_OK`, PE mitigation flags `00000160`, JVM import closure `roots=2`, and the OpenSSL app-local-load probe success. Injected join failure diagnostic markers appeared as expected test cases, while the workflow conclusion remained success.
+
+The workflow explicitly scopes this run to JNI/software-completion smoke and standalone IPv4 IOCP loopback tests. Production HTTP dispatch/Servlet integration, TLS, complete server operation and several security findings remain pending. This is CI evidence on the tested commit; no separate local Windows build is claimed.
+
+## Remaining work
+
+Prioritize: correlated native-winner notification/reconciliation for `TERMINAL_PENDING`; queued-callback rejection retirement; Java executor stop timeout/lifetime; JNI completion queue close/wakeup/backpressure; native runtime state publication; production IOCP worker-pool startup/exit and global drain; remaining Winsock/HTTP parser/framing/configuration findings.

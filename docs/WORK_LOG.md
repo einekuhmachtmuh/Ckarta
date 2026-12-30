@@ -536,3 +536,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Servlet input stream change: thread-local readiness permits, wait-state publication before source readiness checks, readiness recheck after WOULD_BLOCK, BodySource state queries outside listenerLock, reject reads after a previously published terminal source error, and direct-rejection rollback for all-data/error flags. Added cross-thread/stale-permit regressions.
 - Diagnostic output: test loggers no longer propagate expected diagnostic failures to the console; tests capture and assert the original terminal sink/listener and async-start-task Throwables. BodySource tests use injected reporters and assert each deliberate failure was reported.
 - Verification status at commit preparation: Windows UCRT64 Actions has not yet run on this new tree. No local Windows/UCRT64 build is claimed.
+
+
+## 2026-12-30 — Windows UCRT64 verification of lifecycle/security commit
+
+- Commit tested: `60700847f6bdf8bfc18cf6ff8bb404c592e3e2e5`.
+- GitHub Actions run [#1226 / ID 52702305574](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52702305574) completed with conclusion `success`.
+- Windows Server 2022 / MSYS2 UCRT64 / GCC 16.2.0 / Temurin JDK 21.0.13 environment verification passed.
+- `make test` (Debug Build and test), Release build, clean, and all post-job cleanup steps passed. The log includes `CKARTA_SERVLET_ASYNC_API_OK`, `CKARTA_SERVLET_REQUEST_ASYNC_OK`, `CKARTA_NATIVE_REQUEST_OK`, `CKARTA_SMOKE_OK`, debug/release `CKARTA_BUILD_OK`, PE mitigation `flags=00000160`, import closure `roots=2`, and the OpenSSL app-local load probe success.
+- Failure-looking join markers in the native test output are deliberate `WAIT_FAILED/ERROR_INVALID_HANDLE` injection branches. They did not fail the tests.
+- CI scope remains JNI/software-completion smoke and standalone IPv4 IOCP loopback tests; the log explicitly says production HTTP dispatch/Servlet integration is pending.

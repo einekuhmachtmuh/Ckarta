@@ -259,9 +259,9 @@ static void test_zero_length_body_feed_is_safe(void)
 static void test_failed_chunked_message_cannot_be_reused(void)
 {
 	static const char header[] =
-		"POST / HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n";
-	static const char malformed[] = "x\\r\\n";
-	static const char next_request[] = "GET /next HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n";
+		"POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n";
+	static const char malformed[] = "x\r\n";
+	static const char next_request[] = "GET /next HTTP/1.1\r\nHost: x\r\n\r\n";
 	ck_http_input_t input;
 	const unsigned char *body = NULL;
 	size_t body_length = 0;

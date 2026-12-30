@@ -546,3 +546,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - `make test` (Debug Build and test), Release build, clean, and all post-job cleanup steps passed. The log includes `CKARTA_SERVLET_ASYNC_API_OK`, `CKARTA_SERVLET_REQUEST_ASYNC_OK`, `CKARTA_NATIVE_REQUEST_OK`, `CKARTA_SMOKE_OK`, debug/release `CKARTA_BUILD_OK`, PE mitigation `flags=00000160`, import closure `roots=2`, and the OpenSSL app-local load probe success.
 - Failure-looking join markers in the native test output are deliberate `WAIT_FAILED/ERROR_INVALID_HANDLE` injection branches. They did not fail the tests.
 - CI scope remains JNI/software-completion smoke and standalone IPv4 IOCP loopback tests; the log explicitly says production HTTP dispatch/Servlet integration is pending.
+
+
+## 2026-12-30 — Narrow PE dependency audit to Ckarta-owned closure
+
+- Removed the JDK `jvm.dll` as a static PE audit root. The audit no longer recursively examines JDK modules or dependencies reachable only from the JVM root.
+- Kept the Ckarta executable's recursive PE import-closure audit and ASLR/NX mitigation checks. Any VC Runtime DLL imported through Ckarta's own executable closure remains subject to the normal resolution and recursive checks; no global VCRUNTIME exemption was added.
+- Kept OpenSSL direct-import detection, conditional staging of both UCRT64 DLLs, byte-for-byte staging verification, and the debug child-`PATH=System32` load probe. The PE audit requires directly imported OpenSSL DLLs to resolve from the executable directory, then treats the exact `libssl-4-x64.dll` and `libcrypto-4-x64.dll` names as external leaves without inspecting their own PE imports.
+- The debug probe still calls the PE audit for its own direct imports, so the app-local resolution rule is exercised; it no longer triggers a recursive audit of OpenSSL internals. Release audits only the product executable.
+- Updated `docs/BUILD_SYSTEM.md`, current build statements in `docs/WORK_STATE.md`, and this handoff. Document ownership/routing did not change, so `DOCUMENT_MAP.md` is unchanged.
+- Verification at commit preparation: source/document read-back and transformation assertions only. Exact post-change Windows UCRT64 CI and user-side MSYS2 verification remain pending; no local Windows PE or loader test is claimed.

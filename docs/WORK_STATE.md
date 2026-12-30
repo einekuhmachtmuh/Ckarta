@@ -21,7 +21,7 @@
 - Build target 是 JNI/software-completion smoke、transport-independent HTTP core，以及 standalone Winsock listener/connection、HTTP ingress/egress adapters 的 product compile + loopback tests；不是完整 Web server。
 - `scripts/build.sh` 已有條件式 OpenSSL PE import 檢查與 app-local DLL staging：當 executable 匯入 OpenSSL 時，複製 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 至其旁；若選入 `c/tls/*.c` 卻未匯入 `libssl-4-x64.dll` 則 build fail；兩個 DLL 仍會一併部署。另有 `tests/build/openssl_import_probe.c` 以動態 `libssl` import 觸發該 staging 分支，並在 `PATH=System32` 下執行；此 probe 驗證部署，不代表產品 TLS 已實作。
 - Windows UCRT64 workflow 安裝 `mingw-w64-ucrt-x86_64-openssl`；目前 no-TLS smoke build 不會因此宣稱使用 OpenSSL。
-- Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags。Debug/release PE audit 均驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）；run 1059/1061/1076/1077/1078 通過。Release 另有 isolated-PATH PowerShell runtime probe。
+- Debug/release 只遞迴 audit `ckarta.exe` 的 static PE import closure；debug 的 OpenSSL probe 只驗證 direct imports 由 app-local DLL pair 解析。JDK `jvm.dll` 與 OpenSSL DLLs 的內部 import closure 不再是 PE audit gates。Ckarta executable closure 中其他 imports（包含若由 Ckarta 引入的 VC Runtime）仍照常解析與遞迴檢查。Build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags；PE mitigation check 驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）。Release 另有 isolated-PATH PowerShell runtime probe.
 
 ## 3. Implemented source slices
 
@@ -67,7 +67,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - IPv6/dual-stack listener policy; the current standalone AcceptEx slice is IPv4-only.
 - Standalone IOCP HTTP ingress/egress adapters 已有 loopback tests，但 production listener/worker dispatch、HTTP response status mapping、response facade integration 與 close/drain policy 仍 pending。
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
-- PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；static PE import-closure 與 DllCharacteristics mitigation audits 在 run 1059/1061/1076/1077/1078 的 debug/release builds 均成功。
+- PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；current static PE audit scope is the Ckarta executable closure plus debug-only direct OpenSSL probe resolution, with no JDK JVM or OpenSSL internal closure traversal. DllCharacteristics mitigation checks remain enabled.
 - Fuzz/sanitizer、reproducible Windows benchmarks。
 
 ## 7. Verification status
@@ -161,7 +161,7 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 ## 13. TLS product contract and follow-up implementation
 
 - Product contract: TLS is a core C data-plane component and the default configuration must enable a TLS listener. A missing/invalid default certificate configuration must not silently downgrade to plaintext; any plaintext listener must be a separately explicit endpoint.
-- OpenSSL is selected through the UCRT64 external shared DLLs, not static linkage. The current package file names are `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`; the build stages both beside each executable when its PE imports either OpenSSL DLL, or when a selected TLS source requires `libssl`. The build script requires a direct `libssl-4-x64.dll` import for any selected `c/tls/*.c` source and recursively audits the application-local DLL dependency closure.
+- OpenSSL is selected through the UCRT64 external shared DLLs, not static linkage. The current package file names are `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`; the build stages both beside each executable when its direct PE imports contain either OpenSSL DLL, or when a selected TLS source requires `libssl`. The build script requires a direct `libssl-4-x64.dll` import for any selected `c/tls/*.c` source. PE audit confirms direct OpenSSL imports resolve app-local, but does not inspect either OpenSSL DLL's own import table.
 - This branch still contains no TLS implementation, production listener, TLS handshake, certificate lifecycle, SNI/Host binding or TLS-to-HTTP stream integration. OpenSSL DLL staging is a build rule, not evidence of functional TLS. The dedicated dynamic-import probe and app-local loading/PE-closure verification passed Windows UCRT64 run 1158.
 - The repository has no `build.h`. Runtime DLL copying belongs to the canonical build implementation `scripts/build.sh`, not a C header; `docs/BUILD_SYSTEM.md` owns the exact behavior.
 - Additional JNI test coverage now injects failures at the separate bootstrap-init and dispatch-worker wait sites. The partial teardown mock records stopped admission, started executor shutdown, one released internal resource and a still-active native publisher after `JNI_ERR`; that runtime and callback binding remain pinned. A separate mock VM validates the successful `JNI_OK` path. This remains a deterministic model and cannot reproduce internal HotSpot teardown races.

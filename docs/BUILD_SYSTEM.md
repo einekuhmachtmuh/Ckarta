@@ -18,8 +18,8 @@ bash scripts/build.sh clean
 
 `make test`、`make debug`、`make release`、`make clean` 是 thin compatibility aliases；root Makefile 只呼叫 `scripts/build.sh`，不得自行維護 compiler flags 或 source list。
 
-- `debug`：編譯 smoke executable、standalone Winsock listener/connection/HTTP ingress adapter、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 與 Windows JDK JVM DLL 的 static PE import closure。
-- `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並執行同一 static PE import audit。
+- `debug`：編譯 smoke executable、standalone Winsock listener/connection/HTTP ingress adapter、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以 OpenSSL probe 驗證 app-local direct-import resolution。
+- `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並檢查 product EXE 的 static PE import closure.
 - `clean`：只刪除 repository-local `build/`；不要求 JDK、GCC 或 network。
 
 ## 3. UCRT64 preflight
@@ -70,11 +70,11 @@ OpenSSL is the selected TLS implementation for the UCRT64 product. When product 
 - `/ucrt64/bin/libcrypto-4-x64.dll`
 - `/ucrt64/bin/libssl-4-x64.dll`
 
-The build script inspects each generated executable's PE import table. If a TLS source is selected, its executable must directly import `libssl-4-x64.dll`; the script then requires both source DLLs to exist in `/ucrt64/bin`, copies both beside that executable and verifies byte equality. If either OpenSSL DLL appears in an executable's direct imports, the same pair is staged. This deliberately stages `libcrypto` even when it is only a transitive dependency of `libssl` and therefore does not appear in the executable's direct import table. The rule applies to product and test executables. The recursive PE import audit then checks the copied DLLs and their non-System32 dependencies. A missing or incomplete OpenSSL deployment is a build failure, not a runtime PATH fallback.
+The build script inspects each generated executable's direct PE import table. If a TLS source is selected, its executable must directly import `libssl-4-x64.dll`; the script then requires both source DLLs to exist in `/ucrt64/bin`, copies both beside that executable and verifies byte equality. If either OpenSSL DLL appears in an executable's direct imports, the same pair is staged. This deliberately stages `libcrypto` even when it is only a transitive dependency of `libssl` and therefore does not appear in the executable's direct import table. The rule applies to product and test executables. The product PE audit resolves direct OpenSSL imports only from the executable directory and treats `libssl-4-x64.dll` and `libcrypto-4-x64.dll` as external leaf modules; it does not inspect their own PE import tables or recursively traverse their dependencies. The debug probe separately verifies that the staged pair loads with child `PATH` restricted to Windows `System32`. A missing DLL, a non-app-local OpenSSL resolution, or a failed isolated-PATH load is a build failure.
 
 This is an application-local deployment policy that keeps the product independent of the developer's `/ucrt64/bin` PATH. It is not a claim that the PE file format itself mandates the DLLs' location. Copying these two PE dependencies alone does not deploy certificate stores, OpenSSL configuration, application certificates/private keys, or other separately managed runtime data.
 
-The current source set has no production TLS implementation. The debug build nevertheless exercises the staging path using `tests/build/openssl_import_probe.c`, which imports `libssl`, causes both DLLs to be staged, runs the recursive PE audit, and starts with child `PATH` restricted to `System32`. This validates the deployment mechanism, not the production TLS module or handshake.
+The current source set has no production TLS implementation. The debug build nevertheless exercises the staging path using `tests/build/openssl_import_probe.c`, which imports `libssl`, causes both DLLs to be staged, checks that the probe's direct imports resolve to the app-local pair without traversing those DLLs' own imports, and starts with child `PATH` restricted to `System32`. This validates app-local deployment and loading, not the production TLS module, its dependency closure, or a TLS handshake.
 
 ## 6. Current product source set
 
@@ -107,7 +107,7 @@ Native tests：
 
 - config load（valid/invalid config）。
 - error record。
-- OpenSSL shared-DLL deployment probe: dynamically link a small `SSL_CTX_new(TLS_method())` executable against UCRT64 OpenSSL, stage both `libssl-4-x64.dll` and `libcrypto-4-x64.dll` beside it, recursively audit its PE import closure, then execute with child `PATH` restricted to Windows `System32`. This verifies the application-local loader path and dependency closure; it does not implement or test a TLS handshake.
+- OpenSSL shared-DLL deployment probe: dynamically link a small `SSL_CTX_new(TLS_method())` executable against UCRT64 OpenSSL, stage both `libssl-4-x64.dll` and `libcrypto-4-x64.dll` beside it, verify only that its direct imports resolve from the application directory, then execute with child `PATH` restricted to Windows `System32`. The probe does not inspect the OpenSSL DLLs' own PE imports and does not implement or test a TLS handshake.
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
@@ -127,12 +127,12 @@ Java tests：
 
 ## 8. PE/runtime dependency audit
 
-Build script 會呼叫 `scripts/audit_pe_dependencies.sh`，遞迴檢查兩個 PE roots：
+Build script 會呼叫 `scripts/audit_pe_dependencies.sh <product.exe>`，每次只以一個 executable 為 PE root：
 
-1. `ckarta.exe`：依 application output directory 與 Windows `System32` 搜尋其 import dependencies。
-2. `%JAVA_HOME%/bin/server/jvm.dll`：依 DLL 所在目錄、`%JAVA_HOME%/bin`（對應目前 `AddDllDirectory`）及 `System32` 搜尋 dependencies。
+- `ckarta.exe`：debug/release 均檢查；依 application output directory 與 Windows `System32` 搜尋並遞迴檢查 Ckarta executable 的靜態 import closure。
+- `openssl-import-probe.exe`：debug only；只驗證 probe 的直接 OpenSSL imports 可由 application directory 解析，不把 `libssl-4-x64.dll` 或 `libcrypto-4-x64.dll` 加入遞迴掃描。
 
-此 audit 讀取 GNU `objdump -p` 所列 DLL imports，遞迴檢查找到的非-System32 modules；API-set contracts（`api-ms-win-*`、`ext-ms-win-*`）視為 Windows loader 提供。 PE `DllCharacteristics` 擷取會讓 awk 讀完整個 objdump 輸出，避免在 `pipefail` 下因上游 SIGPIPE 而產生錯誤 141。若 dependency 無法在上述 runtime search scope 找到，或只能在 `/ucrt64/bin` 找到，build 即失敗；MSYS/Cygwin/winpthreads DLL 無論位於何處都拒絕。OpenSSL imports 先由 build script 複製兩個指定 DLL 至 executable directory，再由本 audit 遞迴驗證其依賴。這是 static import-closure check，不涵蓋任意 `LoadLibrary`、JNI/native-library 動態載入、side-by-side manifest 或所有 Windows loader runtime 行為。
+本 audit 不再以 `%JAVA_HOME%/bin/server/jvm.dll` 為 root，也不檢查只由該 JDK module 引入的下游 imports。GNU `objdump -p` 用於讀取 Ckarta executable 及其一般相依模組的 DLL imports；API-set contracts（`api-ms-win-*`、`ext-ms-win-*`）視為 Windows loader 提供。`libssl-4-x64.dll` 與 `libcrypto-4-x64.dll` 必須先由 build script stage 到 executable directory；audit 只確認它們以 app-local path 解析，並把它們視為外部 leaf，不讀取其自身 PE import table。Ckarta executable import closure 內的其他 DLL 仍照常解析與遞迴檢查；若只能在 `/ucrt64/bin` 找到，build 即失敗；MSYS/Cygwin/winpthreads imports 仍拒絕。這是受限範圍的 static import-closure check，不涵蓋 JDK/OpenSSL 的內部 closure、任意 `LoadLibrary`、其他 JNI/native-library 動態載入、side-by-side manifest 或所有 Windows loader runtime 行為.
 
 Release build 後，在 64-bit Windows PowerShell（非 MSYS shell）執行：
 
@@ -160,7 +160,7 @@ Adapter-integrated intermediate runs 1193/1194 曾在 PE mitigation audit 因 aw
 
 Next gates：
 
-1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`；debug/release 會自動執行兩個 PE roots 的 static import-closure audit。
+1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`；debug/release 會自動執行Ckarta executable 的 static import-closure audit；debug 另對 OpenSSL probe 執行 direct-import resolution check（均不遞迴檢查 JDK JVM 或 OpenSSL DLL 自身 imports）。
 2. 完成 release build 後，從 64-bit Windows PowerShell 執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1`，確認 isolated-PATH JNI/JVM smoke。
 3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package 與 JDK deployment closure。
 4. 擴大 standalone connection-owner 的 close-vs-success、simultaneous receive/send、peer reset、多 operation 與 stale-generation concurrency tests。

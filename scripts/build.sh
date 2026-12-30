@@ -197,8 +197,7 @@ CONFIG_FILE="$MODE_DIR/ckarta.conf"
 CONFIG_FILE_WIN="$(cygpath -am "$CONFIG_FILE")"
 printf 'class_path "%s;%s";\n' "$CLASS_DIR_WIN" "$SERVLET_API_WIN" > "$CONFIG_FILE"
 
-bash "$ROOT/scripts/audit_pe_dependencies.sh" \
-  "$PRODUCT_EXE" "$JAVA_HOME_UNIX/bin/server/jvm.dll"
+bash "$ROOT/scripts/audit_pe_dependencies.sh" "$PRODUCT_EXE"
 
 if [[ "$MODE" == "debug" ]]; then
   TEST_DIR="$MODE_DIR/tests"
@@ -233,8 +232,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$GCC" "${COMMON_FLAGS[@]}" "$ROOT/tests/build/openssl_import_probe.c" \
     "${LINK_FLAGS[@]}" -Wl,-Bdynamic -lssl -lcrypto -o "$OPENSSL_PROBE"
   stage_openssl_runtime "$OPENSSL_PROBE" "0"
-  bash "$ROOT/scripts/audit_pe_dependencies.sh" \
-    "$OPENSSL_PROBE" "$JAVA_HOME_UNIX/bin/server/jvm.dll"
+  bash "$ROOT/scripts/audit_pe_dependencies.sh" "$OPENSSL_PROBE"
   WINDOWS_ROOT="${WINDIR:-${SystemRoot:-${SYSTEMROOT:-}}}"
   [[ -n "$WINDOWS_ROOT" ]] || fail "WINDIR/SystemRoot is required for the OpenSSL load probe"
   SYSTEM32_UNIX="$(cygpath -au "$WINDOWS_ROOT")/System32"

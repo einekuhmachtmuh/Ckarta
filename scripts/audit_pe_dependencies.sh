@@ -6,8 +6,8 @@ fail() {
   exit 1
 }
 
-if [[ $# -ne 2 ]]; then
-  printf 'Usage: bash scripts/audit_pe_dependencies.sh <product.exe> <jvm.dll>\n' >&2
+if [[ $# -ne 1 ]]; then
+  printf 'Usage: bash scripts/audit_pe_dependencies.sh <product.exe>\n' >&2
   exit 2
 fi
 
@@ -26,9 +26,9 @@ SYSTEM32="$WINDOWS_ROOT_UNIX/System32"
 [[ -d "$SYSTEM32" ]] || fail "Windows System32 directory not found: $SYSTEM32"
 
 PRODUCT_EXE="$("$CYGPATH" -au "$1")"
-JVM_DLL="$("$CYGPATH" -au "$2")"
+PRODUCT_DIRECTORY="$(dirname "$PRODUCT_EXE")"
+PRODUCT_DIRECTORY_LOWER="$(printf '%s' "$PRODUCT_DIRECTORY" | tr '[:upper:]' '[:lower:]')"
 [[ -f "$PRODUCT_EXE" ]] || fail "product executable not found: $PRODUCT_EXE"
-[[ -f "$JVM_DLL" ]] || fail "JVM DLL not found: $JVM_DLL"
 
 audit_root() {
   local root="$1"
@@ -94,6 +94,21 @@ audit_root() {
         "$image" "$dependency" "$resolved"
 
       resolved_lower="$(printf '%s' "$resolved" | tr '[:upper:]' '[:lower:]')"
+      case "$dependency_lower" in
+        libcrypto-4-x64.dll|libssl-4-x64.dll)
+          case "$resolved_lower" in
+            "$PRODUCT_DIRECTORY_LOWER/"*)
+              printf 'CKARTA_PE_AUDIT_EXTERNAL_LEAF image=%s dll=%s resolved=%s policy=app-local\n' \
+                "$image" "$dependency" "$resolved"
+              continue
+              ;;
+            *)
+              fail "OpenSSL runtime DLL must resolve from the executable directory: $dependency"
+              ;;
+          esac
+          ;;
+      esac
+
       case "$resolved_lower" in
         "$(printf '%s' "$SYSTEM32" | tr '[:upper:]' '[:lower:]')/"*)
           ;;
@@ -130,8 +145,6 @@ DLL_FLAGS=$((16#$DLL_CHARACTERISTICS))
 printf 'CKARTA_PE_MITIGATIONS_OK flags=%s required=HIGH_ENTROPY_VA,DYNAMIC_BASE,NX_COMPAT\n' \
   "$DLL_CHARACTERISTICS"
 
-# jvm.dll is loaded with DLL_LOAD_DIR, USER_DIRS (JAVA_HOME/bin), and SYSTEM32.
-JAVA_HOME_UNIX="$("$CYGPATH" -au "${JAVA_HOME:?JAVA_HOME must point to Windows JDK 21}")"
-audit_root "$JVM_DLL" "$(dirname "$JVM_DLL")" "$JAVA_HOME_UNIX/bin" "$SYSTEM32"
-
-printf 'CKARTA_PE_IMPORT_CLOSURE_OK roots=2\n'
+# JDK modules are loaded dynamically by the smoke runtime and are outside this PE audit.
+# OpenSSL DLLs are staged and load-tested separately; their own imports are not traversed.
+printf 'CKARTA_PE_IMPORT_CLOSURE_OK roots=1\n'

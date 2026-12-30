@@ -18,6 +18,10 @@ public final class CkartaAsyncCycleBinding
 
 	public interface NativeTerminalBridge
 	{
+		int CLAIMED = 0;
+		int ALREADY_SAME = 1;
+		int ALREADY_DIFFERENT = 2;
+
 		int startCycle(
 				long requestId,
 				long ownerToken,
@@ -155,11 +159,11 @@ public final class CkartaAsyncCycleBinding
 					requestId, ownerToken, lifetimeToken, cycleId, event);
 			switch (result)
 			{
-			case 0:
+			case NativeTerminalBridge.CLAIMED:
 				return CkartaAsyncContext.TerminalDecision.CLAIMED;
-			case 1:
-				return CkartaAsyncContext.TerminalDecision.ALREADY_CLAIMED;
-			case 2:
+			case NativeTerminalBridge.ALREADY_SAME:
+				return CkartaAsyncContext.TerminalDecision.ALREADY_SAME;
+			case NativeTerminalBridge.ALREADY_DIFFERENT:
 				return CkartaAsyncContext.TerminalDecision.LOST;
 			default:
 				return CkartaAsyncContext.TerminalDecision.ERROR;

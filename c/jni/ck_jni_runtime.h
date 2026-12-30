@@ -30,6 +30,10 @@ struct ck_runtime
 	int bootstrap_status;
 	int shutdown_requested;
 	int shutdown_status;
+	/* Protected by lock; join owner is exclusive across shutdown callers. */
+	int shutdown_joining;
+	/* Protected by lock; includes workers that have not joined cleanly. */
+	unsigned long active_dispatch_workers;
 	int sync_initialized;
 	int bootstrap_thread_started;
 	int shutdown_complete;
@@ -46,8 +50,10 @@ typedef struct ck_runtime ck_runtime_t;
  */
 int ck_runtime_init(ck_runtime_t *runtime, const char *class_path);
 /*
- * The runtime, request objects, and any borrowed body buffers must outlive
- * the submission thread. If its join fails, retain them until process exit.
+ * The runtime must outlive this call. Request objects and borrowed body
+ * buffers must remain owned until their matching completion is consumed.
+ * If the worker wait fails, shutdown must drain active_dispatch_workers
+ * before runtime/VM storage can be destroyed.
  */
 int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime, ck_request_t *requests,
 		size_t request_count);

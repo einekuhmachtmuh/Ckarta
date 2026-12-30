@@ -5,6 +5,37 @@
 #include <wchar.h>
 
 static volatile LONG mock_attach_seen;
+static HANDLE mock_attach_entered_event;
+static HANDLE mock_attach_release_event;
+static HANDLE mock_shutdown_entered_event;
+static HANDLE mock_shutdown_release_event;
+
+struct mock_shutdown_call
+{
+	ck_runtime_t *runtime;
+	int result;
+};
+
+static DWORD WINAPI mock_blocked_bootstrap_thread(LPVOID argument)
+{
+	(void)argument;
+	if (mock_shutdown_entered_event != NULL)
+	{
+		SetEvent(mock_shutdown_entered_event);
+	}
+	if (mock_shutdown_release_event != NULL)
+	{
+		(void)WaitForSingleObject(mock_shutdown_release_event, INFINITE);
+	}
+	return 0U;
+}
+
+static DWORD WINAPI mock_shutdown_caller_thread(LPVOID argument)
+{
+	struct mock_shutdown_call *call = (struct mock_shutdown_call *)argument;
+	call->result = ck_runtime_shutdown(call->runtime);
+	return 0U;
+}
 
 struct mock_jvm_lifecycle
 {
@@ -44,6 +75,14 @@ static jint JNICALL mock_attach_current_thread(JavaVM *vm,
 	(void)vm;
 	(void)penv;
 	(void)arguments;
+	if (mock_attach_entered_event != NULL)
+	{
+		SetEvent(mock_attach_entered_event);
+	}
+	if (mock_attach_release_event != NULL)
+	{
+		(void)WaitForSingleObject(mock_attach_release_event, INFINITE);
+	}
 	InterlockedExchange(&mock_attach_seen, 1);
 	return JNI_ERR;
 }
@@ -72,6 +111,11 @@ int main(void)
 	ck_runtime_t join_runtime;
 	ck_runtime_t bootstrap_join_runtime;
 	ck_runtime_t dispatch_join_runtime;
+	ck_runtime_t concurrent_shutdown_runtime;
+	struct mock_shutdown_call shutdown_call;
+	HANDLE concurrent_shutdown_caller;
+	DWORD spin;
+	int joining_observed;
 	ck_completion_queue_t other_queue;
 	struct JNIInvokeInterface_ mock_partial_jni_invoke;
 	struct JNIInvokeInterface_ mock_success_jni_invoke;
@@ -273,6 +317,7 @@ int main(void)
 	assert(join_runtime.shutdown_requested == 1);
 	assert(join_runtime.shutdown_status == -ERROR_INVALID_HANDLE);
 	assert(join_runtime.bootstrap_thread_started == 1);
+	assert(join_runtime.shutdown_joining == 0);
 	assert(join_runtime.bootstrap_thread == (HANDLE)(uintptr_t)1U);
 	assert(join_runtime.shutdown_complete == 0);
 	assert(join_runtime.completion_queue.initialized == 1);
@@ -281,6 +326,62 @@ int main(void)
 	join_runtime.shutdown_complete = 1;
 	ck_runtime_destroy(&join_runtime);
 	assert(join_runtime.sync_initialized == 0);
+
+	/*
+	 * A second shutdown caller must not wait on or close a bootstrap HANDLE
+	 * already owned by the first caller.
+	 */
+	memset(&concurrent_shutdown_runtime, 0,
+			sizeof(concurrent_shutdown_runtime));
+	InitializeCriticalSection(&concurrent_shutdown_runtime.lock);
+	InitializeConditionVariable(&concurrent_shutdown_runtime.condition);
+	concurrent_shutdown_runtime.sync_initialized = 1;
+	assert(ck_completion_queue_init(
+			&concurrent_shutdown_runtime.completion_queue) == 0);
+	concurrent_shutdown_runtime.completion_queue_initialized = 1;
+	mock_shutdown_entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	mock_shutdown_release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(mock_shutdown_entered_event != NULL);
+	assert(mock_shutdown_release_event != NULL);
+	concurrent_shutdown_runtime.bootstrap_thread = CreateThread(NULL, 0,
+			mock_blocked_bootstrap_thread, NULL, 0, NULL);
+	assert(concurrent_shutdown_runtime.bootstrap_thread != NULL);
+	concurrent_shutdown_runtime.bootstrap_thread_started = 1;
+	shutdown_call.runtime = &concurrent_shutdown_runtime;
+	shutdown_call.result = -1;
+	concurrent_shutdown_caller = CreateThread(NULL, 0,
+			mock_shutdown_caller_thread, &shutdown_call, 0, NULL);
+	assert(concurrent_shutdown_caller != NULL);
+	assert(WaitForSingleObject(mock_shutdown_entered_event, INFINITE)
+			== WAIT_OBJECT_0);
+	joining_observed = 0;
+	for (spin = 0; spin < 5000U; ++spin)
+	{
+		EnterCriticalSection(&concurrent_shutdown_runtime.lock);
+		joining_observed = concurrent_shutdown_runtime.shutdown_joining;
+		LeaveCriticalSection(&concurrent_shutdown_runtime.lock);
+		if (joining_observed)
+		{
+			break;
+		}
+		Sleep(1U);
+	}
+	assert(joining_observed == 1);
+	assert(ck_runtime_shutdown(&concurrent_shutdown_runtime) == -ERROR_BUSY);
+	assert(concurrent_shutdown_runtime.shutdown_joining == 1);
+	assert(SetEvent(mock_shutdown_release_event));
+	assert(WaitForSingleObject(concurrent_shutdown_caller, INFINITE)
+			== WAIT_OBJECT_0);
+	assert(shutdown_call.result == 0);
+	assert(concurrent_shutdown_runtime.shutdown_complete == 1);
+	assert(concurrent_shutdown_runtime.bootstrap_thread == NULL);
+	assert(concurrent_shutdown_runtime.bootstrap_thread_started == 0);
+	assert(concurrent_shutdown_runtime.shutdown_joining == 0);
+	assert(CloseHandle(concurrent_shutdown_caller));
+	ck_runtime_destroy(&concurrent_shutdown_runtime);
+	assert(concurrent_shutdown_runtime.sync_initialized == 0);
+	assert(CloseHandle(mock_shutdown_entered_event));
+	assert(CloseHandle(mock_shutdown_release_event));
 
 	/*
 	 * Force bootstrap startup to fail before JVM loading, then inject a
@@ -331,6 +432,12 @@ int main(void)
 	InitializeConditionVariable(&dispatch_join_runtime.condition);
 	dispatch_join_runtime.sync_initialized = 1;
 	dispatch_join_runtime.vm = &mock_vm;
+	assert(ck_completion_queue_init(&dispatch_join_runtime.completion_queue) == 0);
+	dispatch_join_runtime.completion_queue_initialized = 1;
+	mock_attach_entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	mock_attach_release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(mock_attach_entered_event != NULL);
+	assert(mock_attach_release_event != NULL);
 	InterlockedExchange(&mock_attach_seen, 0);
 	ck_runtime_test_fail_next_wait(CK_RUNTIME_TEST_WAIT_DISPATCH_WORKER,
 			ERROR_INVALID_HANDLE);
@@ -340,9 +447,28 @@ int main(void)
 	assert(dispatch_join_runtime.shutdown_status == -ERROR_INVALID_HANDLE);
 	failed_dispatch_thread = ck_runtime_test_take_failed_wait_handle();
 	assert(failed_dispatch_thread != NULL);
+	assert(WaitForSingleObject(mock_attach_entered_event, INFINITE)
+			== WAIT_OBJECT_0);
+	assert(dispatch_join_runtime.active_dispatch_workers == 1UL);
+
+	/*
+	 * Even with the ordinary destroy preconditions satisfied, an unjoined
+	 * worker pins the runtime until it has made its last runtime access.
+	 */
+	dispatch_join_runtime.vm = NULL;
+	dispatch_join_runtime.shutdown_complete = 1;
+	ck_runtime_destroy(&dispatch_join_runtime);
+	assert(dispatch_join_runtime.sync_initialized == 1);
+	assert(dispatch_join_runtime.completion_queue_initialized == 1);
+
+	assert(SetEvent(mock_attach_release_event));
 	assert(WaitForSingleObject(failed_dispatch_thread, INFINITE) == WAIT_OBJECT_0);
-	assert(CloseHandle(failed_dispatch_thread));
+	assert(dispatch_join_runtime.active_dispatch_workers == 0UL);
 	assert(InterlockedCompareExchange(&mock_attach_seen, 0, 0) == 1);
-	/* Retain the runtime and worker storage until this test process exits. */
+	assert(CloseHandle(failed_dispatch_thread));
+	ck_runtime_destroy(&dispatch_join_runtime);
+	assert(dispatch_join_runtime.sync_initialized == 0);
+	assert(CloseHandle(mock_attach_entered_event));
+	assert(CloseHandle(mock_attach_release_event));
 	return 0;
 }

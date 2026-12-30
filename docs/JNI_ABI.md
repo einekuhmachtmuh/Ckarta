@@ -188,6 +188,6 @@ JNI native methods：
 
 C side 先驗證 capability、request_id、owner_token、lifetime_token、cycle_id 與 event range，再進入 registry；registry lookup、identity validation 與 connection state transition 皆受明確 ownership 規則約束。
 
-terminal return contract：0=CLAIMED；1=ALREADY_SAME；2=ALREADY_DIFFERENT；負值=bridge/identity/state error。Java semantic core 將 1 視為可安全反映的同事件 delayed notification，將 2 視為已由另一 terminal winner 取得 ownership，將負值視為 bridge error；application-facing `complete()` 因此不會覆寫 native winner。
+terminal return contract：0=CLAIMED；1=ALREADY_SAME；2=ALREADY_DIFFERENT；負值=bridge/identity/state error。0 代表本次呼叫取得 native terminal ownership，只有該呼叫可以推進對應的 Java local terminal transition。1 代表相同 terminal event 已由另一呼叫者取得 native ownership；2 代表不同 terminal event 已先取得 native ownership。兩者皆不得執行第二次 Java terminal sink/listener/response transition；Java core 會進入內部 `TERMINAL_PENDING` 並拒絕 task/listener admission 及 recycle，直到未來整合的 winner-notification path 提供且驗證確切勝出 event/result。這個 pending state 不會自行完成 terminal listener 或 response 對帳，相關 native-originated notification integration 仍未實作。負值表示 bridge/identity/state error。不得把重複的 tryTerminal 呼叫當成 winner notification。
 
 這個 capability 目前是 container-internal testable boundary，不是 public plugin ABI；正式 container 注入與 lifecycle teardown 尚待實作。

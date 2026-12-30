@@ -87,10 +87,9 @@ public final class CkartaServletInputStream extends ServletInputStream
 	private final Deque<Runnable> callbackQueue = new ArrayDeque<>();
 	private boolean callbackQueueRunning;
 	private volatile boolean nonBlocking;
-	private volatile boolean readyPermit;
+	private final ThreadLocal<Boolean> readyPermit = new ThreadLocal<>();
 	private volatile boolean waitingForData;
 	private volatile boolean closed;
-	private volatile boolean callbackActive;
 
 	public CkartaServletInputStream(
 			BodySource source,
@@ -126,6 +125,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 	{
 		if (closed || terminalError.get() != null)
 		{
+			readyPermit.remove();
 			return false;
 		}
 		if (!nonBlocking)
@@ -133,9 +133,25 @@ public final class CkartaServletInputStream extends ServletInputStream
 			return true;
 		}
 
+		/*
+		 * Publish the wait state before checking readiness. A level-triggered
+		 * source callback racing either observation can then schedule a wakeup.
+		 */
+		waitingForData = true;
 		boolean ready = source.isReady();
-		readyPermit = ready;
-		waitingForData = !ready;
+		if (!ready)
+		{
+			ready = source.isReady();
+		}
+		if (ready)
+		{
+			waitingForData = false;
+			readyPermit.set(Boolean.TRUE);
+		}
+		else
+		{
+			readyPermit.remove();
+		}
 		return ready;
 	}
 
@@ -161,10 +177,10 @@ public final class CkartaServletInputStream extends ServletInputStream
 				throw new IllegalStateException("ReadListener is already set");
 			}
 			nonBlocking = true;
-			finished = source.isFinished();
-			ready = !finished && source.isReady();
-			waitingForData = !finished && !ready;
 		}
+		finished = source.isFinished();
+		ready = !finished && source.isReady();
+		waitingForData = !finished && !ready;
 
 		/*
 		 * Register interests after releasing listenerLock. A source is allowed
@@ -212,7 +228,14 @@ public final class CkartaServletInputStream extends ServletInputStream
 		Objects.requireNonNull(buffer, "buffer");
 		if (closed)
 		{
+			readyPermit.remove();
 			throw new IOException("input stream is closed");
+		}
+		IOException existingError = terminalError.get();
+		if (existingError != null)
+		{
+			readyPermit.remove();
+			throw existingError;
 		}
 		int initialPosition = buffer.position();
 		if (!buffer.hasRemaining())
@@ -229,11 +252,13 @@ public final class CkartaServletInputStream extends ServletInputStream
 		}
 		catch (IOException error)
 		{
+			readyPermit.remove();
 			notifyBodyError(error);
 			throw error;
 		}
 		catch (RuntimeException error)
 		{
+			readyPermit.remove();
 			notifyBodyError(error);
 			throw error;
 		}
@@ -245,28 +270,36 @@ public final class CkartaServletInputStream extends ServletInputStream
 				int bytesRead = destination.position() - initialPosition;
 				if (bytesRead <= 0 || bytesRead > buffer.remaining())
 				{
+					readyPermit.remove();
 					throw new IOException("body source returned invalid read length");
 				}
 				buffer.limit(initialPosition + bytesRead);
-				if (!callbackActive)
-				{
-					readyPermit = false;
-				}
+				readyPermit.remove();
 				return bytesRead;
 			}
 			case BodySource.EOF ->
 			{
-				readyPermit = false;
+				readyPermit.remove();
 				waitingForData = false;
 				scheduleAllDataRead();
 				return -1;
 			}
 			case BodySource.WOULD_BLOCK ->
 			{
-				readyPermit = false;
+				readyPermit.remove();
 				waitingForData = true;
 				if (nonBlocking)
 				{
+					/*
+					 * Data may have arrived between the native WOULD_BLOCK
+					 * result and publication of waitingForData. Recheck after
+					 * publishing the wait state to avoid a lost callback.
+					 */
+					if (source.isReady())
+					{
+						waitingForData = false;
+						scheduleDataAvailable(false);
+					}
 					throw new IllegalStateException(
 							"read became non-ready during non-blocking read");
 				}
@@ -274,6 +307,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 			}
 			case BodySource.ERROR ->
 			{
+				readyPermit.remove();
 				IOException error = terminalError.get();
 				if (error == null)
 				{
@@ -282,7 +316,11 @@ public final class CkartaServletInputStream extends ServletInputStream
 				}
 				throw error;
 			}
-			default -> throw new IOException("invalid body source result: " + result);
+			default ->
+			{
+				readyPermit.remove();
+				throw new IOException("invalid body source result: " + result);
+			}
 		}
 	}
 
@@ -368,7 +406,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 
 	private void checkReadPermission()
 	{
-		if (!nonBlocking || callbackActive || readyPermit)
+		if (!nonBlocking || Boolean.TRUE.equals(readyPermit.get()))
 		{
 			return;
 		}
@@ -472,8 +510,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 			}
 
 			waitingForData = false;
-			callbackActive = true;
-			readyPermit = true;
+			readyPermit.set(Boolean.TRUE);
 			current.onDataAvailable();
 		}
 		catch (Throwable error)
@@ -482,8 +519,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 		}
 		finally
 		{
-			callbackActive = false;
-			readyPermit = false;
+			readyPermit.remove();
 			callbackScheduled.set(false);
 			if (terminalError.get() == null && source.isFinished())
 			{
@@ -504,26 +540,34 @@ public final class CkartaServletInputStream extends ServletInputStream
 		{
 			return;
 		}
-		enqueueCallback(() ->
+		try
 		{
-			ReadListener currentListener;
-			synchronized (listenerLock)
+			enqueueCallback(() ->
 			{
-				currentListener = listener.get();
-			}
-			if (closed || currentListener == null || terminalError.get() != null)
-			{
-				return;
-			}
-			try
-			{
-				currentListener.onAllDataRead();
-			}
-			catch (Throwable error)
-			{
-				notifyBodyError(error, "ReadListener.onAllDataRead");
-			}
-		});
+				ReadListener currentListener;
+				synchronized (listenerLock)
+				{
+					currentListener = listener.get();
+				}
+				if (closed || currentListener == null || terminalError.get() != null)
+				{
+					return;
+				}
+				try
+				{
+					currentListener.onAllDataRead();
+				}
+				catch (Throwable error)
+				{
+					notifyBodyError(error, "ReadListener.onAllDataRead");
+				}
+			});
+		}
+		catch (RuntimeException error)
+		{
+			allDataReadNotified.set(false);
+			throw error;
+		}
 	}
 
 	private void scheduleError()
@@ -533,28 +577,36 @@ public final class CkartaServletInputStream extends ServletInputStream
 		{
 			return;
 		}
-		enqueueCallback(() ->
+		try
 		{
-			ReadListener currentListener;
-			synchronized (listenerLock)
+			enqueueCallback(() ->
 			{
-				currentListener = listener.get();
-			}
-			IOException error = terminalError.get();
-			if (closed || currentListener == null || error == null)
-			{
-				return;
-			}
-			try
-			{
-				currentListener.onError(error);
-			}
-			catch (Throwable callbackFailure)
-			{
-				/* Terminal error remains authoritative; retain callback diagnostics. */
-				reportDiagnostic("ReadListener.onError", callbackFailure);
-			}
-		});
+				ReadListener currentListener;
+				synchronized (listenerLock)
+				{
+					currentListener = listener.get();
+				}
+				IOException error = terminalError.get();
+				if (closed || currentListener == null || error == null)
+				{
+					return;
+				}
+				try
+				{
+					currentListener.onError(error);
+				}
+				catch (Throwable callbackFailure)
+				{
+					/* Terminal error remains authoritative; retain callback diagnostics. */
+					reportDiagnostic("ReadListener.onError", callbackFailure);
+				}
+			});
+		}
+		catch (RuntimeException submissionFailure)
+		{
+			errorNotified.set(false);
+			throw submissionFailure;
+		}
 	}
 
 	@Override
@@ -563,7 +615,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 		if (closeStarted.compareAndSet(false, true))
 		{
 			closed = true;
-			readyPermit = false;
+			readyPermit.remove();
 			waitingForData = false;
 			source.close();
 		}

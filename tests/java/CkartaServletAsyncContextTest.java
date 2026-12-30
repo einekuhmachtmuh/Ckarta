@@ -341,6 +341,8 @@ public final class CkartaServletAsyncContextTest
 
 		Logger servletLogger = Logger.getLogger(
 				CkartaServletAsyncContext.class.getName());
+		boolean servletUseParentHandlers = servletLogger.getUseParentHandlers();
+		servletLogger.setUseParentHandlers(false);
 		AtomicReference<Throwable> listenerDiagnostic = new AtomicReference<>();
 		Handler listenerHandler = new Handler()
 		{
@@ -424,6 +426,7 @@ public final class CkartaServletAsyncContextTest
 				"async listener diagnostic test");
 		servletLogger.removeHandler(listenerHandler);
 		listenerHandler.close();
+		servletLogger.setUseParentHandlers(servletUseParentHandlers);
 
 		boolean timeoutRejected = false;
 		try
@@ -531,6 +534,58 @@ public final class CkartaServletAsyncContextTest
 			}
 		});
 		assertTrue(!waiting.isReady(), "waiting stream must be non-ready");
+
+		/*
+		 * A readiness observation grants a read permit only to the observing
+		 * thread; it must not authorize a concurrent reader on another thread.
+		 */
+		BodySource permitSource = new BodySource(
+				"p".getBytes(StandardCharsets.US_ASCII));
+		CkartaServletInputStream permitStream =
+				new CkartaServletInputStream(permitSource, executor, true);
+		permitStream.setReadListener(new ReadListener()
+		{
+			@Override
+			public void onDataAvailable()
+			{
+			}
+
+			@Override
+			public void onAllDataRead()
+			{
+			}
+
+			@Override
+			public void onError(Throwable throwable)
+			{
+				throw new AssertionError(throwable);
+			}
+		});
+		assertTrue(permitStream.isReady(), "permit source should be ready");
+		AtomicBoolean foreignReadRejected = new AtomicBoolean();
+		Thread foreignReader = new Thread(() ->
+		{
+			try
+			{
+				permitStream.read();
+			}
+			catch (IllegalStateException expected)
+			{
+				foreignReadRejected.set(true);
+			}
+			catch (IOException failure)
+			{
+				throw new AssertionError(failure);
+			}
+		}, "ckarta-foreign-read-permit");
+		foreignReader.start();
+		foreignReader.join(5000);
+		assertTrue(!foreignReader.isAlive(), "foreign reader should terminate");
+		assertTrue(foreignReadRejected.get(),
+				"readiness permit must not cross threads");
+		assertTrue(permitStream.read() == 'p',
+				"the thread holding the readiness permit can consume the byte");
+
 		boolean illegalRead = false;
 		try
 		{
@@ -544,9 +599,11 @@ public final class CkartaServletAsyncContextTest
 		waitingSource.makeAvailable();
 		assertEquals(1, waitingCallbacks.get(), "readiness callback count");
 
+		AtomicInteger bodySourceDiagnosticCount = new AtomicInteger();
 		BodySource errorSource = new BodySource("e".getBytes(StandardCharsets.US_ASCII));
 		CkartaServletInputStream errored =
-				new CkartaServletInputStream(errorSource, executor, true);
+				new CkartaServletInputStream(errorSource, executor, true,
+						(phase, failure) -> bodySourceDiagnosticCount.incrementAndGet());
 		AtomicReference<Throwable> errorCallback = new AtomicReference<>();
 		AtomicBoolean errorCallbackLockFree = new AtomicBoolean();
 		errored.setReadListener(new ReadListener()
@@ -569,11 +626,24 @@ public final class CkartaServletAsyncContextTest
 						listenerLockAvailableDuringCallback(errored));
 			}
 		});
+		assertTrue(errored.isReady(), "ready source grants a read permit");
 		errorSource.fail(new IOException("boom"));
 		assertTrue(errorCallback.get() != null, "error callback expected");
+		boolean stalePermitReadRejected = false;
+		try
+		{
+			errored.read();
+		}
+		catch (IOException expected)
+		{
+			stalePermitReadRejected = "boom".equals(expected.getMessage());
+		}
+		assertTrue(stalePermitReadRejected,
+				"a prior readiness permit must not allow reads after terminal source error");
 		assertTrue(errorCallbackLockFree.get(),
 				"onError must run without listenerLock");
 		assertTrue("boom".equals(errorCallback.get().getMessage()), "source error must propagate");
+		assertEquals(1, bodySourceDiagnosticCount.get(), "BodySource diagnostic count");
 		errorSource.fail(new IOException("later"));
 		assertTrue("boom".equals(errorCallback.get().getMessage()), "terminal error must be stable");
 
@@ -621,7 +691,8 @@ public final class CkartaServletAsyncContextTest
 		BodySource concurrentSource = new BodySource(
 				"q".getBytes(StandardCharsets.US_ASCII));
 		CkartaServletInputStream concurrentStream =
-				new CkartaServletInputStream(concurrentSource, concurrentExecutor, true);
+				new CkartaServletInputStream(concurrentSource, concurrentExecutor, true,
+						(phase, failure) -> bodySourceDiagnosticCount.incrementAndGet());
 		CountDownLatch dataEntered = new CountDownLatch(1);
 		CountDownLatch releaseData = new CountDownLatch(1);
 		CountDownLatch errorCallbackDone = new CountDownLatch(1);
@@ -734,7 +805,8 @@ public final class CkartaServletAsyncContextTest
 		 */
 		CloseAwareBodySource drainingSource = new CloseAwareBodySource();
 		CkartaServletInputStream drainingStream =
-				new CkartaServletInputStream(drainingSource, executor, false);
+				new CkartaServletInputStream(drainingSource, executor, false,
+						(phase, failure) -> bodySourceDiagnosticCount.incrementAndGet());
 		AtomicReference<Throwable> readFailure = new AtomicReference<>();
 		AtomicReference<Throwable> drainingCloseFailure = new AtomicReference<>();
 		Thread blockingReader = new Thread(() ->
@@ -780,6 +852,8 @@ public final class CkartaServletAsyncContextTest
 				"source storage may be released after read retirement");
 		assertEquals(1, drainingSource.closeCalls.get(),
 				"source close must remain exactly once");
+		assertEquals(3, bodySourceDiagnosticCount.get(),
+				"deliberate BodySource failures must each be reported once");
 
 		System.out.println("CKARTA_SERVLET_ASYNC_API_OK");
 	}

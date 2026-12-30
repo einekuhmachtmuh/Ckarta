@@ -132,7 +132,7 @@ native connection terminal result 現分成三種非錯誤結果：
 | Result | 意義 | Java 行為 |
 |---|---|---|
 | CLAIMED | 此呼叫取得 native terminal ownership | 可發布 Java local terminal |
-| ALREADY_SAME | 同一 terminal event 已由其他 path 先發布 | 可把 delayed notification 視為同一 outcome，不建立第二次 terminal |
-| ALREADY_DIFFERENT | 另一 terminal event 已先發布 | 不得覆寫 native outcome，不發布 Java second terminal |
+| ALREADY_SAME | 同一 terminal event 已由其他 path 先取得 native ownership | 進入 `TERMINAL_PENDING`；不建立第二次 terminal sink/listener/response transition，等待具身份驗證的 winner notification |
+| ALREADY_DIFFERENT | 另一 terminal event 已先取得 native ownership | 進入 `TERMINAL_PENDING`；不覆寫 native winner，不發布 Java second terminal，等待具身份驗證的 winner notification |
 
-negative result 代表 registry/identity/state error，不得被解讀為一般 race。這區分了「同一事件晚到」與「不同事件競爭失敗」，符合 exactly-once terminal outcome 的既有模型。
+negative result 代表 registry/identity/state error，不得被解讀為一般 race。Java 端的 `ALREADY_SAME` 是「native ownership 已由另一呼叫者取得」而非第二次發布許可；只有取得 `CLAIMED` 的呼叫者可以推進 Java terminal sink/listener/response transition。收到 `ALREADY_SAME` 或 `ALREADY_DIFFERENT` 時，Java context 進入 `TERMINAL_PENDING`，封鎖新 task/listener 與 recycle，直到獨立且具身份驗證的 winner-notification contract 傳遞確切勝出結果。該通知路徑尚未整合。這區分了「同一事件晚到」與「不同事件競爭失敗」，符合 exactly-once terminal outcome 的既有模型。

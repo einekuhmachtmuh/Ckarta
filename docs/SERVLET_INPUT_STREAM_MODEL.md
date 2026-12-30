@@ -90,3 +90,12 @@ A deterministic Java regression now blocks inside BodySource.read, starts close 
 - The input stream's four-argument constructor accepts an identity-aware reporter. Its legacy three-argument constructor marks identity as unbound in the server log; the production network/Servlet integration must supply the correlated reporter.
 - A reporter failure must not erase the original callback failure: log both through the fallback logger.
 - Regression tests verify that a ReadListener `onError` exception reaches the injected reporter unchanged. The same server-side observability rule applies to `onDataAvailable`, `onAllDataRead` and BodySource failures.
+
+
+## 11. Readiness publication and thread-local read permits
+
+The readiness permit belongs to the thread that observed readiness. A permit must not be a stream-wide boolean: another thread must not inherit permission to perform a non-blocking read merely because a different thread's `isReady()` returned true. The implementation stores the permit in a `ThreadLocal`, consumes it after a successful data read, and clears it at callback exit.
+
+Before querying BodySource readiness, publish `waitingForData`. If the first readiness observation is false, observe once more; a readiness notification racing either observation can then see the published wait state. When a non-blocking read returns WOULD_BLOCK, publish the wait state and recheck readiness before returning the non-ready error. A read also rechecks the already-published terminal BodySource error before consuming a previously granted thread-local permit, so a stale permit cannot authorize a read after terminal failure. This closes the check-then-sleep gap for the level-triggered BodySource contract; it does not make an edge-triggered source safe unless that source itself guarantees no lost notifications.
+
+All BodySource readiness/finished queries and interest registration occur outside `listenerLock`. Regression coverage verifies that a readiness permit cannot be used from another thread and that the owning thread can consume the available byte. Executor rejection resets the direct all-data/error notification flag; rejection handling for callbacks already queued behind a dispatcher remains an explicit follow-up, because a queue-wide rejection must retire or restore every affected callback state.

@@ -35,6 +35,8 @@ public final class CkartaAsyncContext
 		ACTIVE,
 		COMPLETING,
 		COMPLETED,
+		/* Native has a winner; Java awaits an explicit correlated outcome. */
+		TERMINAL_PENDING,
 		TIMING_OUT,
 		ERRORED,
 		RECYCLED
@@ -43,7 +45,9 @@ public final class CkartaAsyncContext
 	public enum TerminalDecision
 	{
 		CLAIMED,
-		ALREADY_CLAIMED,
+		/* Another caller already owns the same native terminal event. */
+		ALREADY_SAME,
+		/* A different native terminal event owns the request. */
 		LOST,
 		ERROR
 	}
@@ -72,6 +76,10 @@ public final class CkartaAsyncContext
 	private final TerminalGate terminalGate;
 	private final AtomicReference<State> state =
 			new AtomicReference<>(State.ACTIVE);
+	private final Object lifecycleLock = new Object();
+	private int inFlightTasks;
+	/* Protected by lifecycleLock; reserves terminal publication across native arbitration. */
+	private boolean terminalAttemptInProgress;
 	private final AtomicBoolean listenerFired = new AtomicBoolean(false);
 	private final CopyOnWriteArrayList<Listener> listeners =
 			new CopyOnWriteArrayList<>();
@@ -106,21 +114,23 @@ public final class CkartaAsyncContext
 	public void addListener(Listener listener)
 	{
 		Objects.requireNonNull(listener, "listener");
-		checkActive();
-
-		if (state.get() != State.ACTIVE)
+		synchronized (lifecycleLock)
 		{
-			throw new IllegalStateException("async context is no longer active");
+			checkActive();
+			listeners.add(listener);
 		}
-
-		listeners.add(listener);
 	}
 
 	public void start(Runnable runnable)
 	{
 		Objects.requireNonNull(runnable, "runnable");
-		checkActive();
+		synchronized (lifecycleLock)
+		{
+			checkActive();
+			++inFlightTasks;
+		}
 
+		AtomicBoolean taskRetired = new AtomicBoolean(false);
 		try
 		{
 			executor.execute(() ->
@@ -135,16 +145,36 @@ public final class CkartaAsyncContext
 							runnable.getClass().getName(), error);
 					tryTerminate(TerminalEvent.ERROR, error, false);
 				}
+				finally
+				{
+					if (taskRetired.compareAndSet(false, true))
+					{
+						finishTask();
+					}
+				}
 			});
 		}
 		catch (RuntimeException error)
 		{
+			if (taskRetired.compareAndSet(false, true))
+			{
+				finishTask();
+			}
 			if (tryTerminate(TerminalEvent.ERROR, error, true))
 			{
 				throw error;
 			}
 			throw new IllegalStateException(
 					"async operation is no longer active", error);
+		}
+	}
+
+	private void finishTask()
+	{
+		synchronized (lifecycleLock)
+		{
+			--inFlightTasks;
+			lifecycleLock.notifyAll();
 		}
 	}
 
@@ -179,32 +209,91 @@ public final class CkartaAsyncContext
 
 	public void recycle()
 	{
-		if (!state.compareAndSet(State.COMPLETED, State.RECYCLED))
+		synchronized (lifecycleLock)
 		{
-			throw new IllegalStateException(
-					"async context can only be recycled after completion");
+			if (state.get() != State.COMPLETED || inFlightTasks != 0)
+			{
+				throw new IllegalStateException(
+						"async context can only be recycled after completion and task retirement");
+			}
+			state.set(State.RECYCLED);
 		}
 	}
 
 	private boolean tryTerminate(
 			TerminalEvent event, Throwable error, boolean failOnRace)
 	{
-		if (terminalGate != null)
+		/*
+		 * Reserve the lifecycle before calling the native bridge. The bridge
+		 * is deliberately outside lifecycleLock, but no new task/listener or
+		 * second terminal attempt may enter during this gap.
+		 */
+		synchronized (lifecycleLock)
 		{
-			TerminalDecision decision = terminalGate.tryTerminal(event);
-			if (decision == TerminalDecision.ERROR)
+			if (state.get() != State.ACTIVE || terminalAttemptInProgress)
 			{
 				if (failOnRace)
 				{
 					throw new IllegalStateException(
-							"native async terminal arbitration failed");
+							"async operation is no longer active");
 				}
 				return false;
 			}
-			if (decision == TerminalDecision.LOST)
+			terminalAttemptInProgress = true;
+		}
+
+		TerminalDecision decision = TerminalDecision.CLAIMED;
+		try
+		{
+			if (terminalGate != null)
 			{
-				return false;
+				decision = terminalGate.tryTerminal(event);
+				if (decision == null)
+				{
+					decision = TerminalDecision.ERROR;
+				}
 			}
+		}
+		catch (RuntimeException | Error failure)
+		{
+			synchronized (lifecycleLock)
+			{
+				terminalAttemptInProgress = false;
+				lifecycleLock.notifyAll();
+			}
+			throw failure;
+		}
+
+		if (decision == TerminalDecision.ERROR)
+		{
+			synchronized (lifecycleLock)
+			{
+				terminalAttemptInProgress = false;
+				lifecycleLock.notifyAll();
+			}
+			if (failOnRace)
+			{
+				throw new IllegalStateException(
+						"native async terminal arbitration failed");
+			}
+			return false;
+		}
+		if (decision == TerminalDecision.LOST
+				|| decision == TerminalDecision.ALREADY_SAME)
+		{
+			synchronized (lifecycleLock)
+			{
+				/*
+				 * Native ownership already exists, but this call does not
+				 * possess the winning event/result needed to publish Java
+				 * listeners or response state. Block further admissions
+				 * until an explicit winner-notification path is integrated.
+				 */
+				state.set(State.TERMINAL_PENDING);
+				terminalAttemptInProgress = false;
+				lifecycleLock.notifyAll();
+			}
+			return false;
 		}
 
 		State terminalState = switch (event)
@@ -214,9 +303,16 @@ public final class CkartaAsyncContext
 			default -> State.ERRORED;
 		};
 
-		if (!state.compareAndSet(State.ACTIVE, terminalState))
+		synchronized (lifecycleLock)
 		{
-			return false;
+			if (!state.compareAndSet(State.ACTIVE, terminalState))
+			{
+				terminalAttemptInProgress = false;
+				lifecycleLock.notifyAll();
+				return false;
+			}
+			terminalAttemptInProgress = false;
+			lifecycleLock.notifyAll();
 		}
 
 		RuntimeException sinkFailure = null;
@@ -231,11 +327,25 @@ public final class CkartaAsyncContext
 		}
 		finally
 		{
-			fireListenerOnce(event, error);
-			state.set(State.COMPLETED);
-			if (cycleBinding != null)
+			try
 			{
-				cycleBinding.invalidate();
+				fireListenerOnce(event, error);
+			}
+			finally
+			{
+				/*
+				 * Invalidate the native cycle before publishing COMPLETED.
+				 * recycle() uses the same lock and cannot overtake this edge.
+				 */
+				if (cycleBinding != null)
+				{
+					cycleBinding.invalidate();
+				}
+				synchronized (lifecycleLock)
+				{
+					state.set(State.COMPLETED);
+					lifecycleLock.notifyAll();
+				}
 			}
 		}
 
@@ -287,7 +397,7 @@ public final class CkartaAsyncContext
 
 	private void checkActive()
 	{
-		if (state.get() != State.ACTIVE)
+		if (state.get() != State.ACTIVE || terminalAttemptInProgress)
 		{
 			throw new IllegalStateException(
 					"async context is no longer active");

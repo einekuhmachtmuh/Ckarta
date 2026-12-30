@@ -3,6 +3,7 @@
 #include "../error/ck_error.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +16,13 @@ struct ck_worker_args
 	ck_request_t *requests;
 	size_t request_count;
 	int result;
+	/*
+	 * 0: caller owns the record while waiting;
+	 * 1: caller abandoned it after a failed join, so the worker must free it;
+	 * 2: worker exited before the caller abandoned it, so caller may free it;
+	 * 3: worker owns final cleanup and is freeing the record.
+	 */
+	volatile LONG ownership_state;
 };
 
 /*
@@ -395,6 +403,7 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	int start_status;
 	int option_length;
 	int stop_status;
+	int shutdown_wait_failed = 0;
 
 	start_status = ck_runtime_load_jvm(runtime);
 	if (start_status != 0)
@@ -447,10 +456,39 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 			DWORD error = GetLastError();
 			runtime->shutdown_status = -(int)(error == ERROR_SUCCESS
 					? ERROR_GEN_FAILURE : error);
+			shutdown_wait_failed = 1;
 			break;
 		}
 	}
+
+	/*
+	 * Admission is closed by shutdown_requested. Drain every JNI submission
+	 * worker before stopping Java, destroying the JVM, or releasing runtime
+	 * storage. A condition-wait failure pins the runtime rather than guessing
+	 * that the workers have stopped.
+	 */
+	while (!shutdown_wait_failed && start_status == 0
+			&& runtime->active_dispatch_workers != 0UL)
+	{
+		if (!SleepConditionVariableCS(&runtime->condition,
+				&runtime->lock, INFINITE))
+		{
+			DWORD error = GetLastError();
+			if (runtime->shutdown_status == 0)
+			{
+				runtime->shutdown_status = -(int)(error == ERROR_SUCCESS
+						? ERROR_GEN_FAILURE : error);
+			}
+			shutdown_wait_failed = 1;
+		}
+	}
 	LeaveCriticalSection(&runtime->lock);
+
+	if (shutdown_wait_failed)
+	{
+		/* Keep the VM, callback binding, queue and runtime pinned. */
+		return 0;
+	}
 
 	if (start_status == 0)
 	{
@@ -568,25 +606,39 @@ static int ck_call_dispatch_async(JNIEnv *env,
 	return 0;
 }
 
+static void ck_runtime_dispatch_worker_leave(ck_runtime_t *runtime)
+{
+	EnterCriticalSection(&runtime->lock);
+	if (runtime->active_dispatch_workers != 0UL)
+	{
+		--runtime->active_dispatch_workers;
+	}
+	WakeConditionVariable(&runtime->condition);
+	LeaveCriticalSection(&runtime->lock);
+}
+
 static unsigned __stdcall ck_worker_main(void *argument)
 {
 	struct ck_worker_args *worker = (struct ck_worker_args *)argument;
+	ck_runtime_t *runtime = worker->runtime;
 	JNIEnv *env = NULL;
 	jint result;
 	size_t i;
+	unsigned exit_code = 0U;
+	LONG handoff;
 
 	if (worker->request_count == 0)
 	{
 		worker->result = -1;
-		return 1;
+		goto worker_done;
 	}
 
-	result = (*worker->runtime->vm)->AttachCurrentThread(worker->runtime->vm,
+	result = (*runtime->vm)->AttachCurrentThread(runtime->vm,
 			(void **)&env, NULL);
 	if (result != JNI_OK)
 	{
 		worker->result = (int)result;
-		return 1;
+		goto worker_done;
 	}
 
 	worker->result = 0;
@@ -616,12 +668,25 @@ static unsigned __stdcall ck_worker_main(void *argument)
 		}
 	}
 
-	if ((*worker->runtime->vm)->DetachCurrentThread(worker->runtime->vm) != JNI_OK
+	if ((*runtime->vm)->DetachCurrentThread(runtime->vm) != JNI_OK
 			&& worker->result == 0)
 	{
 		worker->result = -1;
 	}
-	return 0;
+
+worker_done:
+	/*
+	 * This is the worker's last access to runtime. Once the count reaches
+	 * zero, shutdown may safely stop the JVM and later destroy runtime state.
+	 */
+	ck_runtime_dispatch_worker_leave(runtime);
+	handoff = InterlockedCompareExchange(&worker->ownership_state, 2, 0);
+	if (handoff == 1
+			&& InterlockedCompareExchange(&worker->ownership_state, 3, 1) == 1)
+	{
+		free(worker);
+	}
+	return exit_code;
 }
 
 int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
@@ -634,23 +699,33 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 	DWORD wait_error;
 	int rejected;
 	int worker_result;
+	LONG handoff;
 
-	if (runtime == NULL || requests == NULL || request_count == 0)
+	if (runtime == NULL || requests == NULL || request_count == 0
+			|| !runtime->sync_initialized)
 	{
-		return -1;
+		return -ERROR_INVALID_PARAMETER;
 	}
+
 	EnterCriticalSection(&runtime->lock);
-	rejected = runtime->vm == NULL || runtime->shutdown_requested
-			|| runtime->shutdown_complete;
+	rejected = !runtime->sync_initialized || runtime->shutdown_requested
+			|| runtime->shutdown_complete || runtime->shutdown_joining
+			|| runtime->vm == NULL
+			|| runtime->active_dispatch_workers == ULONG_MAX;
+	if (!rejected)
+	{
+		++runtime->active_dispatch_workers;
+	}
 	LeaveCriticalSection(&runtime->lock);
 	if (rejected)
 	{
-		return -1;
+		return -ERROR_SHUTDOWN_IN_PROGRESS;
 	}
 
 	worker = (struct ck_worker_args *)calloc(1, sizeof(*worker));
 	if (worker == NULL)
 	{
+		ck_runtime_dispatch_worker_leave(runtime);
 		return -ERROR_NOT_ENOUGH_MEMORY;
 	}
 	worker->runtime = runtime;
@@ -662,6 +737,7 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 	{
 		int error = errno == 0 ? ERROR_NOT_ENOUGH_MEMORY : errno;
 		free(worker);
+		ck_runtime_dispatch_worker_leave(runtime);
 		return -error;
 	}
 	thread = (HANDLE)thread_value;
@@ -685,14 +761,22 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 		}
 		WakeConditionVariable(&runtime->condition);
 		LeaveCriticalSection(&runtime->lock);
-		(void)CloseHandle(thread);
+
 		/*
-		 * Do not free worker: the thread may still use it. The caller must
-		 * retain runtime, request objects, and borrowed body storage until
-		 * process termination if this exceptional join failure occurs.
+		 * Transfer argument ownership to the worker unless it has already
+		 * completed its final runtime access. This avoids both use-after-free
+		 * and leaking the argument if the injected/real wait failure races
+		 * with a fast worker exit.
 		 */
+		handoff = InterlockedCompareExchange(&worker->ownership_state, 1, 0);
+		if (handoff == 2)
+		{
+			free(worker);
+		}
+		(void)CloseHandle(thread);
 		return -(int)wait_error;
 	}
+
 	(void)CloseHandle(thread);
 	worker_result = worker->result;
 	free(worker);
@@ -922,20 +1006,40 @@ int ck_runtime_shutdown(ck_runtime_t *runtime)
 		return -ERROR_INVALID_PARAMETER;
 
 	EnterCriticalSection(&runtime->lock);
-	if (runtime->shutdown_complete)
+	for (;;)
 	{
-		status = runtime->shutdown_status;
-		LeaveCriticalSection(&runtime->lock);
-		return status;
+		if (runtime->shutdown_complete)
+		{
+			status = runtime->shutdown_status;
+			LeaveCriticalSection(&runtime->lock);
+			return status;
+		}
+		if (runtime->shutdown_joining)
+		{
+			/*
+			 * A concurrent caller must not wait on a HANDLE that another
+			 * caller may close. It can retry after the current owner returns.
+			 */
+			LeaveCriticalSection(&runtime->lock);
+			return -ERROR_BUSY;
+		}
+		if (!runtime->bootstrap_thread_started
+				|| runtime->bootstrap_thread == NULL)
+		{
+			LeaveCriticalSection(&runtime->lock);
+			return -1;
+		}
+
+		/*
+		 * Claim the sole right to wait for and close the bootstrap HANDLE.
+		 * Other callers receive ERROR_BUSY and may retry after this owner returns.
+		 */
+		runtime->shutdown_requested = 1;
+		runtime->shutdown_joining = 1;
+		WakeConditionVariable(&runtime->condition);
+		thread = runtime->bootstrap_thread;
+		break;
 	}
-	if (!runtime->bootstrap_thread_started || runtime->bootstrap_thread == NULL)
-	{
-		LeaveCriticalSection(&runtime->lock);
-		return -1;
-	}
-	runtime->shutdown_requested = 1;
-	WakeConditionVariable(&runtime->condition);
-	thread = runtime->bootstrap_thread;
 	LeaveCriticalSection(&runtime->lock);
 
 	wait_result = ck_runtime_wait_for_single_object(thread, INFINITE,
@@ -955,16 +1059,42 @@ int ck_runtime_shutdown(ck_runtime_t *runtime)
 		{
 			runtime->shutdown_status = -(int)wait_error;
 		}
+		runtime->shutdown_joining = 0;
+		status = runtime->shutdown_status;
+		WakeConditionVariable(&runtime->condition);
 		LeaveCriticalSection(&runtime->lock);
-		return -(int)wait_error;
+		return status;
 	}
-	(void)CloseHandle(thread);
+
+	if (!CloseHandle(thread))
+	{
+		wait_error = GetLastError();
+		if (wait_error == ERROR_SUCCESS)
+		{
+			wait_error = ERROR_GEN_FAILURE;
+		}
+		EnterCriticalSection(&runtime->lock);
+		if (runtime->shutdown_status == 0)
+		{
+			runtime->shutdown_status = -(int)wait_error;
+		}
+		runtime->shutdown_joining = 0;
+		status = runtime->shutdown_status;
+		WakeConditionVariable(&runtime->condition);
+		LeaveCriticalSection(&runtime->lock);
+		return status;
+	}
 
 	EnterCriticalSection(&runtime->lock);
-	runtime->bootstrap_thread = NULL;
-	runtime->bootstrap_thread_started = 0;
-	runtime->shutdown_complete = 1;
+	if (runtime->bootstrap_thread == thread)
+	{
+		runtime->bootstrap_thread = NULL;
+		runtime->bootstrap_thread_started = 0;
+		runtime->shutdown_complete = 1;
+	}
+	runtime->shutdown_joining = 0;
 	status = runtime->shutdown_status;
+	WakeConditionVariable(&runtime->condition);
 	LeaveCriticalSection(&runtime->lock);
 	return status;
 }
@@ -974,6 +1104,14 @@ void ck_runtime_destroy(ck_runtime_t *runtime)
 	if (runtime == NULL || !runtime->sync_initialized
 			|| !runtime->shutdown_complete || runtime->vm != NULL)
 		return;
+	EnterCriticalSection(&runtime->lock);
+	if (runtime->active_dispatch_workers != 0UL
+			|| runtime->shutdown_joining)
+	{
+		LeaveCriticalSection(&runtime->lock);
+		return;
+	}
+	LeaveCriticalSection(&runtime->lock);
 	if (runtime->completion_queue_initialized)
 	{
 		ck_completion_queue_destroy(&runtime->completion_queue);

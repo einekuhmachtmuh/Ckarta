@@ -238,14 +238,14 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Microsoft Win32 System Error Codes defines 1236 as `ERROR_CONNECTION_ABORTED`: “The network connection was aborted by the local system.”（「網路連線已由本機系統中止。」） Microsoft closesocket documentation separately specifies WSA_OPERATION_ABORTED for canceled pending Winsock operations. The IOCP API documents that failed completion packets are dequeued with error details available through GetLastError. Keep these evidence layers distinct.
 - Added `cancelled_by_close` to the I/O result. It is true only if the connection SOCKET is already invalid because the owner successfully closed it and the raw IOCP status is either `ERROR_OPERATION_ABORTED` (995) or the observed `ERROR_CONNECTION_ABORTED` (1236). The raw `result.error` is preserved unchanged.
 - Updated the loopback test to assert both close-cancellation classification and the bounded set of raw completion statuses, and updated the canonical event, connection, cancellation, build and work-state documents. This second correction remains pending Windows UCRT64 CI.
- 
+
 ## 2026-12-30 — remove the remaining cancellation assertion mismatch
 
 - Windows UCRT64 Actions run 978 (commit `8c94e9e03dcfe81b6bab2fb69ce452ca3c6d5dd1`) still failed at the final `assert(io_result.error == ERROR_OPERATION_ABORTED)`.
 - The run emitted no `CK_NET_CANCEL_COMPLETION_STATUS` diagnostic. Given the preceding condition, this means `cancelled_by_close` was true and the raw completion status was in the allowed set (995 or 1236); the subsequent stale assertion still rejected the observed 1236.
 - Replaced the stale assertion with two explicit checks: `cancelled_by_close` must be true, and raw `result.error` must be `ERROR_OPERATION_ABORTED` or `ERROR_CONNECTION_ABORTED`.
 - The latest test/documentation commit's Windows UCRT64 workflow is pending; no success is claimed until it completes.
- 
+
 ## 2026-12-30 — Windows UCRT64 verification of cancellation fix
 
 - Run 979 (commit `c3e296716e7c7a166498b82e8ec118098664acc9`) repeated the run-978 failure because it still contained the stale `ERROR_OPERATION_ABORTED`-only assertion.
@@ -525,3 +525,14 @@ Append-only record. Add one concise entry per completed work session; keep techn
   - `1 error`; `make: *** [Makefile:10: test] Error 1`; Actions process exit code 2. Correction commit `fdce87f8de60cf89cb9499d5ebddee07ff1c54ec` removed the obsolete counter increment.
 - Verification: exact corrected HEAD `fdce87f8de60cf89cb9499d5ebddee07ff1c54ec` passed run #1223 (ID `52688263883`) with all steps successful: UCRT64 environment verification, Debug Build and test, Release build, Clean generated build, JDK and checkout post-job cleanup.
 - Scope limit: BodySource storage behavior is verified only with a deterministic Java model source. No production JNI/native BodySource, real HTTP-to-Servlet request lifecycle, production network worker dispatch, or global network shutdown drain exists yet.
+
+
+## 2026-12-30 — Reassess secure_advice and harden Java/native lifecycle ownership
+
+- Reassessed `secure_advice.txt` against the live branch. The report states baseline `102ba9e`; the pre-change branch HEAD `4414b192a231238aab59872651f27f53c4123014` was 15 commits ahead and 0 behind. Its 16 PoC results were not rerun. Only the findings explicitly revalidated in `docs/SECURITY_BASELINE.md` are marked addressed or partial; the remaining IDs stay open/unrevalidated.
+- Native JNI runtime change: reserve active dispatch-worker count before thread creation, undo reservation on allocation/create failure, release it after the worker's last runtime access, drain before Java/JVM teardown, and refuse runtime destruction while active. The worker argument record now has a one-owner handoff on join failure. A single shutdown caller owns bootstrap HANDLE wait/close; concurrent callers get `ERROR_BUSY`, and failed waits retain the handle.
+- Native regression: block the mock AttachCurrentThread call, inject dispatch-worker WAIT_FAILED, attempt runtime destruction with otherwise-clean destroy preconditions, assert queue/runtime remain live, then release/wait the worker and verify cleanup becomes possible. A second controlled Win32 thread test holds bootstrap HANDLE joining in one caller and verifies another caller receives `-ERROR_BUSY`; after release, the original caller completes the one successful close.
+- Java AsyncContext change: reserve terminal admission under one lifecycle lock while keeping native bridge calls outside the lock; map `ALREADY_SAME`/`ALREADY_DIFFERENT` to fail-closed `TERMINAL_PENDING`; count in-flight start tasks with exactly-once retirement; prevent recycle until tasks retire; invalidate the native cycle before publishing COMPLETED. Added deterministic tests for arbitration/admission races, in-flight recycle and duplicate native terminal arbitration.
+- Servlet input stream change: thread-local readiness permits, wait-state publication before source readiness checks, readiness recheck after WOULD_BLOCK, BodySource state queries outside listenerLock, reject reads after a previously published terminal source error, and direct-rejection rollback for all-data/error flags. Added cross-thread/stale-permit regressions.
+- Diagnostic output: test loggers no longer propagate expected diagnostic failures to the console; tests capture and assert the original terminal sink/listener and async-start-task Throwables. BodySource tests use injected reporters and assert each deliberate failure was reported.
+- Verification status at commit preparation: Windows UCRT64 Actions has not yet run on this new tree. No local Windows/UCRT64 build is claimed.

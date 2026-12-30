@@ -41,6 +41,20 @@ static int ck_net_consumer_publish_after_gate(
 	return ck_net_iocp_connection_consumer_publish(gate->consumer, handle);
 }
 
+static void ck_net_consumer_send_all(SOCKET socket_value,
+		const char *data, size_t length)
+{
+	size_t offset = 0;
+
+	while (offset < length)
+	{
+		int sent = send(socket_value, data + offset,
+				(int)(length - offset), 0);
+		assert(sent > 0);
+		offset += (size_t)sent;
+	}
+}
+
 static SOCKET ck_net_consumer_connect(const SOCKADDR_IN *address)
 {
 	SOCKET socket_value = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
@@ -146,7 +160,6 @@ static void ck_net_consumer_http_ingress_and_cancel(void)
 	DWORD transport_error = ERROR_SUCCESS;
 	ck_net_http_input_event_t event;
 	int close_result;
-	DWORD sent = 0;
 
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&registry, 0, sizeof(registry));
@@ -172,8 +185,8 @@ static void ck_net_consumer_http_ingress_and_cancel(void)
 	assert(handle.generation != 0);
 	assert(consumer.entries[handle.slot_index].receive_pending);
 
-	assert(send(client, request_bytes, (int)(sizeof(request_bytes) - 1U), 0)
-			== (int)(sizeof(request_bytes) - 1U));
+	ck_net_consumer_send_all(client, request_bytes,
+			sizeof(request_bytes) - 1U);
 	event = ck_net_consumer_next_ready(&consumer, &handle, &request,
 			&body_data, &body_length, &transport_error);
 	assert(event == CK_NET_HTTP_INPUT_BODY);

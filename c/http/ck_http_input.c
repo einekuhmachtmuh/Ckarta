@@ -216,7 +216,7 @@ int ck_http_input_complete(const ck_http_input_t *input)
 
 void ck_http_input_next_request(ck_http_input_t *input)
 {
-	if (input == NULL)
+	if (input == NULL || !input->message_complete)
 	{
 		return;
 	}

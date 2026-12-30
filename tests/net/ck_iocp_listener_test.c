@@ -64,6 +64,8 @@ int main(void)
 	int small_client_received = 0;
 	int cancel_receive_retired = 0;
 	int cancel_send_retired = 0;
+	int stale_generation_rejected = 0;
+	LONG64 saved_generation;
 	LINGER reset_linger;
 	u_long nonblocking = 1;
 	char received_byte = 0;
@@ -133,21 +135,38 @@ int main(void)
 		if (result == 1)
 		{
 			assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
-			assert(ck_net_connection_retire(&completion, &io_result) == 1);
-			assert(io_result.error == ERROR_SUCCESS);
-			assert(!io_result.cancelled_by_close);
+			assert(!stale_generation_rejected);
 			if (kind == CK_NET_OPERATION_RECEIVE)
 			{
+				/*
+				 * Simulate a completion arriving after this connection token
+				 * has advanced. The owner must reject its payload as stale but
+				 * still retire the operation and release its storage exactly
+				 * once. Restore the live token before the next operation.
+				 */
+				EnterCriticalSection(&connection.lock);
+				saved_generation = connection.generation;
+				connection.generation = saved_generation + 1;
+				LeaveCriticalSection(&connection.lock);
+				assert(ck_net_connection_retire(&completion, &io_result) == 1);
+				EnterCriticalSection(&connection.lock);
+				connection.generation = saved_generation;
+				LeaveCriticalSection(&connection.lock);
+				assert(io_result.error == ERROR_INVALID_DATA);
+				assert(!io_result.cancelled_by_close);
+				assert(!io_result.peer_eof);
 				assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
 				assert(io_result.bytes_transferred == 1);
 				assert(io_result.buffer != NULL);
-				assert(io_result.buffer[0] == sent_byte);
-				assert(!io_result.peer_eof);
+				stale_generation_rejected = 1;
 				small_receive_completed = 1;
 			}
 			else
 			{
 				assert(kind == CK_NET_OPERATION_SEND);
+				assert(ck_net_connection_retire(&completion, &io_result) == 1);
+				assert(io_result.error == ERROR_SUCCESS);
+				assert(!io_result.cancelled_by_close);
 				assert(io_result.kind == CK_NET_OPERATION_SEND);
 				assert(io_result.bytes_transferred == 1);
 				small_send_completed = 1;
@@ -157,6 +176,7 @@ int main(void)
 	}
 	assert(small_receive_completed);
 	assert(small_send_completed);
+	assert(stale_generation_rejected);
 	assert(small_client_received);
 
 	send_payload = (char *)malloc(CK_NET_TEST_SEND_SIZE);

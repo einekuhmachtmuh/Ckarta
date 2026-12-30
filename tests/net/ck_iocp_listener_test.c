@@ -2,6 +2,8 @@
 
 #include <assert.h>
 #include <stdio.h>
+
+#define CK_NET_TEST_PEER_COUNT 2U
 #include <stdlib.h>
 #include <string.h>
 
@@ -41,6 +43,7 @@ int main(void)
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
 	ck_net_connection_t connection;
+	ck_net_connection_t peer_connections[CK_NET_TEST_PEER_COUNT];
 	ck_net_iocp_completion_t completion;
 	ck_net_io_result_t io_result;
 	ck_net_operation_kind_t kind;
@@ -51,6 +54,9 @@ int main(void)
 	SOCKET client_socket = INVALID_SOCKET;
 	SOCKET cancel_client = INVALID_SOCKET;
 	SOCKET reset_client = INVALID_SOCKET;
+	SOCKET peer_clients[CK_NET_TEST_PEER_COUNT] = {
+		INVALID_SOCKET, INVALID_SOCKET
+	};
 	SOCKET unclosed_accept_socket = INVALID_SOCKET;
 	SOCKET accepted_socket = INVALID_SOCKET;
 	int peer_length = (int)sizeof(peer_address);
@@ -76,6 +82,7 @@ int main(void)
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
 	memset(&connection, 0, sizeof(connection));
+	memset(peer_connections, 0, sizeof(peer_connections));
 	memset(&bind_address, 0, sizeof(bind_address));
 	bind_address.sin_family = AF_INET;
 	bind_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -294,6 +301,62 @@ int main(void)
 	ck_net_io_result_release(&io_result);
 	assert(ck_net_connection_close(&connection) == 0);
 	assert(ck_net_connection_destroy(&connection) == 0);
+
+	/*
+	 * Two independent connections have pending receives before both peers
+	 * abort. Each completion must retire against its own connection owner.
+	 */
+	for (i = 0; i < CK_NET_TEST_PEER_COUNT; i++)
+	{
+		assert(ck_net_listener_post_accept(&listener,
+				&unclosed_accept_socket) == 0);
+		assert(unclosed_accept_socket == INVALID_SOCKET);
+		peer_clients[i] = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+				NULL, 0, WSA_FLAG_OVERLAPPED);
+		assert(peer_clients[i] != INVALID_SOCKET);
+		assert(connect(peer_clients[i], (const SOCKADDR *)&local_address,
+				(int)sizeof(local_address)) == 0);
+		wait_for_accept(&runtime, &listener, &accepted_socket);
+		assert(ck_net_connection_init(&runtime, &peer_connections[i],
+				accepted_socket) == 0);
+		accepted_socket = INVALID_SOCKET;
+		assert(ck_net_connection_post_receive(&peer_connections[i])
+				== CK_NET_SUBMISSION_PENDING);
+	}
+	assert(InterlockedCompareExchange(&runtime.active_connections, 0, 0)
+			== (LONG)CK_NET_TEST_PEER_COUNT);
+	reset_linger.l_onoff = 1;
+	reset_linger.l_linger = 0;
+	for (i = 0; i < CK_NET_TEST_PEER_COUNT; i++)
+	{
+		assert(setsockopt(peer_clients[i], SOL_SOCKET, SO_LINGER,
+				(const char *)&reset_linger, (int)sizeof(reset_linger)) == 0);
+		assert(closesocket(peer_clients[i]) == 0);
+		peer_clients[i] = INVALID_SOCKET;
+	}
+	for (i = 0; i < CK_NET_TEST_PEER_COUNT; i++)
+	{
+		assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+		assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+		assert(kind == CK_NET_OPERATION_RECEIVE);
+		assert(ck_net_connection_retire(&completion, &io_result) == 1);
+		assert(io_result.error == WSAECONNRESET
+				|| io_result.error == ERROR_NETNAME_DELETED);
+		assert(!io_result.cancelled_by_close);
+		assert(!io_result.peer_eof);
+		assert(io_result.bytes_transferred == 0);
+		assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
+		ck_net_io_result_release(&io_result);
+	}
+	assert(InterlockedCompareExchange(&runtime.outstanding_operations, 0, 0)
+			== 0);
+	for (i = 0; i < CK_NET_TEST_PEER_COUNT; i++)
+	{
+		assert(ck_net_connection_close(&peer_connections[i]) == 0);
+		assert(ck_net_connection_destroy(&peer_connections[i]) == 0);
+	}
+	assert(InterlockedCompareExchange(&runtime.active_connections, 0, 0)
+			== 0);
 
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
 	cancel_client = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,

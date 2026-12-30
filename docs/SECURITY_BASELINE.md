@@ -74,6 +74,9 @@ Nginx 歷年公開 security advisories 可作為漏洞類型與 regression-test 
 - 檢查每次 pointer advance。
 - 檢查整數加法／乘法溢位。
 - 不依賴 NUL termination（NUL 結尾）作為邊界。
+- parser/decoder 發生 framing error 或 size-limit error 後，狀態必須保持 terminal；不得在同一 instance 上繼續消費後續 bytes。
+- borrowed body span 的 backing storage 必須存活至 consumer acknowledgement；ack 前不得移動、重用或釋放該 storage。
+- 對允許 `(NULL, 0)` 的 incremental API，必須避免 NULL pointer arithmetic，且確認空 feed 不建立假的 body span 或改變 framing progress。
 - 失敗後不可繼續解析未知狀態。
 
 ## 6. Native memory

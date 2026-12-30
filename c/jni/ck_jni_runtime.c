@@ -542,11 +542,13 @@ static unsigned __stdcall ck_worker_main(void *argument)
 int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 	ck_request_t *requests, size_t request_count)
 {
-	struct ck_worker_args worker;
+	struct ck_worker_args *worker;
 	uintptr_t thread_value;
 	HANDLE thread;
 	DWORD wait_result;
+	DWORD wait_error;
 	int rejected;
+	int worker_result;
 
 	if (runtime == NULL || requests == NULL || request_count == 0)
 	{
@@ -561,26 +563,46 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 		return -1;
 	}
 
-	memset(&worker, 0, sizeof(worker));
-	worker.runtime = runtime;
-	worker.requests = requests;
-	worker.request_count = request_count;
+	worker = (struct ck_worker_args *)calloc(1, sizeof(*worker));
+	if (worker == NULL)
+	{
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+	worker->runtime = runtime;
+	worker->requests = requests;
+	worker->request_count = request_count;
 
-	thread_value = _beginthreadex(NULL, 0, ck_worker_main, &worker, 0, NULL);
+	thread_value = _beginthreadex(NULL, 0, ck_worker_main, worker, 0, NULL);
 	if (thread_value == 0)
 	{
-		return errno == 0 ? -ERROR_NOT_ENOUGH_MEMORY : -errno;
+		int error = errno == 0 ? ERROR_NOT_ENOUGH_MEMORY : errno;
+		free(worker);
+		return -error;
 	}
 	thread = (HANDLE)thread_value;
 	wait_result = WaitForSingleObject(thread, INFINITE);
 	if (wait_result != WAIT_OBJECT_0)
 	{
-		DWORD error = GetLastError();
+		wait_error = GetLastError();
+		if (wait_error == ERROR_SUCCESS)
+		{
+			wait_error = ERROR_GEN_FAILURE;
+		}
+		fprintf(stderr,
+				"CKARTA_DISPATCH_WORKER_JOIN_ERROR wait=%lu os_error=%lu\\n",
+				(unsigned long)wait_result, (unsigned long)wait_error);
 		(void)CloseHandle(thread);
-		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		/*
+		 * Do not free worker: the thread may still use it. The caller must
+		 * retain runtime, request objects, and borrowed body storage until
+		 * process termination if this exceptional join failure occurs.
+		 */
+		return -(int)wait_error;
 	}
 	(void)CloseHandle(thread);
-	return worker.result;
+	worker_result = worker->result;
+	free(worker);
+	return worker_result;
 }
 
 int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
@@ -739,20 +761,55 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 	if (!runtime->bootstrap_done || status != 0)
 	{
 		wait_result = WaitForSingleObject(runtime->bootstrap_thread, INFINITE);
-		if (wait_result == WAIT_OBJECT_0)
-		{
-			(void)CloseHandle(runtime->bootstrap_thread);
-		}
-		else if (status == 0)
+		if (wait_result != WAIT_OBJECT_0)
 		{
 			wait_error = GetLastError();
-			status = -(int)(wait_error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : wait_error);
+			if (wait_error == ERROR_SUCCESS)
+			{
+				wait_error = ERROR_GEN_FAILURE;
+			}
+			if (status == 0)
+			{
+				status = -(int)wait_error;
+			}
+			fprintf(stderr,
+					"CKARTA_BOOTSTRAP_JOIN_ERROR wait=%lu os_error=%lu status=%d\\n",
+					(unsigned long)wait_result,
+					(unsigned long)wait_error, status);
+			EnterCriticalSection(&runtime->lock);
+			runtime->shutdown_requested = 1;
+			if (runtime->shutdown_status == 0)
+			{
+				runtime->shutdown_status = status;
+			}
+			WakeConditionVariable(&runtime->condition);
+			LeaveCriticalSection(&runtime->lock);
+			/*
+			 * The bootstrap thread may still reference runtime, its queue,
+			 * and class_path. Preserve them; the caller must retain storage.
+			 */
+			return status == 0 ? -1 : status;
 		}
+
+		(void)CloseHandle(runtime->bootstrap_thread);
 		runtime->bootstrap_thread = NULL;
 		runtime->bootstrap_thread_started = 0;
-		ck_completion_queue_destroy(&runtime->completion_queue);
-		DeleteCriticalSection(&runtime->lock);
-		memset(runtime, 0, sizeof(*runtime));
+		runtime->shutdown_complete = 1;
+		if (status == 0 && runtime->shutdown_status != 0)
+		{
+			status = runtime->shutdown_status;
+		}
+
+		/*
+		 * DestroyJavaVM failure leaves vm, the closed queue, and its callback
+		 * binding live. Do not free or clear any of that storage on rollback.
+		 */
+		if (runtime->vm != NULL)
+		{
+			return status == 0 ? -1 : status;
+		}
+
+		ck_runtime_destroy(runtime);
 		return status == 0 ? -1 : status;
 	}
 	return 0;

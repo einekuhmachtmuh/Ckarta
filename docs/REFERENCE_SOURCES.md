@@ -227,17 +227,17 @@ MSYS2, UCRT64 package page, `mingw-w64-ucrt-x86_64-openssl` (package metadata an
 
 https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-openssl?repo=ucrt64
 
-The UCRT64 file list includes `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`. These are the currently selected shared runtime DLL names for Ckarta's UCRT64 OpenSSL linkage. Recheck the package file list when updating the OpenSSL package/ABI; a renamed DLL must not silently fall back to another path.
+The UCRT64 file list includes `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`; package metadata also declares `mingw-w64-ucrt-x86_64-ca-certificates` as a dependency. These are the currently selected shared runtime DLL names for Ckarta's UCRT64 OpenSSL linkage. The CA bundle remains separate runtime data: copying the two DLLs does not deploy it. Recheck the package file list when updating the OpenSSL package/ABI; a renamed DLL must not silently fall back to another path.
 
 ### Windows PE DLL loading
 
 Microsoft, *Dynamic-link library search order*:
 
-https://learn.microsoft.com/en-us/windows/desktop/Dlls/dynamic-link-library-search-order
+https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order
 
 The documented Windows desktop DLL search order includes the application directory. Ckarta's requirement to copy imported OpenSSL DLLs beside each executable is an explicit application-local deployment policy, not a claim that PE format requires a particular filesystem directory.
 
-Microsoft, *Dynamic-link library security*:
+Microsoft, *Dynamic-Link Library Security*:
 
 https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security
 

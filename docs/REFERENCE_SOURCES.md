@@ -262,6 +262,16 @@ https://sourceware.org/binutils/docs/ld/Options.html
 
 Use PE DllCharacteristics and the PE-target linker options for Windows ASLR/high-entropy VA and NX compatibility. ELF terminology such as PIE and Full RELRO is not to be copied into the Windows PE contract.
 
+### Winsock stream close and completion semantics
+
+Microsoft, *WSARecv function (winsock2.h)*:
+https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
+
+Microsoft, *closesocket function (winsock.h)*:
+https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-closesocket
+
+Use these official contracts to distinguish a successful zero-byte stream receive (graceful peer shutdown), WSAECONNRESET (remote abortive reset), and WSA_OPERATION_ABORTED (an overlapped operation canceled by socket closure). The connection-owner result separately identifies whether Ckarta's local owner successfully closed its socket; raw completion status must be preserved.
+
 ### Windows sanitizer toolchain limitation
 
 MSYS2 MINGW-packages, Issue #3163, *AddressSanitizer does not appear to be available for mingw-w64-x86_64-gcc*:

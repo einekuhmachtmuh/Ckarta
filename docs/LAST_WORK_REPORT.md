@@ -31,10 +31,10 @@
 
 ## Verification
 
-- Exact UCRT64 commit `75b44d2db0bf445f92f293d619f32678373bd8da` and run #1255 evidence were inspected, including the failure log and step conclusions.
-- The corrective source/test/docs changes are prepared and reviewed against the live branch contents. Exact-commit Windows UCRT64 CI for the correction is PENDING.
-- No local MSYS2 UCRT64 compiler, Windows Winsock runtime or Windows JDK execution is available in this editing environment. Do not claim the correction passed until the new exact-commit workflow completes.
-- Run #1253 at `8819eaa9a169ce0ca179e80db3ca5543feb5f4f6` remains the last fully green source/build/test baseline.
+- Exact UCRT64 run #1255 / ID `52751911308` was inspected and its failed assertion traced to the test's invalid assumption that small `SO_SNDBUF`/`SO_RCVBUF` values guarantee a short overlapped WSASend completion.
+- Corrective source/test commit `4d1681e49a076f7cffe52de5df46c77bdc6a095a` passed exact-commit Windows UCRT64 Actions run #1256 / ID `52754969873`. Environment verification, Debug `make test`, Release build, Clean and post-job cleanup all succeeded.
+- The log contains `CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK`, `CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK`, `CKARTA_HTTP_OUTPUT_REQUEST_IDENTITY_OK` and `CKARTA_HTTP_OUTPUT_SEND_CONTINUATION_OK` once each; Debug/Release build markers and PE mitigation/import audits passed.
+- No local MSYS2 UCRT64 compiler, Windows Winsock runtime or Windows JDK execution is available in this editing environment; verification evidence is from the exact-commit Windows runner.
 
 ## Next work
 

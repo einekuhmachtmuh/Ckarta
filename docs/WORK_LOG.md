@@ -774,3 +774,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Tightened production completion validation: `ck_net_connection_retire()` now rejects a completion byte count greater than the `WSABUF.len` submitted for that OVERLAPPED operation, rather than comparing only with the entire logical SEND remainder.
 - Removed the buffer-size tuning that did not provide a deterministic test condition. Updated EVENT_BACKEND, CONNECTION_OWNERSHIP, BUILD_SYSTEM, WORK_STATE and LAST_WORK_REPORT. Exact-commit Windows UCRT64 CI is pending; no local Windows/Winsock execution is claimed.
 - Microsoft API references: WSASend https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasend ; getsockopt https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-getsockopt (checked 2026-12-30).
+
+## 2026-12-30 — Deterministic IOCP SEND continuation regression passed Windows UCRT64 CI
+
+- Exact source/test commit `4d1681e49a076f7cffe52de5df46c77bdc6a095a` passed GitHub Actions run #1256 / ID `52754969873`; workflow `head_sha` matched the branch commit.
+- UCRT64 environment verification, Debug `make test`, Release build, Clean and all post-job cleanup steps succeeded.
+- `CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK`, `CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK`, `CKARTA_HTTP_OUTPUT_REQUEST_IDENTITY_OK` and `CKARTA_HTTP_OUTPUT_SEND_CONTINUATION_OK` each appeared once. Debug and Release `CKARTA_BUILD_OK` each appeared once; PE mitigation flags `00000160` and PE import audits passed.
+- This closes the prior run #1255 test-design failure. It verifies deterministic logical SEND continuation through multiple actual WSASend/IOCP operations; it does not claim provider-level short completion for a single WSABUF, application-level queue backpressure, production listener/worker integration, or local user-machine execution.

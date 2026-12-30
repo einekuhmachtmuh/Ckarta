@@ -240,6 +240,26 @@ int main(void)
 	free(receive_payload);
 	free(send_payload);
 
+	/*
+	 * Reuse the same connection owner's receive slot after a prior
+	 * completion has been retired, then post once more to observe EOF.
+	 */
+	assert(ck_net_connection_post_receive(&connection)
+			>= CK_NET_SUBMISSION_PENDING);
+	assert(send(client_socket, &sent_byte, 1, 0) == 1);
+	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_RECEIVE);
+	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	assert(io_result.error == ERROR_SUCCESS);
+	assert(!io_result.cancelled_by_close);
+	assert(io_result.bytes_transferred == 1);
+	assert(io_result.buffer != NULL);
+	assert(io_result.buffer[0] == sent_byte);
+	assert(!io_result.peer_eof);
+	assert(connection.receive_active == 0);
+	ck_net_io_result_release(&io_result);
+
 	assert(ck_net_connection_post_receive(&connection)
 			>= CK_NET_SUBMISSION_PENDING);
 	assert(shutdown(client_socket, SD_SEND) == 0);

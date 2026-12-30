@@ -163,6 +163,52 @@ static void ck_runtime_unload_jvm(ck_runtime_t *runtime)
 	}
 }
 
+static jint ck_runtime_destroy_jvm(ck_runtime_t *runtime, JavaVM *vm)
+{
+	jint result;
+
+	if (runtime == NULL || vm == NULL || runtime->vm != vm)
+	{
+		return JNI_ERR;
+	}
+
+	result = (*vm)->DestroyJavaVM(vm);
+	if (result != JNI_OK)
+	{
+		if (runtime->shutdown_status == 0)
+		{
+			runtime->shutdown_status = (int)result;
+		}
+		return result;
+	}
+
+	runtime->vm = NULL;
+	ck_native_completion_queue_unbind(&runtime->completion_queue);
+	ck_runtime_unload_jvm(runtime);
+	return JNI_OK;
+}
+
+#ifdef CKARTA_TEST_BUILD
+jint ck_runtime_test_destroy_jvm(ck_runtime_t *runtime)
+{
+	if (runtime == NULL || runtime->vm == NULL)
+	{
+		return JNI_ERR;
+	}
+	return ck_runtime_destroy_jvm(runtime, runtime->vm);
+}
+
+int ck_runtime_test_bind_completion_queue(ck_completion_queue_t *queue)
+{
+	return ck_native_completion_queue_bind(queue);
+}
+
+void ck_runtime_test_unbind_completion_queue(ck_completion_queue_t *queue)
+{
+	ck_native_completion_queue_unbind(queue);
+}
+#endif
+
 static jint ck_native_publish_completion(JNIEnv *env, jclass clazz,
 	jlong request_id, jlong owner_token, jlong lifetime_token,
 	jlong cycle_id, jlong result, jint status)
@@ -377,23 +423,13 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 		runtime->shutdown_status = stop_status;
 	}
 
-	create_result = (*vm)->DestroyJavaVM(vm);
+	create_result = ck_runtime_destroy_jvm(runtime, vm);
 	if (create_result != JNI_OK)
 	{
-		if (runtime->shutdown_status == 0)
-		{
-			runtime->shutdown_status = (int)create_result;
-		}
 		/*
 		 * Keep the closed queue bound and all referenced storage alive if
 		 * the JVM may still have native publishers attached.
 		 */
-	}
-	else
-	{
-		runtime->vm = NULL;
-		ck_native_completion_queue_unbind(&runtime->completion_queue);
-		ck_runtime_unload_jvm(runtime);
 	}
 	return 0;
 }

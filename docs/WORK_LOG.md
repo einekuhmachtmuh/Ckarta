@@ -253,3 +253,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - GitHub Actions run 980 passed all steps on Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13: environment verification, Build and test (including the Winsock listener/connection loopback test), Release build, and Clean generated build.
 - Debug and release PE import audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
 - This verifies the cancellation test correction on the CI runner. PowerShell isolated-PATH runtime probe and independent clean Windows x64 deployment remain pending.
+
+
+## 2026-12-30 — Harden HTTP/1.1 parser and chunked framing
+
+- Re-read the extensionless WORKING_RULES before inspecting the HTTP parser, chunked decoder, input layer, corresponding tests, and canonical HTTP/security documents. Confirmed that HTTP_FRAMING_POLICY.md and SECURITY_BASELINE.md already own the relevant policies; no duplicate document was added.
+- Corrected the proposed RFC interpretation: rejecting CL+TE outright is Ckarta's conservative anti-smuggling policy, not the only RFC 9112 behavior; a syntactically valid but unsupported transfer-coding ending in chunked is classified as 501, while a request whose transfer-coding chain does not end in chunked is malformed framing (400).
+- Hardened request-line separators and request-target octets; reject header controls other than HTAB, NUL, bare CR/LF and DEL; enforce one Host field with Host syntax checks; reject malformed/empty Content-Length elements, unequal duplicates, overflow and malformed Transfer-Encoding lists; reject CL+TE.
+- Hardened chunk extension parsing and chunk/trailer CRLF handling. Added parser, chunked, and input-layer regression tests, including distinct URI-too-long and not-implemented results.
+- Updated the canonical HTTP framing policy, security baseline, and this work-state/log handoff. Absolute-form target authority matching, path normalization/filesystem containment, production response-status mapping/connection-close integration, and fuzzing remain explicit follow-up gates.
+- Windows UCRT64 acceptance for the code-bearing commit is pending; no result from earlier baseline CI is reused as evidence for these changes.

@@ -1,14 +1,16 @@
 #include "ck_http_chunked.h"
 
-#include <ctype.h>
 #include <string.h>
 
 static int is_tchar(unsigned char value)
 {
-	return (value >= '0' && value <= '9')
+	return value != 0 && ((value >= '0' && value <= '9')
 			|| (value >= 'A' && value <= 'Z')
 			|| (value >= 'a' && value <= 'z')
-			|| strchr("!#$%&'*+-.^_`|~", value) != NULL;
+			|| value == '!' || value == '#' || value == '$' || value == '%'
+			|| value == '&' || value == '\'' || value == '*' || value == '+'
+			|| value == '-' || value == '.' || value == '^' || value == '_'
+			|| value == 0x60 || value == '|' || value == '~');
 }
 
 static int hex_value(unsigned char value)
@@ -28,12 +30,52 @@ static int hex_value(unsigned char value)
 	return -1;
 }
 
+static void skip_bws(const char *line, size_t length, size_t *position)
+{
+	while (*position < length && (line[*position] == ' '
+			|| line[*position] == '\t')) (*position)++;
+}
+
+static int consume_token(const char *line, size_t length, size_t *position)
+{
+	size_t start = *position;
+	while (*position < length && is_tchar((unsigned char)line[*position]))
+		(*position)++;
+	return *position != start;
+}
+
+static int consume_quoted_string(const char *line, size_t length,
+	size_t *position)
+{
+	if (*position >= length || line[*position] != '"') return 0;
+	(*position)++;
+	while (*position < length)
+	{
+		unsigned char value = (unsigned char)line[*position];
+		if (value == '"') { (*position)++; return 1; }
+		if (value == '\\')
+		{
+			(*position)++;
+			if (*position >= length) return 0;
+			value = (unsigned char)line[*position];
+			if (!(value == '\t' || value == ' '
+					|| (value >= 0x21 && value <= 0x7e) || value >= 0x80))
+				return 0;
+			(*position)++;
+			continue;
+		}
+		if (!(value == '\t' || value == ' ' || value == 0x21
+				|| (value >= 0x23 && value <= 0x5b)
+				|| (value >= 0x5d && value <= 0x7e) || value >= 0x80))
+			return 0;
+		(*position)++;
+	}
+	return 0;
+}
+
 static int append_line_byte(ck_http_chunked_decoder_t *decoder, unsigned char value)
 {
-	if (decoder->line_length >= sizeof(decoder->line) - 1U)
-	{
-		return 0;
-	}
+	if (decoder->line_length >= sizeof(decoder->line) - 1U) return 0;
 	decoder->line[decoder->line_length++] = (char)value;
 	return 1;
 }
@@ -47,50 +89,47 @@ static int finish_line(ck_http_chunked_decoder_t *decoder)
 static int parse_chunk_size(ck_http_chunked_decoder_t *decoder,
 	uint64_t *chunk_size)
 {
-	size_t pos = 0;
+	size_t position = 0;
 	uint64_t value = 0;
 	int digits = 0;
 
-	while (pos < decoder->line_length)
+	while (position < decoder->line_length)
 	{
-		int digit;
-
-		if (decoder->line[pos] == ';')
-		{
-			break;
-		}
-		digit = hex_value((unsigned char)decoder->line[pos]);
-		if (digit < 0)
-		{
-			return 0;
-		}
-		if (value > (UINT64_MAX - (uint64_t)digit) / 16u)
-		{
-			return 0;
-		}
+		int digit = hex_value((unsigned char)decoder->line[position]);
+		if (digit < 0) break;
+		if (value > (UINT64_MAX - (uint64_t)digit) / 16u) return 0;
 		value = value * 16u + (uint64_t)digit;
-		pos++;
+		position++;
 		digits = 1;
 	}
+	if (!digits) return 0;
 
-	if (!digits)
+	while (position < decoder->line_length)
 	{
-		return 0;
-	}
-
-	if (pos < decoder->line_length && decoder->line[pos] == ';')
-	{
-		for (pos++; pos < decoder->line_length; pos++)
+		skip_bws(decoder->line, decoder->line_length, &position);
+		if (position >= decoder->line_length || decoder->line[position] != ';')
+			return 0;
+		position++;
+		skip_bws(decoder->line, decoder->line_length, &position);
+		if (!consume_token(decoder->line, decoder->line_length, &position))
+			return 0;
+		skip_bws(decoder->line, decoder->line_length, &position);
+		if (position < decoder->line_length && decoder->line[position] == '=')
 		{
-			unsigned char value_byte = (unsigned char)decoder->line[pos];
-			if (value_byte == 0x7f
-					|| (value_byte < 0x20 && value_byte != '\t'))
+			position++;
+			skip_bws(decoder->line, decoder->line_length, &position);
+			if (position < decoder->line_length && decoder->line[position] == '"')
 			{
-				return 0;
+				if (!consume_quoted_string(decoder->line, decoder->line_length,
+						&position)) return 0;
 			}
+			else if (!consume_token(decoder->line, decoder->line_length, &position))
+				return 0;
+			skip_bws(decoder->line, decoder->line_length, &position);
 		}
+		if (position < decoder->line_length && decoder->line[position] != ';')
+			return 0;
 	}
-
 	*chunk_size = value;
 	return 1;
 }
@@ -196,7 +235,8 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 				continue;
 			}
 
-			if (value == '\n')
+			if (value == '\n' || value == 0 || value == 0x7f
+					|| (value < 0x20 && value != '\t'))
 			{
 				return CK_HTTP_CHUNKED_BAD_REQUEST;
 			}
@@ -238,11 +278,19 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 
 		if (decoder->state == CK_HTTP_CHUNKED_DATA_CRLF)
 		{
+			if (position >= length)
+			{
+				break;
+			}
+			if (source[position] != '\r')
+			{
+				return CK_HTTP_CHUNKED_BAD_REQUEST;
+			}
 			if (length - position < 2)
 			{
 				break;
 			}
-			if (source[position] != '\r' || source[position + 1] != '\n')
+			if (source[position + 1] != '\n')
 			{
 				return CK_HTTP_CHUNKED_BAD_REQUEST;
 			}
@@ -290,7 +338,8 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 				decoder->line_length = 0;
 				continue;
 			}
-			if (value == '\n')
+			if (value == '\n' || value == 0 || value == 0x7f
+					|| (value < 0x20 && value != '\t'))
 			{
 				return CK_HTTP_CHUNKED_BAD_REQUEST;
 			}

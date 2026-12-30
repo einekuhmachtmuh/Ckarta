@@ -14,7 +14,9 @@ typedef enum ck_http_input_result
 	CK_HTTP_INPUT_COMPLETE = 2,
 	CK_HTTP_INPUT_BAD_REQUEST = 3,
 	CK_HTTP_INPUT_TOO_LARGE = 4,
-	CK_HTTP_INPUT_EOF_INCOMPLETE = 5
+	CK_HTTP_INPUT_EOF_INCOMPLETE = 5,
+	CK_HTTP_INPUT_NOT_IMPLEMENTED = 6,
+	CK_HTTP_INPUT_URI_TOO_LONG = 7
 } ck_http_input_result_t;
 
 typedef struct ck_http_input

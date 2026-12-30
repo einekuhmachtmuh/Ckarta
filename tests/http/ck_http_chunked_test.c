@@ -128,11 +128,78 @@ static void test_truncated_chunk_data(void)
 	assert(ck_http_chunked_state(&decoder) == CK_HTTP_CHUNKED_DATA_STATE);
 }
 
+
+static ck_http_chunked_result_t feed_one(const void *data,size_t length,
+	ck_http_chunked_decoder_t *decoder,size_t *consumed)
+{
+	const unsigned char *body;size_t body_length;
+	return ck_http_chunked_feed(decoder,data,length,consumed,&body,&body_length);
+}
+static void expect_chunked_bad(const char *input)
+{
+	ck_http_chunked_decoder_t decoder;size_t consumed=0;
+	ck_http_chunked_init(&decoder);
+	assert(feed_one(input,strlen(input),&decoder,&consumed)==CK_HTTP_CHUNKED_BAD_REQUEST);
+}
+static void test_chunk_extensions_are_grammatical(void)
+{
+	expect_chunked_bad("1;=x\r\na\r\n0\r\n\r\n");
+	expect_chunked_bad("1;foo=\r\na\r\n0\r\n\r\n");
+	expect_chunked_bad("1;foo=\"unterminated\r\na\r\n0\r\n\r\n");
+	expect_chunked_bad("1;foo=bar,baz\r\na\r\n0\r\n\r\n");
+	expect_chunked_bad("+1\r\na\r\n0\r\n\r\n");
+	expect_chunked_bad(" 1\r\na\r\n0\r\n\r\n");
+	{
+		const char valid[]="1;foo=\"a,b\\\"c\";flag\r\na\r\n0\r\n\r\n";
+		ck_http_chunked_decoder_t decoder;size_t consumed=0;
+		const unsigned char *body;size_t body_length;
+		ck_http_chunked_init(&decoder);
+		assert(ck_http_chunked_feed(&decoder,valid,sizeof(valid)-1,&consumed,
+				&body,&body_length)==CK_HTTP_CHUNKED_DATA);
+		assert(body_length==1&&body[0]=='a');
+	}
+}
+static void test_chunk_data_crlf_and_last_chunk_crlf(void)
+{
+	ck_http_chunked_decoder_t decoder;size_t consumed=0;
+	const unsigned char *body;size_t body_length;
+	ck_http_chunked_init(&decoder);
+	assert(ck_http_chunked_feed(&decoder,"1\r\naX",5,&consumed,
+			&body,&body_length)==CK_HTTP_CHUNKED_DATA);
+	assert(body_length==1&&body[0]=='a');
+	assert(ck_http_chunked_feed(&decoder,"X",1,&consumed,&body,&body_length)
+			==CK_HTTP_CHUNKED_BAD_REQUEST);
+
+	ck_http_chunked_init(&decoder);
+	assert(ck_http_chunked_feed(&decoder,"0\r\n",3,&consumed,&body,&body_length)
+			==CK_HTTP_CHUNKED_INCOMPLETE);
+	assert(ck_http_chunked_state(&decoder)==CK_HTTP_CHUNKED_TRAILERS);
+	assert(ck_http_chunked_feed(&decoder,"\r",1,&consumed,&body,&body_length)
+			==CK_HTTP_CHUNKED_INCOMPLETE);
+	assert(ck_http_chunked_feed(&decoder,"\r\n",2,&consumed,&body,&body_length)
+			==CK_HTTP_CHUNKED_COMPLETE);
+}
+static void test_trailer_controls_and_colon_whitespace(void)
+{
+	expect_chunked_bad("0\r\nBad Name: x\r\n\r\n");
+	expect_chunked_bad("0\r\nX: a\x01""b\r\n\r\n");
+	{
+		const unsigned char invalid[]="0\r\nX: a\0b\r\n\r\n";
+		ck_http_chunked_decoder_t decoder;size_t consumed=0;
+		ck_http_chunked_init(&decoder);
+		assert(feed_one(invalid,sizeof(invalid)-1,&decoder,&consumed)
+				==CK_HTTP_CHUNKED_BAD_REQUEST);
+	}
+}
+
 int main(void)
 {
 	test_incremental_chunked_body();
 	test_chunk_size_overflow();
 	test_missing_data_crlf_rejected();
 	test_truncated_chunk_data();
+	test_chunk_extensions_are_grammatical();
+	test_chunk_data_crlf_and_last_chunk_crlf();
+	test_trailer_controls_and_colon_whitespace();
 	return 0;
 }

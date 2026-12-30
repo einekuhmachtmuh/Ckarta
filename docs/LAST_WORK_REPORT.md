@@ -2,49 +2,30 @@
 
 ## Scope
 
-Investigated the reported Windows UCRT64 cancellation test failure on `UCRT64-dev`. Read the extensionless `WORKING_RULES` first, then WORK_PROMPT, DOCUMENT_MAP, WORK_STATE and the relevant Winsock/IOCP source and canonical lifecycle documents.
+Reviewed and implemented a focused HTTP/1.1 parser/chunked-framing hardening slice on UCRT64-dev. Read the extensionless WORKING_RULES first, then the startup and state documents, followed by the canonical HTTP/security policy and parser, chunked, input, and test sources.
 
-## Root cause
+## Assessment of the proposed changes
 
-The cancellation test posts an overlapped `WSARecv`, closes the accepted socket through its owner, dequeues the failed operation from IOCP, and checks its status. The receive was confirmed pending before close. The Windows runner returned Win32 status 1236 (`ERROR_CONNECTION_ABORTED`), not only the 995 (`ERROR_OPERATION_ABORTED`) value originally hard-coded in the test.
+The core recommendations were relevant. Existing code already rejected whitespace before a field-name colon and obsolete folded headers, and the chunk decoder already had hexadecimal overflow and strict data-CRLF handling; those protections were preserved and covered by tests. The chunk extension grammar and immediate rejection of a wrong first data-terminator octet were incomplete and have been tightened.
 
-The first status-diagnostic fix introduced `cancelled_by_close` as a separate lifecycle classification while preserving `result.error`. It is set only when the owner successfully closed the socket and the raw IOCP completion status is 995 or 1236. Run 978 showed that this classification and bounded status check passed, but a separate old assertion still required 995. Run 979 repeated that stale-assertion failure. The final correction removed this inconsistent assertion and explicitly checks both the classification flag and the two evidenced raw status values.
+The RFC interpretation was refined:
+- RFC 9112 permits a recipient to reject a request containing both Content-Length and Transfer-Encoding. Ckarta chooses outright 400 rejection as its stricter anti-smuggling policy.
+- A transfer-coding chain without final chunked is malformed request framing (400). A syntactically valid chain ending in chunked but containing an unsupported coding is distinguished as 501.
+- An empty Host value is not rejected solely for being empty; RFC 9112 allows it where the target URI has no defined authority. Exactly one Host field remains required.
 
-## Commits
+## Implementation
 
-- `06a247abe7ee011a77f5b567e97347b3266339c6`: distinguished pending and immediate Winsock submissions; added diagnostic output.
-- `8c94e9e03dcfe81b6bab2fb69ce452ca3c6d5dd1`: preserved raw IOCP status and introduced `cancelled_by_close` classification.
-- `1ba415f0e34b208f5f877f25902ae8dda5093d54`: fixed the remaining stale final test assertion and updated work-state documentation.
+- Strict single-SP request-line parsing and request-target ASCII/URI-character validation; rejects controls, whitespace, DEL, obs-text, backslash, fragment markers, and malformed percent escapes. Request-target overflow has a distinct 414 parse/input result.
+- Header parser rejects NUL, bare CR/LF, DEL, and controls other than HTAB; validates field values and retains existing strict field-name and obs-fold rejection.
+- Requires exactly one syntactically valid Host field, including bracketed IPv6/IPvFuture literal and port validation.
+- Content-Length requires non-empty ASCII decimal values with overflow protection; rejects empty list members, trailing commas and unequal values while retaining identical duplicate normalization.
+- Transfer-Encoding parses token/parameter lists, rejects empty/trailing elements, duplicate or non-final chunked, and chunked parameters. CL+TE is rejected.
+- Unsupported transfer-coding with final chunked maps to distinct 501 parse/input results.
+- Chunked decoding enforces chunk extension token/quoted-string syntax and exact CRLF for data and final trailer termination. Tests cover malformed extensions, trailer controls and split input.
+- Updated WORKING_RULES, HTTP_FRAMING_POLICY and SECURITY_BASELINE with incremental RFC 9112/network-security/memory-lifetime review guidance and Nginx advisory reference.
 
-## Final Windows CI evidence
+## Verification limits
 
-GitHub Actions run 980:
-https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52640284210
+No Windows UCRT64 build or workflow result is claimed yet for this code-bearing change. Prior successful IOCP workflow runs predate these HTTP changes and are not evidence for this work. The branch's new exact-HEAD Windows CI must pass before this slice is considered verified.
 
-Commit: `1ba415f0e34b208f5f877f25902ae8dda5093d54`.
-
-All Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 workflow steps passed:
-- Verify UCRT64 environment — success.
-- Build and test — success, including the IOCP listener/connection cancellation loopback test.
-- Release build — success.
-- Clean generated build — success.
-
-Debug and release PE audits each printed `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds printed `CKARTA_BUILD_OK`.
-
-## Normative sources
-
-- Microsoft, “closesocket function (winsock2.h)”: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-closesocket
-- Microsoft, “GetQueuedCompletionStatus function (ioapiset.h)”: https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
-- Microsoft, “System Error Codes (1000-1299)”: https://learn.microsoft.com/windows/win32/debug/system-error-codes--1000-1299-
-- Microsoft, “Windows Sockets Error Codes”: https://learn.microsoft.com/en-us/windows/win32/winsock/windows-sockets-error-codes-2
-- Microsoft, “WSARecv function (winsock2.h)”: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
-
-Microsoft documents `WSA_OPERATION_ABORTED` for pending overlapped Winsock operations canceled by closesocket. It also documents that `GetQueuedCompletionStatus` dequeues failed I/O with error details retrievable by `GetLastError`. The Win32 error table defines 1236 as `ERROR_CONNECTION_ABORTED`: “The network connection was aborted by the local system.”（「網路連線已由本機系統中止。」）The implementation preserves this observed IOCP status rather than converting it to 995.
-
-## Remaining verification limits
-
-The cancellation fix and complete `make test`, release build, PE import audit, and build-directory clean passed in Windows UCRT64 CI. This editing environment did not run a separate local UCRT64 build. The PowerShell isolated-PATH runtime probe and independent clean Windows x64 deployment test remain pending; they are not covered by run 980.
-
-## Next work
-
-Expand concurrent close-versus-success coverage, simultaneous receive/send cancellation, peer reset, stale-generation and exact-once retirement tests. Then integrate receive byte spans with HTTP input state and send cursors with HTTP output state before production IOCP worker and JVM/process shutdown integration.
+Remaining scope includes absolute-form target authority/Host equivalence, path canonicalization and filesystem containment, production HTTP response-status/connection-close integration, HTTP/Winsock state-machine integration, fuzzing, and more memory-lifetime/error-path tests.

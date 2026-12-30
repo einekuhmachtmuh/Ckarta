@@ -40,6 +40,8 @@ unexpected bytes after message body
 
 代理轉送前應根據既定規則重新建立有效訊息框架。
 
+RFC 9112 應隨 parser、input、body 與 proxy implementation 的進度逐步複核，而非只在初次實作時檢查。最少逐步核對 request-line、Host、field-value octets、obs-fold、Content-Length、Transfer-Encoding、chunk extensions、chunk-data CRLF 與 trailers；Ckarta 的具體拒絕政策以 docs/HTTP_FRAMING_POLICY.md 為準。
+
 RFC 9112：
 https://www.rfc-editor.org/rfc/rfc9112.html
 
@@ -57,6 +59,12 @@ TLS handshake timeout
 per-connection buffer cap（每連線緩衝上限）
 global connection cap（全域連線上限）
 per-client limit（每客戶端限制）
+
+### HTTP parser 與記憶體生命週期補充
+
+每次修改網路解析路徑時，除語法與 framing 外，還要追蹤 incomplete input、malformed input、size-limit、EOF、peer reset、timeout、cancellation、retry 與 destroy 路徑的 allocation/ownership/retirement。檢查錯誤分支是否釋放資源且只釋放一次，borrowed span 是否可能超過 backing buffer lifetime，以及錯誤後的 parser/decoder 是否仍可被誤用。
+
+Nginx 歷年公開 security advisories 可作為漏洞類型與 regression-test 設計參考（例如 request-body discard、buffer bounds、use-after-free、memory disclosure）：https://nginx.org/en/security_advisories.html。這些公告不是 Ckarta 存在同一漏洞的證據，也不能取代對 Ckarta 自身 source、ownership 與測試的驗證。
 
 ## 5. C parser security
 

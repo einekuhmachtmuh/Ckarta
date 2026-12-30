@@ -18,7 +18,9 @@ typedef enum ck_http_parse_result
 	CK_HTTP_PARSE_INCOMPLETE = 0,
 	CK_HTTP_PARSE_COMPLETE = 1,
 	CK_HTTP_PARSE_BAD_REQUEST = 2,
-	CK_HTTP_PARSE_HEADER_TOO_LARGE = 3
+	CK_HTTP_PARSE_HEADER_TOO_LARGE = 3,
+	CK_HTTP_PARSE_NOT_IMPLEMENTED = 4,
+	CK_HTTP_PARSE_URI_TOO_LONG = 5
 } ck_http_parse_result_t;
 
 typedef enum ck_http_body_mode
@@ -57,6 +59,7 @@ typedef struct ck_http_parser
 	char buffer[CK_HTTP_MAX_HEADER_BYTES];
 	size_t length;
 	int complete;
+	int failed;
 } ck_http_parser_t;
 
 void ck_http_parser_init(ck_http_parser_t *parser);

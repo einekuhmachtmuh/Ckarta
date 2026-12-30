@@ -78,6 +78,14 @@ ck_http_input_result_t ck_http_input_feed(
 		{
 			return CK_HTTP_INPUT_TOO_LARGE;
 		}
+		if (parse_result == CK_HTTP_PARSE_NOT_IMPLEMENTED)
+		{
+			return CK_HTTP_INPUT_NOT_IMPLEMENTED;
+		}
+		if (parse_result == CK_HTTP_PARSE_URI_TOO_LONG)
+		{
+			return CK_HTTP_INPUT_URI_TOO_LONG;
+		}
 		if (parse_result != CK_HTTP_PARSE_COMPLETE)
 		{
 			return CK_HTTP_INPUT_BAD_REQUEST;

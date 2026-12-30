@@ -175,11 +175,40 @@ static void test_zero_body_completes_at_header(void)
 	assert(body_length == 0);
 }
 
+
+static void test_parser_statuses_survive_input_layer(void)
+{
+	static const char unsupported[] =
+		"POST / HTTP/1.1\r\nHost: x\r\n"
+		"Transfer-Encoding: gzip, chunked\r\n\r\n";
+	ck_http_input_t input;const unsigned char *body;
+	size_t body_length,consumed;
+	ck_http_input_init(&input);
+	assert(ck_http_input_feed(&input,unsupported,sizeof(unsupported)-1,
+			&consumed,&body,&body_length)==CK_HTTP_INPUT_NOT_IMPLEMENTED);
+	assert(body==NULL&&body_length==0);
+
+	{
+		char request[CK_HTTP_MAX_TARGET_BYTES+128];
+		const char prefix[]="GET /";
+		const char suffix[]=" HTTP/1.1\r\nHost: x\r\n\r\n";
+		size_t target_length=CK_HTTP_MAX_TARGET_BYTES+1;
+		size_t request_length=4+target_length+sizeof(suffix)-1;
+		memcpy(request,prefix,sizeof(prefix)-1);
+		memset(request+sizeof(prefix)-1,'a',target_length-1);
+		memcpy(request+4+target_length,suffix,sizeof(suffix)-1);
+		ck_http_input_init(&input);
+		assert(ck_http_input_feed(&input,request,request_length,
+				&consumed,&body,&body_length)==CK_HTTP_INPUT_URI_TOO_LONG);
+	}
+}
+
 int main(void)
 {
 	test_content_length_body_and_pipeline();
 	test_content_length_fragmented_and_eof();
 	test_chunked_body_and_pipeline();
 	test_zero_body_completes_at_header();
+	test_parser_statuses_survive_input_layer();
 	return 0;
 }

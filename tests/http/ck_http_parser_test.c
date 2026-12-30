@@ -57,6 +57,7 @@ static void test_duplicate_equal_content_length(void)
 	const char request[] =
 		"POST / HTTP/1.1\r\n"
 		"Host: localhost\r\n"
+		"Host: localhost\r\n"
 		"Content-Length: 5\r\n"
 		"Content-Length: 5\r\n\r\n";
 	ck_http_parser_t parser;
@@ -73,6 +74,7 @@ static void test_conflicting_content_length(void)
 {
 	const char request[] =
 		"POST / HTTP/1.1\r\n"
+		"Host: localhost\r\n"
 		"Content-Length: 5, 6\r\n\r\n";
 	ck_http_parser_t parser;
 	ck_http_request_t parsed;
@@ -82,10 +84,11 @@ static void test_conflicting_content_length(void)
 	assert(parse_split(request, &parser, &parsed, &consumed) == CK_HTTP_PARSE_BAD_REQUEST);
 }
 
-static void test_chunked_overrides_content_length(void)
+static void test_content_length_and_transfer_encoding_rejected(void)
 {
 	const char request[] =
 		"POST / HTTP/1.1\r\n"
+		"Host: localhost\r\n"
 		"Content-Length: 5\r\n"
 		"Transfer-Encoding: chunked\r\n\r\n";
 	ck_http_parser_t parser;
@@ -93,16 +96,14 @@ static void test_chunked_overrides_content_length(void)
 	size_t consumed;
 
 	ck_http_parser_init(&parser);
-	assert(parse_split(request, &parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
-	assert(parsed.body_mode == CK_HTTP_BODY_CHUNKED);
-	assert(parsed.content_length == 0);
-	assert(parsed.connection_close_required == 1);
+	assert(parse_split(request, &parser, &parsed, &consumed) == CK_HTTP_PARSE_BAD_REQUEST);
 }
 
 static void test_non_chunked_final_transfer_encoding_is_rejected(void)
 {
 	const char request[] =
 		"POST / HTTP/1.1\r\n"
+		"Host: localhost\r\n"
 		"Transfer-Encoding: gzip\r\n\r\n";
 	ck_http_parser_t parser;
 	ck_http_request_t parsed;
@@ -173,6 +174,104 @@ static void test_connection_persistence(void)
 	assert(request.connection_close_required == 0);
 }
 
+
+static ck_http_parse_result_t parse_one(const void *data,size_t length,
+	ck_http_parser_t *parser,ck_http_request_t *parsed,size_t *consumed)
+{
+	ck_http_parser_init(parser);
+	return ck_http_parser_feed(parser,data,length,consumed,parsed);
+}
+static void expect_bad(const char *request)
+{
+	ck_http_parser_t parser;ck_http_request_t parsed;size_t consumed=0;
+	assert(parse_one(request,strlen(request),&parser,&parsed,&consumed)
+			==CK_HTTP_PARSE_BAD_REQUEST);
+}
+static void test_invalid_field_controls_and_lines(void)
+{
+	static const unsigned char nul_request[] =
+		"GET / HTTP/1.1\r\nHost: x\r\nX: a\0b\r\n\r\n";
+	static const unsigned char lf_request[] =
+		"GET / HTTP/1.1\r\nHost: x\nX: b\r\n\r\n";
+	static const unsigned char cr_request[] =
+		"GET / HTTP/1.1\r\nHost: x\rX: b\r\n\r\n";
+	static const unsigned char del_request[] =
+		"GET / HTTP/1.1\r\nHost: x\r\nX: a\x7f""b\r\n\r\n";
+	static const unsigned char ctl_request[] =
+		"GET / HTTP/1.1\r\nHost: x\r\nX: a\x01""b\r\n\r\n";
+	ck_http_parser_t parser;ck_http_request_t parsed;size_t consumed;
+	assert(parse_one(nul_request,sizeof(nul_request)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_BAD_REQUEST);
+	assert(parse_one(lf_request,sizeof(lf_request)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_BAD_REQUEST);
+	assert(parse_one(cr_request,sizeof(cr_request)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_BAD_REQUEST);
+	assert(parse_one(del_request,sizeof(del_request)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_BAD_REQUEST);
+	assert(parse_one(ctl_request,sizeof(ctl_request)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_BAD_REQUEST);
+}
+static void test_header_name_whitespace_and_obs_fold(void)
+{
+	expect_bad("GET / HTTP/1.1\r\nHost: x\r\nHost : y\r\n\r\n");
+	expect_bad("GET / HTTP/1.1\r\nHost: x\r\n X-Fold: y\r\n\r\n");
+}
+static void test_host_requirement_and_validation(void)
+{
+	expect_bad("GET / HTTP/1.1\r\n\r\n");
+	expect_bad("GET / HTTP/1.1\r\nHost: x\r\nHost: y\r\n\r\n");
+	expect_bad("GET / HTTP/1.1\r\nHost: [not-ipv6]\r\n\r\n");
+	expect_bad("GET / HTTP/1.1\r\nHost: example.test:abc\r\n\r\n");
+	{
+		const char valid[]="GET / HTTP/1.1\r\nHost: [2001:db8::1]:443\r\n\r\n";
+		ck_http_parser_t parser;ck_http_request_t parsed;size_t consumed;
+		assert(parse_one(valid,sizeof(valid)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_COMPLETE);
+	}
+}
+static void test_request_line_separator_and_target_validation(void)
+{
+	expect_bad("GET  / HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("GET\t/ HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("GET /bad\\path HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("GET /bad%2 HTTP/1.1\r\nHost: x\r\n\r\n");
+	expect_bad("GET /bad#fragment HTTP/1.1\r\nHost: x\r\n\r\n");
+	{
+		char request[CK_HTTP_MAX_TARGET_BYTES+128];
+		ck_http_parser_t parser;ck_http_request_t parsed;size_t consumed;
+		const char prefix[]="GET /";
+		const char suffix[]=" HTTP/1.1\r\nHost: x\r\n\r\n";
+		size_t target_length=CK_HTTP_MAX_TARGET_BYTES+1;
+		size_t extra_length=target_length-1;
+		size_t request_length=4+target_length+sizeof(suffix)-1;
+		memcpy(request,prefix,sizeof(prefix)-1);
+		memset(request+sizeof(prefix)-1,'a',extra_length);
+		memcpy(request+4+target_length,suffix,sizeof(suffix)-1);
+		assert(parse_one(request,request_length,&parser,&parsed,&consumed)==CK_HTTP_PARSE_URI_TOO_LONG);
+	}
+}
+static void test_content_length_empty_trailing_and_overflow(void)
+{
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length:\r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length:   \r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5,\r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: ,5\r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5,,5\r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 18446744073709551616\r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +5\r\n\r\n");
+	{
+		const char same[]="POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5, 5\r\n\r\n";
+		ck_http_parser_t parser;ck_http_request_t parsed;size_t consumed;
+		assert(parse_one(same,sizeof(same)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_COMPLETE);
+		assert(parsed.content_length==5);
+	}
+}
+static void test_transfer_encoding_list_validation(void)
+{
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked,\r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, chunked\r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked, gzip\r\n\r\n");
+	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip\r\n\r\n");
+	{
+		const char unsupported[]="POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: gzip, chunked\r\n\r\n";
+		ck_http_parser_t parser;ck_http_request_t parsed;size_t consumed;
+		assert(parse_one(unsupported,sizeof(unsupported)-1,&parser,&parsed,&consumed)==CK_HTTP_PARSE_NOT_IMPLEMENTED);
+	}
+}
 int main(void)
 {
 	test_valid_content_length();
@@ -183,5 +282,11 @@ int main(void)
 	test_bad_request_line();
 	test_header_too_large();
 	test_connection_persistence();
+	test_invalid_field_controls_and_lines();
+	test_header_name_whitespace_and_obs_fold();
+	test_host_requirement_and_validation();
+	test_request_line_separator_and_target_validation();
+	test_content_length_empty_trailing_and_overflow();
+	test_transfer_encoding_list_validation();
 	return 0;
 }

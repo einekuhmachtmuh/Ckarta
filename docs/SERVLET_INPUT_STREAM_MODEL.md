@@ -68,3 +68,16 @@ Nginx 1.30.4 and Tomcat 11.0.25 implementation references are pinned in docs/REF
 - Tests must check lock availability from another thread during each callback, inject a terminal error while onDataAvailable is blocked on a multi-thread Executor, and race close calls while asserting exactly-once BodySource.close.
 
 The standalone Java tests now exercise callback lock availability, serialized callbacks, stable terminal errors, and exactly-once source close. Their Windows UCRT64 evidence is recorded in WORK_STATE.md. They do not prove a production native body-source binding or Servlet 6.1 TCK compatibility.
+
+
+## 9. BodySource close/read lifetime boundary
+
+The stream's closed flag prevents new application reads after close begins, but that check alone cannot synchronize a read that already passed the check with source reclamation. BodySource is therefore responsible for the final storage-lifetime boundary:
+
+- Every BodySource method that can touch source state (read, readiness/error-interest registration, isReady and isFinished) must be safe when called concurrently with close.
+- close atomically prevents new source operations, signals cancellation to any blocking read, and waits for all in-flight read/interest-registration calls to leave before releasing storage referenced by those calls.
+- Cancellation and reclamation are separate events. A close request may wake a blocking read, but it must not release the read's backing memory until that read has returned.
+- Source callbacks must not be invoked while holding a source lock. A readiness/error registration may notify synchronously, so it must obey the same lock/callback boundary.
+- The stream calls BodySource.close at most once. A source implementation must still enforce its own atomic check/use and in-flight-call lifetime rules; the stream's close flag is not a substitute.
+
+A deterministic Java regression now blocks inside BodySource.read, starts close on another thread, verifies that cancellation is requested while backing storage remains live, then releases the read and verifies storage reclamation completes afterward. This validates the adapter/source contract with a model source, not a production JNI/native source, which remains unimplemented.

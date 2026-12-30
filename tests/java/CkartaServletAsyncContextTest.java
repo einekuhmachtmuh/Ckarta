@@ -211,6 +211,97 @@ public final class CkartaServletAsyncContextTest
 		}
 	}
 
+
+	private static final class CloseAwareBodySource
+			implements CkartaServletInputStream.BodySource
+	{
+		private final AtomicInteger activeReads = new AtomicInteger();
+		private final AtomicInteger closeCalls = new AtomicInteger();
+		private final AtomicBoolean released = new AtomicBoolean();
+		private final CountDownLatch readEntered = new CountDownLatch(1);
+		private final CountDownLatch cancelRequested = new CountDownLatch(1);
+		private final CountDownLatch cancelObserved = new CountDownLatch(1);
+		private final CountDownLatch allowReadExit = new CountDownLatch(1);
+		private final CountDownLatch readExited = new CountDownLatch(1);
+
+		@Override
+		public int read(ByteBuffer destination, boolean blocking) throws IOException
+		{
+			activeReads.incrementAndGet();
+			readEntered.countDown();
+			try
+			{
+				if (!cancelRequested.await(5, TimeUnit.SECONDS))
+				{
+					throw new IOException("close did not cancel the read");
+				}
+				cancelObserved.countDown();
+				if (!allowReadExit.await(5, TimeUnit.SECONDS))
+				{
+					throw new IOException("test did not release the cancelled read");
+				}
+				throw new IOException("body source closed");
+			}
+			catch (InterruptedException error)
+			{
+				Thread.currentThread().interrupt();
+				throw new IOException("read interrupted", error);
+			}
+			finally
+			{
+				if (activeReads.decrementAndGet() == 0)
+				{
+					readExited.countDown();
+				}
+			}
+		}
+
+		@Override
+		public boolean isReady()
+		{
+			return false;
+		}
+
+		@Override
+		public boolean isFinished()
+		{
+			return false;
+		}
+
+		@Override
+		public void setReadInterest(Runnable onReady)
+		{
+		}
+
+		@Override
+		public void setErrorInterest(Consumer<Throwable> onError)
+		{
+		}
+
+		@Override
+		public void close() throws IOException
+		{
+			closeCalls.incrementAndGet();
+			cancelRequested.countDown();
+			if (activeReads.get() != 0)
+			{
+				try
+				{
+					if (!readExited.await(5, TimeUnit.SECONDS))
+					{
+						throw new IOException("close timed out waiting for active read");
+					}
+				}
+				catch (InterruptedException error)
+				{
+					Thread.currentThread().interrupt();
+					throw new IOException("close interrupted", error);
+				}
+			}
+			released.set(true);
+		}
+	}
+
 	public static void main(String[] args) throws Exception
 	{
 		Executor executor = Runnable::run;
@@ -535,6 +626,60 @@ public final class CkartaServletAsyncContextTest
 		assertTrue(closeFailure.get() == null, "concurrent close should not fail");
 		assertEquals(1, closeSource.closeCalls.get(),
 				"BodySource.close must be invoked exactly once");
+
+
+		/*
+		 * BodySource.close must cancel but retain storage until an in-flight
+		 * source read has returned.
+		 */
+		CloseAwareBodySource drainingSource = new CloseAwareBodySource();
+		CkartaServletInputStream drainingStream =
+				new CkartaServletInputStream(drainingSource, executor, false);
+		AtomicReference<Throwable> readFailure = new AtomicReference<>();
+		AtomicReference<Throwable> drainingCloseFailure = new AtomicReference<>();
+		Thread blockingReader = new Thread(() ->
+		{
+			try
+			{
+				drainingStream.read(ByteBuffer.allocate(1));
+			}
+			catch (Throwable failure)
+			{
+				readFailure.set(failure);
+			}
+		}, "ckarta-body-source-reader");
+		blockingReader.start();
+		assertTrue(drainingSource.readEntered.await(5, TimeUnit.SECONDS),
+				"body source read should enter before close");
+		Thread drainingCloser = new Thread(() ->
+		{
+			try
+			{
+				drainingStream.close();
+			}
+			catch (Throwable failure)
+			{
+				drainingCloseFailure.set(failure);
+			}
+		}, "ckarta-body-source-closer");
+		drainingCloser.start();
+		assertTrue(drainingSource.cancelObserved.await(5, TimeUnit.SECONDS),
+				"close should request cancellation of the active read");
+		assertTrue(!drainingSource.released.get(),
+				"source storage must remain live while read is active");
+		drainingSource.allowReadExit.countDown();
+		blockingReader.join(5000);
+		drainingCloser.join(5000);
+		assertTrue(!blockingReader.isAlive() && !drainingCloser.isAlive(),
+				"reader and closer should terminate");
+		assertTrue(readFailure.get() instanceof IOException,
+				"cancelled source read should report IOException");
+		assertTrue(drainingCloseFailure.get() == null,
+				"source close should finish after read retirement");
+		assertTrue(drainingSource.released.get(),
+				"source storage may be released after read retirement");
+		assertEquals(1, drainingSource.closeCalls.get(),
+				"source close must remain exactly once");
 
 		System.out.println("CKARTA_SERVLET_ASYNC_API_OK");
 	}

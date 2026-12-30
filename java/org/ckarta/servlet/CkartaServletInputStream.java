@@ -56,6 +56,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 	private final BodySource source;
 	private final Executor callbackExecutor;
 	private final boolean asyncStarted;
+	private final AtomicBoolean closeStarted = new AtomicBoolean();
 	private final AtomicBoolean callbackScheduled = new AtomicBoolean();
 	private final AtomicBoolean allDataReadNotified = new AtomicBoolean();
 	private final AtomicBoolean errorNotified = new AtomicBoolean();
@@ -500,7 +501,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 	@Override
 	public void close() throws IOException
 	{
-		if (!closed)
+		if (closeStarted.compareAndSet(false, true))
 		{
 			closed = true;
 			readyPermit = false;

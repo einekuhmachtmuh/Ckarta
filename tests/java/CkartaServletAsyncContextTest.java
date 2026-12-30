@@ -1,12 +1,14 @@
 package org.ckarta.servlet;
 
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -73,7 +75,6 @@ public final class CkartaServletAsyncContextTest
 				(proxy, method, args) -> defaultValue(method.getReturnType())));
 	}
 
-
 	private static boolean listenerLockAvailableDuringCallback(
 			CkartaServletInputStream stream)
 	{
@@ -94,9 +95,13 @@ public final class CkartaServletAsyncContextTest
 			contender.start();
 			return acquired.await(1, TimeUnit.SECONDS);
 		}
-		catch (ReflectiveOperationException | InterruptedException error)
+		catch (InterruptedException error)
 		{
 			Thread.currentThread().interrupt();
+			throw new AssertionError("interrupted while inspecting listener callback lock", error);
+		}
+		catch (ReflectiveOperationException error)
+		{
 			throw new AssertionError("could not inspect listener callback lock", error);
 		}
 	}
@@ -126,6 +131,7 @@ public final class CkartaServletAsyncContextTest
 		private Runnable readyListener;
 		private Consumer<Throwable> errorListener;
 		private IOException error;
+		private final AtomicInteger closeCalls = new AtomicInteger();
 
 		BodySource(byte[] data)
 		{
@@ -183,6 +189,7 @@ public final class CkartaServletAsyncContextTest
 		@Override
 		public void close()
 		{
+			closeCalls.incrementAndGet();
 		}
 
 		void makeAvailable()
@@ -413,6 +420,121 @@ public final class CkartaServletAsyncContextTest
 		assertTrue("boom".equals(errorCallback.get().getMessage()), "source error must propagate");
 		errorSource.fail(new IOException("later"));
 		assertTrue("boom".equals(errorCallback.get().getMessage()), "terminal error must be stable");
+
+
+		/*
+		 * A multi-thread executor must not overlap ReadListener callbacks,
+		 * even when a source error arrives while onDataAvailable is running.
+		 */
+		ExecutorService concurrentExecutor = Executors.newFixedThreadPool(2);
+		BodySource concurrentSource = new BodySource(
+				"q".getBytes(StandardCharsets.US_ASCII));
+		CkartaServletInputStream concurrentStream =
+				new CkartaServletInputStream(concurrentSource, concurrentExecutor, true);
+		CountDownLatch dataEntered = new CountDownLatch(1);
+		CountDownLatch releaseData = new CountDownLatch(1);
+		CountDownLatch errorCallbackDone = new CountDownLatch(1);
+		AtomicBoolean dataCallbackRunning = new AtomicBoolean();
+		AtomicBoolean callbackOverlap = new AtomicBoolean();
+		try
+		{
+			concurrentStream.setReadListener(new ReadListener()
+			{
+				@Override
+				public void onDataAvailable()
+				{
+					if (!dataCallbackRunning.compareAndSet(false, true))
+					{
+						callbackOverlap.set(true);
+					}
+					dataEntered.countDown();
+					try
+					{
+						if (!releaseData.await(5, TimeUnit.SECONDS))
+						{
+							callbackOverlap.set(true);
+						}
+					}
+					catch (InterruptedException error)
+					{
+						Thread.currentThread().interrupt();
+						callbackOverlap.set(true);
+					}
+					finally
+					{
+						dataCallbackRunning.set(false);
+					}
+				}
+
+				@Override
+				public void onAllDataRead()
+				{
+					if (dataCallbackRunning.get())
+					{
+						callbackOverlap.set(true);
+					}
+				}
+
+				@Override
+				public void onError(Throwable throwable)
+				{
+					if (dataCallbackRunning.get())
+					{
+						callbackOverlap.set(true);
+					}
+					errorCallbackDone.countDown();
+				}
+			});
+			assertTrue(dataEntered.await(5, TimeUnit.SECONDS),
+					"data callback should start on the executor");
+			concurrentSource.fail(new IOException("concurrent"));
+			releaseData.countDown();
+			assertTrue(errorCallbackDone.await(5, TimeUnit.SECONDS),
+					"queued error callback should complete");
+			assertTrue(!callbackOverlap.get(),
+					"callbacks for one ReadListener must be serialized");
+		}
+		finally
+		{
+			releaseData.countDown();
+			concurrentExecutor.shutdown();
+			assertTrue(concurrentExecutor.awaitTermination(5, TimeUnit.SECONDS),
+					"callback executor should terminate");
+		}
+
+		/* Competing close calls must invoke the source's close exactly once. */
+		BodySource closeSource = new BodySource(new byte[0]);
+		CkartaServletInputStream closeStream =
+				new CkartaServletInputStream(closeSource, executor, false);
+		CountDownLatch closeStart = new CountDownLatch(1);
+		AtomicReference<Throwable> closeFailure = new AtomicReference<>();
+		Runnable closeTask = () ->
+		{
+			try
+			{
+				if (!closeStart.await(5, TimeUnit.SECONDS))
+				{
+					throw new AssertionError("close test start timed out");
+				}
+				closeStream.close();
+			}
+			catch (Throwable failure)
+			{
+				closeFailure.compareAndSet(null, failure);
+			}
+		};
+		Thread firstClose = new Thread(closeTask, "ckarta-stream-close-1");
+		Thread secondClose = new Thread(closeTask, "ckarta-stream-close-2");
+		firstClose.start();
+		secondClose.start();
+		closeStart.countDown();
+		firstClose.join(5000);
+		secondClose.join(5000);
+		assertTrue(!firstClose.isAlive() && !secondClose.isAlive(),
+				"concurrent close threads should terminate");
+		assertTrue(closeFailure.get() == null, "concurrent close should not fail");
+		assertEquals(1, closeSource.closeCalls.get(),
+				"BodySource.close must be invoked exactly once");
 
 		System.out.println("CKARTA_SERVLET_ASYNC_API_OK");
 	}

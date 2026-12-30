@@ -57,7 +57,6 @@ static void test_duplicate_equal_content_length(void)
 	const char request[] =
 		"POST / HTTP/1.1\r\n"
 		"Host: localhost\r\n"
-		"Host: localhost\r\n"
 		"Content-Length: 5\r\n"
 		"Content-Length: 5\r\n\r\n";
 	ck_http_parser_t parser;

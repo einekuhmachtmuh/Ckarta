@@ -166,8 +166,7 @@ int main(void)
 	assert(ck_completion_queue_init(&other_queue) == 0);
 
 	/*
-	 * A separate, independent mock VM models the successful destruction
-	 * path. Do not retry DestroyJavaVM on the partially dismantled instance.
+	 * A separate mock VM exercises the successful destruction path.
 	 */
 	memset(&successful_teardown_runtime, 0,
 			sizeof(successful_teardown_runtime));
@@ -195,13 +194,11 @@ int main(void)
 	ck_runtime_test_unbind_completion_queue(&other_queue);
 	successful_teardown_runtime.shutdown_complete = 1;
 	ck_runtime_destroy(&successful_teardown_runtime);
-	ck_completion_queue_destroy(&other_queue);
 	assert(successful_teardown_runtime.sync_initialized == 0);
 
 	/*
-	 * Exercise both sides of DestroyJavaVM using a fake Invocation API
-	 * vtable. Failed destruction must retain the queue binding and VM;
-	 * successful destruction releases the binding and clears the VM.
+	 * Model a partially completed DestroyJavaVM failure. Keep the native
+	 * publisher, VM pointer, queue, and singleton callback binding pinned.
 	 */
 	memset(&teardown_runtime, 0, sizeof(teardown_runtime));
 	InitializeCriticalSection(&teardown_runtime.lock);
@@ -227,7 +224,6 @@ int main(void)
 	assert(ck_runtime_test_bind_completion_queue(&other_queue) != 0);
 	/* Keep this partially dismantled mock runtime pinned until process exit. */
 	ck_completion_queue_destroy(&other_queue);
-
 
 	/*
 	 * A real invalid Win32 thread handle forces the shutdown join-failure

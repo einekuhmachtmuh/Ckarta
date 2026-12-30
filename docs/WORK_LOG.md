@@ -376,3 +376,9 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Windows UCRT64 run 1113 (ID 52664632513, commit 52e0e95ef522e484932d1f26e07921e4f23292d8) passed Debug Build and test, Release build, Clean and PE audits with both fault paths. Run 1115 (ID 52664812578, commit 8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0) passed the final full workflow; its log includes the expected CKARTA_SHUTDOWN_JOIN_ERROR wait=4294967295 os_error=6, successful smoke, Debug/Release builds, PE mitigation flags 00000160 and import closure roots=2.
 - Limit: fake JNI invocation verifies the C behavior for JNI_ERR/JNI_OK; it does not reproduce an internal HotSpot failure after partially dismantling a JVM. The invalid-handle test exercises the actual WAIT_FAILED branch, but does not simulate a scheduler-induced or transient kernel thread-wait race. Both distinctions are recorded in the handoff.
 - Added Oracle/Windows authority to the owning docs, including Microsoft's WaitForSingleObject function (synchapi.h): https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject.
+
+## 2026-12-30 — Verify final documentation handoff HEAD
+
+- Documentation-only commit 6494185d950b49ace14b6981e012d1cb8c6cb93a passed Windows UCRT64 Actions run 1121 (ID 52665537254). Environment verification, Debug Build and test, Release build and Clean all completed successfully.
+- Run log confirms CKARTA_SHUTDOWN_JOIN_ERROR wait=4294967295 os_error=6 from the injected invalid-handle branch, CKARTA_SMOKE_OK, Debug and Release CKARTA_BUILD_OK, DllCharacteristics flags 00000160, and PE import closure roots=2.
+- The latest source/test commit remains 8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0 and was tested by run 1115; commit 6494185d950b49ace14b6981e012d1cb8c6cb93a changed documentation only.

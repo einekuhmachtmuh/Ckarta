@@ -6,7 +6,7 @@ Read the extensionless root WORKING_RULES first, then followed WORK_PROMPT, DOCU
 
 The product remains a Windows x64 / MSYS2 UCRT64 / OpenJDK 21 smoke executable with transport-independent HTTP components and standalone IPv4 Winsock/IOCP listener/connection slices. It is not yet a production HTTP server: network IOCP workers, connection registry/request identity integration, HTTP byte-stream input/output integration, TLS, Servlet mapping/security enforcement and production network shutdown drain remain unimplemented.
 
-The latest source/test commit is `8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0`. Windows UCRT64 Actions run #1115 (ID 52664812578) passed environment verification, Debug Build and test, Release build and Clean. The branch contains documentation-only changes after this source/test commit; the latest documentation HEAD has its own workflow execution in progress at report preparation time.
+The latest source/test commit is `8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0`. Windows UCRT64 Actions run #1115 (ID 52664812578) passed environment verification, Debug Build and test, Release build and Clean. The documentation-only handoff commit `6494185d950b49ace14b6981e012d1cb8c6cb93a` passed Windows UCRT64 Actions run [#1121](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52665537254), including environment verification, Debug Build and test, Release build and Clean.
 
 ## Omissions found in the previous handoff
 

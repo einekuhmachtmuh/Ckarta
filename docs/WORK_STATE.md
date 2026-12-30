@@ -413,7 +413,7 @@ JAVA-9 end-to-end integration passed exact commit 1591ffc29302cc7a557824d0937035
 - Exact-commit Windows UCRT64 Actions run [#1300 / ID 52800469454](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52800469454) passed on `3c15128dfe8d864ef65f266935fbb546f7a4ad83`; workflow `head_sha` matched exactly. UCRT64/JDK environment verification, Debug Build and test, Release build, Clean, and every post-job cleanup step succeeded. `CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK` appeared once; Debug/Release build success and PE import-closure/mitigation audit markers were present.
 - 本環境無法執行 Windows/MSYS2 UCRT64/Winsock/IOCP；本輪沒有本機 build/test、sanitizer 或 fuzz 結果。
 
-## 33. Active IOCP owners during process-level shutdown — regression extension, exact-commit verification pending
+## 33. Active IOCP owners during process-level shutdown — regression extension and exact-commit verification complete
 
 ### 實際執行了什麼
 
@@ -426,6 +426,6 @@ JAVA-9 end-to-end integration passed exact commit 1591ffc29302cc7a557824d0937035
 ### 如何驗證
 
 - Source/test commit：`dbe5fec354024eca0a00adbef770cf80f0135bc3`。
-- Exact-commit Windows UCRT64 Actions run [#1301 / ID 52862322927](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52862322927)：目前記錄為 **PENDING**；workflow 的 `head_sha` 與 source/test commit 相符，UCRT64/JDK environment verification 已通過，`Build and test` 正在執行。尚未取得完成結果或可讀取的 job log；不得宣稱本 regression 已通過。
+- Exact-commit Windows UCRT64 Actions run [#1301 / ID 52862322927](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52862322927) passed on source/test commit `dbe5fec354024eca0a00adbef770cf80f0135bc3`; workflow `head_sha` matched exactly. UCRT64/JDK environment verification, Debug Build and test, Release build, Clean and every post-job cleanup step succeeded. Both `CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK` and `CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK` appeared exactly once; Debug/Release build success markers and PE import-closure/mitigation audits passed.
 - 本環境未執行本機 MSYS2 UCRT64/Windows build/test，也未執行 sanitizer 或 fuzz。
-- 即使 exact-commit CI 通過，這仍是 standalone component schedule coverage，不等於 exhaustive scheduler coverage、production `main()` integration、TLS data plane、Servlet/TCK 或 process/JVM shutdown integration。
+- 這仍是 standalone component schedule coverage，不等於 exhaustive scheduler coverage、production `main()` integration、TLS data plane、Servlet/TCK 或 process/JVM shutdown integration。

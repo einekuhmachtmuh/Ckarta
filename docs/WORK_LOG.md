@@ -915,3 +915,9 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - The test requires coordinator retries to remain `-ERROR_BUSY` while consumer owners are live, verifies the worker pool remains initialized with both worker reservations, acknowledges the pre-existing body span after drain starts, then closes external clients and retries until cancellation completion and all owner teardown finish. Added `CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK`.
 - Source/test commit: `dbe5fec354024eca0a00adbef770cf80f0135bc3`. Exact-commit Windows UCRT64 Actions run #1301 / ID `52862322927` was in progress at documentation update: environment verification passed; Build and test had not yet reported completion. Its result remains PENDING pending final workflow/job readback.
 - No local MSYS2 UCRT64/Windows test, sanitizer or fuzz was run. No production source, `main()`, TLS, configuration or Servlet/JVM integration changed.
+
+## 2026-12-31 — Verify active-owner process-level IOCP shutdown regression
+
+- Exact source/test commit `dbe5fec354024eca0a00adbef770cf80f0135bc3` passed Windows UCRT64 Actions run #1301 / ID `52862322927`; workflow `head_sha` matched exactly.
+- UCRT64/JDK environment verification, Debug Build and test, Release build, Clean, and every post-job cleanup step succeeded. The new `CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK` marker and existing `CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK` marker each appeared exactly once. Debug/Release build markers and PE import-closure/mitigation audits passed.
+- This verifies the added body-span/pending-RECEIVE/queued-lease schedule on the Windows Actions runner. No local MSYS2 UCRT64 execution, sanitizer, fuzz, exhaustive scheduler proof or production integration is claimed.

@@ -23,6 +23,7 @@
 | RUNNING | timeout wins | request owner | CANCELLING | TIMEOUT | 408/504/close according to phase | cancel Java work; late completion is ignored |
 | RUNNING | client disconnect | connection owner | CANCELLING | CANCELLATION | no client response | connection/resource teardown remains owner-controlled |
 | RUNNING | invariant violation | server control plane | FAILED or FATAL | INTERNAL/FATAL | fail closed; process shutdown if fatal | stop using corrupted state |
+| RUNNING | unknown private JNI completion status | process control plane | FATAL | FATAL | no HTTP response; controlled shutdown | leave request non-terminal; do not publish an ordinary 500 |
 | CANCELLING | completion arrives | request owner | CANCELLING | late completion | no second HTTP outcome | do not free twice |
 | CANCELLING | cancel repeats | same owner | CANCELLING | CANCELLATION | unchanged | idempotent |
 | COMPLETED | duplicate completion | request owner | COMPLETED | INTERNAL/late duplicate | unchanged | ignore; diagnose if required |

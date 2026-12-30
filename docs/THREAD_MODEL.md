@@ -33,11 +33,11 @@ The completion queue is single-consumer. It uses a bounded fixed-size ring; prod
 1. Every mutable object has one explicit owner or a documented lock protecting shared access.
 2. Do not hold a registry/runtime lock while waiting for I/O, invoking JNI, or executing Servlet application code.
 3. No Servlet application code runs on an IOCP worker.
-8. Failed DestroyJavaVM/bootstrap-worker join pins the runtime and borrowed caller storage; cleanup must fail closed rather than reclaiming it.
 4. Stop Java admission/executor workers before closing a native completion publisher.
 5. No queue/VM/runtime object is destroyed while a producer/worker can still reference it.
 6. Do not use TerminateThread for normal shutdown.
 7. Do not assume SRWLOCK is recursive; it is not a drop-in replacement for recursive pthread mutex behavior.
+8. Failed DestroyJavaVM/bootstrap-worker join pins the runtime and borrowed caller storage; cleanup must fail closed rather than reclaiming it. A pinned runtime cannot be reinitialized.
 
 ## Network completion boundary
 

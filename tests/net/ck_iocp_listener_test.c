@@ -58,7 +58,11 @@ int main(void)
 	char *receive_payload;
 	DWORD total_received = 0;
 	int send_completed = 0;
+	int small_receive_completed = 0;
+	int small_send_completed = 0;
+	int small_client_received = 0;
 	u_long nonblocking = 1;
+	char received_byte = 0;
 	int receive_count;
 	int result;
 	unsigned int i;
@@ -97,19 +101,59 @@ int main(void)
 
 	assert(ck_net_connection_post_receive(&connection)
 			== CK_NET_SUBMISSION_PENDING);
+	assert(ck_net_connection_post_send(&connection, &sent_byte, 1)
+			>= CK_NET_SUBMISSION_PENDING);
 	assert(send(client_socket, &sent_byte, 1, 0) == 1);
-	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
-	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
-	assert(kind == CK_NET_OPERATION_RECEIVE);
-	assert(ck_net_connection_retire(&completion, &io_result) == 1);
-	assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
-	assert(io_result.error == ERROR_SUCCESS);
-	assert(!io_result.cancelled_by_close);
-	assert(io_result.bytes_transferred == 1);
-	assert(io_result.buffer != NULL);
-	assert(io_result.buffer[0] == sent_byte);
-	assert(!io_result.peer_eof);
-	ck_net_io_result_release(&io_result);
+	assert(ioctlsocket(client_socket, FIONBIO, &nonblocking) == 0);
+
+	/* A receive and a send may be outstanding on this connection together. */
+	for (i = 0; i < 5000U
+			&& (!small_receive_completed || !small_send_completed
+			|| !small_client_received); i++)
+	{
+		if (!small_client_received)
+		{
+			receive_count = recv(client_socket, &received_byte, 1, 0);
+			if (receive_count == 1)
+			{
+				assert(received_byte == sent_byte);
+				small_client_received = 1;
+			}
+			else if (receive_count == SOCKET_ERROR)
+			{
+				assert(WSAGetLastError() == WSAEWOULDBLOCK);
+			}
+		}
+		result = ck_net_iocp_wait(&runtime, 10, &completion);
+		assert(result >= 0);
+		if (result == 1)
+		{
+			assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+			assert(ck_net_connection_retire(&completion, &io_result) == 1);
+			assert(io_result.error == ERROR_SUCCESS);
+			assert(!io_result.cancelled_by_close);
+			if (kind == CK_NET_OPERATION_RECEIVE)
+			{
+				assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
+				assert(io_result.bytes_transferred == 1);
+				assert(io_result.buffer != NULL);
+				assert(io_result.buffer[0] == sent_byte);
+				assert(!io_result.peer_eof);
+				small_receive_completed = 1;
+			}
+			else
+			{
+				assert(kind == CK_NET_OPERATION_SEND);
+				assert(io_result.kind == CK_NET_OPERATION_SEND);
+				assert(io_result.bytes_transferred == 1);
+				small_send_completed = 1;
+			}
+			ck_net_io_result_release(&io_result);
+		}
+	}
+	assert(small_receive_completed);
+	assert(small_send_completed);
+	assert(small_client_received);
 
 	send_payload = (char *)malloc(CK_NET_TEST_SEND_SIZE);
 	receive_payload = (char *)malloc(CK_NET_TEST_SEND_SIZE);

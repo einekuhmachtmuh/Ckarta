@@ -113,7 +113,7 @@ audit_root "$PRODUCT_EXE" "$(dirname "$PRODUCT_EXE")" "$SYSTEM32"
 # Verify the Windows PE mitigation bits on the Ckarta executable itself.
 PRODUCT_HEADERS="$("$OBJDUMP" -p "$PRODUCT_EXE" 2>&1)" ||
   fail "objdump could not inspect product PE headers"
-DLL_CHARACTERISTICS="$(printf '%s\\n' "$PRODUCT_HEADERS" |
+DLL_CHARACTERISTICS="$(printf '%s\n' "$PRODUCT_HEADERS" |
   awk '$1 == "DllCharacteristics" { print $2; exit }')"
 [[ "$DLL_CHARACTERISTICS" =~ ^0[xX][0-9a-fA-F]+$ ]] ||
   fail "product PE DllCharacteristics is missing or unrecognized"
@@ -124,7 +124,7 @@ DLL_FLAGS=$((DLL_CHARACTERISTICS))
   fail "product PE is missing DYNAMIC_BASE"
 (( (DLL_FLAGS & 0x0100) != 0 )) ||
   fail "product PE is missing NX_COMPAT"
-printf 'CKARTA_PE_MITIGATIONS_OK flags=%s required=HIGH_ENTROPY_VA,DYNAMIC_BASE,NX_COMPAT\\n' \\
+printf 'CKARTA_PE_MITIGATIONS_OK flags=%s required=HIGH_ENTROPY_VA,DYNAMIC_BASE,NX_COMPAT\n' \
   "$DLL_CHARACTERISTICS"
 
 # jvm.dll is loaded with DLL_LOAD_DIR, USER_DIRS (JAVA_HOME/bin), and SYSTEM32.

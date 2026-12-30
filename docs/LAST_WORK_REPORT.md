@@ -1,69 +1,85 @@
 # Last Work Report — 2026-12-30
 
-## Scope and baseline
+## Scope and verification baseline
 
-Reviewed the uploaded “CKARTA SECURITY REVIEW RULES — CONSOLIDATED” (R1–R14) against the live UCRT64-dev branch, after reading the extensionless root WORKING_RULES first. Followed WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, naming/Markdown rules and the specialist owners for JNI, errors, HTTP framing, connection ownership, cancellation, security and build configuration.
+Read the extensionless root WORKING_RULES first, then followed WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, naming/Markdown rules and the owning documents for JNI, startup, thread model, IOCP connection ownership, cancellation, and reference sources.
 
-The current product build is still a Windows x64 / MSYS2 UCRT64 / OpenJDK 21 smoke executable plus transport-independent HTTP core and standalone IPv4 Winsock listener/connection tests. It is not yet a production HTTP server: Winsock connection ownership is not integrated with the HTTP state machines or production worker pool.
+The product remains a Windows x64 / MSYS2 UCRT64 / OpenJDK 21 smoke executable with transport-independent HTTP components and standalone IPv4 Winsock/IOCP listener/connection slices. It is not yet a production HTTP server: network IOCP workers, connection registry/request identity integration, HTTP byte-stream input/output integration, TLS, Servlet mapping/security enforcement and production network shutdown drain remain unimplemented.
 
-The pre-review exact-HEAD Windows CI baseline is run 1026 (ID 52652446335, commit f9d9ab55b99573294798498f2850dba44c5fbe39). It passed environment verification, debug Build and test, Release build and Clean generated build. That run predates every source/test/build change in this report.
+The last source/test commit in this work slice is `3a33bcef4f05eb3a999681013055e8a8c241f4a5`. Windows UCRT64 Actions run #1078 (ID 52661948688) passed environment verification, Debug Build and test, Release build and Clean. The exact tested source commit is distinct from the newer documentation-only branch HEAD `e42d44dfa94f5df442bad64bca2b481f76e4a1c2`; the latest documentation HEAD has its own workflow run in progress at report preparation time.
 
-## Assessment and implementation
+## Omissions found in the previous handoff
 
-| Attachment rule | Review result and action |
-|---|---|
-| R1 Numeric validation before casts | Request descriptor validation already bounds metadata/body lengths to INT32_MAX and request/owner/lifetime values to INT64_MAX. The callback validates positive/nonnegative signed arguments before converting them. Further review remains required for each future Java-to-C entry point. |
-| R2 Pointer/length boundary | Found an actual issue: the native completion queue address was encoded as jlong and passed to Java. Removed this argument. Java now publishes only value fields; C resolves the queue through an explicit process-singleton binding protected by SRWLOCK. |
-| R3 Local references | The asserted missing-cleanup gap was not confirmed. Inspected every current c/jni C/H file: no GetObjectArrayElement loop exists, and the existing runtime-class and DirectByteBuffer local refs are deleted along success and error paths. Added a general loop rule requiring DeleteLocalRef per iteration or bounded PushLocalFrame/PopLocalFrame. Android ART's default 512-entry detail is not assumed to apply to Windows OpenJDK 21. |
-| R4 Pending exceptions | Existing checked-call helper detects pending exceptions. ExceptionDescribe is now debug-only; ExceptionClear remains conditional on explicit detection and translation. Future JNI additions must preserve callsite checks. |
-| R5 Fatal vs request failure | FATAL category and controlled-shutdown principles already existed in the error research/matrix. Found unknown private JNI completion status was incorrectly mapped to request-level INTERNAL/500. It now emits a fatal diagnostic, requests controlled shutdown and returns CK_RUNTIME_COMPLETION_FATAL without publishing an ordinary request failure. Tests preserve APPLICATION (-1), RESOURCE (-2) and unknown fatal status classifications; run 1063 additionally asserts the request remains RUNNING with no request error and that shutdown_requested/shutdown_status are set. This does not claim arbitrary memory corruption is detectable. |
-| R6 Chunk framing | Existing chunk decoder already has bounded extension grammar, exact CRLF checks for chunk data/trailers and terminal failed state. Existing tests cover malformed extensions/CRLF and reuse after failure; no redundant parser was added. |
-| R7 HTTP/0.9 | Parser already accepts only explicit HTTP/1.1. Added explicit versionless GET and HEAD rejection tests and documented HTTP/0.9 as unsupported. |
-| R8 Servlet security rules | Added Servlet 6.1 normative rule for security-constraint combination, best url-pattern matching, mixed annotations/descriptors, http-method-omission and uncovered methods. No corresponding security-constraint implementation is in the current build scope. |
-| R9/R10 Ownership and generations | Standalone connection owner retains operation/OVERLAPPED/buffer lifetime through retirement and validates runtime completion key/connection generation. Added normal concurrent receive+send completion plus one same-connection close test with both operations outstanding; both completions must retire exactly once, with receive canceled and send allowed to win or be canceled. This passed run 1061. Request/owner/lifetime token integration, broader close-vs-success schedules, peer disconnect and global drain remain pending. |
-| R11 Upgrade lifecycle | Added future requirement for new protocol state and retirement/cancellation of all old-state I/O, timers and references, including partial/failed upgrade paths. No upgrade path is implemented. |
-| R12 TLS identity binding | Added requirement to bind validated SNI, effective HTTP Host/authority and client-certificate state into one request context before authorization. TLS remains unimplemented. |
-| R13 SecurityManager | Added rule not to rely on SecurityManager as isolation/authorization. Secure-protocol/cipher/session attributes must reflect an actual negotiated TLS connection; they must not be fabricated before TLS exists. |
-| R14 Build mitigation | Added -fstack-protector-strong and explicit PE --dynamicbase, --high-entropy-va and --nxcompat linker flags, plus DllCharacteristics bit checks. ELF PIE/Full RELRO labels are not claimed for PE. ASan/UBSan remain pending a separately verified Clang/LLVM profile and are not enabled or claimed in the UCRT64 GCC profile. |
+Two implementation omissions were found by rereading the source rather than relying on the prior report.
 
-The JNI shutdown path also changed: close the native completion queue first to wake blocked publishers, but unbind/free it only after DestroyJavaVM succeeds. If JVM destruction fails, keep the closed queue and JVM module pinned; ck_runtime_destroy refuses to free possibly referenced storage. This intentionally prefers retaining resources over a late-publisher use-after-free.
+1. **JVM/runtime storage was not actually pinned on every failure path.** The previous code correctly made `ck_runtime_destroy()` refuse to free its queue while `runtime->vm != NULL`, but `ck_runtime_init()`'s startup-failure rollback still unconditionally destroyed the completion queue, deleted the runtime lock and cleared the runtime. The main entry point also held runtime/config/request state on the stack, so a no-op destroy could not keep the backing memory alive after main returned. Some shutdown-error branches freed the borrowed `config.class_path` while the runtime could still be pinned. The dispatch smoke worker also used a stack `ck_worker_args` record and would return after a failed join while the worker might still reference it.
+
+2. **Remote abortive peer reset had not been distinguished from graceful EOF or local cancellation.** The IOCP test previously covered graceful FIN and local closesocket cancellation, but not a remote abortive close. The first regression over-constrained the expected status to the Winsock API-level `WSAECONNRESET`; Windows IOCP actually returned Win32 status 64 in the test runner.
+
+## Implementations and test results
+
+### JNI bootstrap and runtime lifetime
+
+- `ck_runtime_init()` now confirms bootstrap-thread termination before cleanup. If the wait fails, it records the OS error, requests shutdown and preserves the runtime, queue, synchronization objects and thread handle. After a successful join, it only calls `ck_runtime_destroy()` if `runtime->vm == NULL`; a still-live JVM pins the runtime and queue.
+- `main()` now gives the configuration, runtime and request objects static duration. All post-runtime failure exits use `cleanup_runtime_if_safe()`: runtime cleanup is attempted first, and the configuration/class-path allocation is freed only after runtime synchronization has actually been destroyed.
+- `ck_runtime_dispatch_async_smoke()` now allocates its worker-argument record on the heap. If join fails, it deliberately retains that record and documents that the caller must retain the runtime, request objects and borrowed body buffers until process termination.
+- `tests/jni/ck_runtime_completion_test.c` verifies the destruction guard: a non-NULL VM pointer prevents runtime/queue cleanup; after clearing the VM pointer, cleanup succeeds.
+- This is a real safety correction to the previous handoff. However, the guard test uses a sentinel non-NULL VM pointer; it does not simulate an actual failing `DestroyJavaVM()` call or a failed Windows thread wait. Those rare failure paths still need injectable fault tests.
+
+**CI:** Run [#1077](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52661892439), commit `481f26d9b5f9a21aaa1734b1049ee3b4cd105e23`, passed all Windows UCRT64 steps for the first runtime-storage correction. Run [#1078](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52661948688), commit `3a33bcef4f05eb3a999681013055e8a8c241f4a5`, passed all steps after all main shutdown-error exits were routed through the safe cleanup helper.
+
+### Peer reset, EOF and local close cancellation
+
+- Added a loopback test where the client sets `SO_LINGER={1,0}` and abortively closes while the server has a pending `WSARecv`.
+- The required result is a failed receive with zero bytes, `cancelled_by_close == false`, and `peer_eof == false`. Graceful FIN remains a successful zero-byte receive with `peer_eof == true`. A local owner-initiated `closesocket` remains separately classified by `cancelled_by_close`.
+- The first strict test expected `WSAECONNRESET` and failed. A diagnostic run observed raw IOCP completion status 64 (`ERROR_NETNAME_DELETED`). The final test accepts either Winsock `WSAECONNRESET` or the observed Win32 `ERROR_NETNAME_DELETED`, without translating or rewriting `ck_net_io_result_t.error`.
+- The raw status is important: Microsoft documents `WSAECONNRESET` as the Winsock semantic for a remote stream reset, but `GetQueuedCompletionStatus` reports failed-I/O status through `GetLastError`, which is the Win32 status namespace. Microsoft lists `ERROR_NETNAME_DELETED` (64) as “The specified network name is no longer available.” This observed code is not claimed to be a universal mapping from `WSAECONNRESET`.
+- The reset/EOF/local-cancellation distinction passed Windows UCRT64 Actions run [#1076](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52661807794), commit `7167ddd5410c6d35f998facffce210fc27bf44c7`.
+
+### Previously completed security follow-up still verified
+
+- Pointer-free JNI completion ABI, fatal handling of unknown private completion status, explicit HTTP/0.9 rejection, stack protector and PE mitigation audit passed run [#1059](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52657364472).
+- Same-connection normal concurrent receive/send and close-time double-completion retirement passed run [#1061](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52657987940).
+- Fatal completion test assertions for `shutdown_requested` and `shutdown_status` passed run [#1063](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52658710347).
+- Runs #1076, #1077 and #1078 also passed Debug Build and test, Release build and Clean. Debug/release PE audits report `DllCharacteristics=0x0160` (HIGH_ENTROPY_VA, DYNAMIC_BASE and NX_COMPAT), and PE import closure reports `roots=2`.
+
+The initial peer-reset runs #1065 and #1070 failed because the test assumed only `WSAECONNRESET`; #1070 supplied the raw diagnostic status 64. The test was corrected based on that observation and the official API boundaries, then passed in #1076. The failure was not hidden or counted as a passing run.
 
 ## Canonical documents updated
 
-- docs/rules/RUNTIME_ENGINEERING.md — JNI numeric checks, local-reference release, checked exception boundary and protocol-upgrade lifecycle.
-- docs/rules/PROJECT_CONTRACTS.md — Servlet 6.1 security semantics and JNI ABI rules.
-- docs/JNI_ABI.md — pointer-free completion callback, singleton queue lifetime and fatal completion status.
-- docs/EXCEPTION_HANDLING_RESEARCH.md and docs/ERROR_STATE_MATRIX.md — unknown completion status is fatal, not an ordinary 500.
-- docs/HTTP_FRAMING_POLICY.md — HTTP/0.9 unsupported.
-- docs/CONNECTION_OWNERSHIP.md and docs/CANCELLATION_MODEL.md — generation-vs-request token boundary, concurrent I/O coverage and upgrade teardown rule.
-- docs/SECURITY_BASELINE.md — TLS identity co-binding, truthful Servlet TLS attributes and no SecurityManager reliance.
-- docs/BUILD_SYSTEM.md — stack protection, Windows PE hardening/audit and sanitizer gate.
-- docs/REFERENCE_SOURCES.md — OpenJDK JNI 21, Jakarta Servlet 6.1, official CVE/security advisories, Microsoft PE, GNU ld and MSYS2 sanitizer evidence.
-- docs/WORK_STATE.md and docs/WORK_LOG.md — current status, findings and verification limits.
+- `docs/CANCELLATION_MODEL.md`, `docs/CONNECTION_OWNERSHIP.md`, `docs/EVENT_BACKEND.md`: record remote abortive reset vs graceful EOF vs local close cancellation, exact-once operation retirement, and the observed Win32 completion status.
+- `docs/REFERENCE_SOURCES.md`: add Microsoft WSARecv, closesocket, GetQueuedCompletionStatus and system-error references. Winsock semantic errors and raw IOCP/Win32 completion statuses are kept distinct.
+- `docs/JNI_ABI.md`, `docs/THREAD_MODEL.md`, `docs/STARTUP_STATE_MACHINE.md`, `docs/ENTRYPOINT_DESIGN.md`: specify process-lifetime retention of the callback binding, closed queue, runtime, locks, JVM module, class-path/configuration, requests and worker args if JVM destruction or worker/bootstrap joining fails. Also clarify that the software/JNI completion IOCP is separate from the standalone socket-associated network IOCP.
+- `docs/WORK_STATE.md`, `docs/WORK_LOG.md` and this report: record the discovered omission, the corrective changes, evidence and pending gates.
 
-No new specialist document or redundant root rule was added; DOCUMENT_MAP ownership routing did not change.
-
-## Verification status
-
-<badge color="success">Source/test/build verified on Windows UCRT64</badge>
-
-- Run [#1059](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52657364472), commit `1a1360875d18ffc39f495518e4f4a23e0b585415`: environment verification, Debug Build and test, Release build and Clean all passed. This covered the native queue pointer removal, fatal completion-status test, HTTP/0.9 rejection tests, stack protector and PE mitigation audit.
-- Run [#1061](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52657987940), commit `d8f3319b456c8b1447b58d4208c2778a659f93e0`: all workflow steps passed, including the later same-connection simultaneous receive/send cancellation test.
-- Run [#1063](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52658710347), commit `138e4c67664f739c31bdbf06953f3a31d76a3c4c`: all workflow steps passed with the strengthened fatal test asserting runtime shutdown state as well as preservation of the request state.
-- All three runs reported `CKARTA_PE_MITIGATIONS_OK flags=00000160` for debug and release (HIGH_ENTROPY_VA, DYNAMIC_BASE, NX_COMPAT) and `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`. Run #1061 exercised the fatal-status regression (expected diagnostic for status 7), `CKARTA_SMOKE_OK`, and both `CKARTA_BUILD_OK` modes; run #1063 repeated the suite with the additional controlled-shutdown flag assertions.
-
-These runs verify the changed source/test/build state at their exact commits. This report/work-state update is documentation-only and does not change the tested source. The remaining gates below are still unverified.
+No duplicate root rule, specialist document or document owner was added; existing document ownership remained authoritative.
 
 ## Remaining gates
 
-1. Review and resolve any new Windows CI failure; record the exact run and toolchain output.
-2. Add broader close-vs-success schedules, peer-reset and multi-connection/global-shutdown drain tests. One same-connection simultaneous receive/send cancellation case is now covered by run #1061.
-3. Integrate request/owner/lifetime token validation into production connection completion handlers; current standalone owner only validates runtime key/generation.
-4. Integrate Winsock receives/sends with HTTP input/output state machines and add transport framing, pipelining, backpressure and connection-close tests.
-5. Implement TLS, SNI/Host/certificate binding and Servlet routing/security constraints only after their owning designs are complete.
-6. Verify a separate Windows Clang/LLVM ASan/UBSan profile; do not treat this as UCRT64 GCC coverage.
-7. PowerShell isolated-PATH runtime smoke, independent clean-machine launch, fuzzing and reproducible performance benchmarks remain unverified.
+1. Add fault-injection seams/tests for actual `DestroyJavaVM()` failure, bootstrap-thread join failure and dispatch-worker join failure. Current CI verifies the guard and normal teardown, not those injected failure cases.
+2. Expand IOCP close-vs-success coverage across repeated/multiple operations, peer-reset variants, stale-generation reuse, multi-connection peer disconnect and global shutdown drain.
+3. Integrate request/owner/lifetime tokens into production network completion handling. The standalone owner currently validates runtime completion key and connection generation only.
+4. Integrate Winsock receives/sends with HTTP input/parser and response output cursors; test framing, pipelining, backpressure, response status and close behavior.
+5. Add production IOCP worker pool/sharding and process/JVM shutdown drain before claiming a complete network server.
+6. TLS/SNI/Host/client-certificate binding, Servlet routing/security constraints and Servlet 6.1 TCK remain unimplemented.
+7. Clang/LLVM ASan/UBSan profile, fuzzing, PowerShell isolated-PATH runtime probe, independent clean-machine launch and reproducible Windows benchmarks remain unverified.
 
 ## Verified external authority
 
-Normative/API sources recorded in docs/REFERENCE_SOURCES.md include Oracle's Java SE 21 JNI Specification, the Jakarta Servlet Team's Servlet 6.1 specification, Microsoft's PE Format documentation and GNU ld's PE-target options. Apache Tomcat and Debian security advisories are used only to derive Ckarta-specific test ideas, not as proof that Ckarta has the same defects.
+Microsoft, *WSARecv function (winsock2.h)*:
+https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
+
+Microsoft, *closesocket function (winsock.h)*:
+https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-closesocket
+
+Microsoft, *GetQueuedCompletionStatus function (ioapiset.h)*:
+https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
+
+Microsoft, *System Error Codes (0-499)*:
+https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-
+
+Oracle, *Java Native Interface Specification*, Java SE 21:
+https://docs.oracle.com/en/java/javase/21/docs/specs/jni/
+
+Jakarta Servlet Team, *Jakarta Servlet Specification*, Version 6.1:
+https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html

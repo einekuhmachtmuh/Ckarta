@@ -46,7 +46,7 @@ RUNNING：允許 C event worker 收受請求並把 Servlet request 分派到 Jav
 
 JVM 建立失敗：bootstrap thread 回報錯誤 → 確認 thread 已 join → native cleanup → EXIT。
 
-Java container 失敗：停止 Java bootstrap → close completion admission → DestroyJavaVM → native cleanup → EXIT。
+Java bootstrap/start 失敗：若 JNI `start()` entry point 已被呼叫（即使 `CallStaticVoidMethod` 最後回傳 pending exception），仍須執行部分初始化 rollback：記錄原始 start error → 呼叫 Java `stop()` 關閉 admission → close completion queue → drain active JNI submitters → 呼叫 `awaitStopped()` 確認 executor 終止 → `DestroyJavaVM()`。Completion callback binding 必須在 queue close 與 publisher drain 期間維持有效；只有 `DestroyJavaVM()` 回傳 `JNI_OK` 才可 unbind。若 stop、await 或 destroy 失敗，保留 VM、closed queue、callback binding、runtime 與 borrowed storage 至 process termination。若 `start()` entry point 從未被呼叫，則不存在由該 entry point 建立的 executor，不執行 Java stop/await，但仍按 JVM/queue ownership 規則完成 teardown。
 
 Network 失敗：close listeners → stop Java container → 等待／取消 JNI-attached work → close completion admission → DestroyJavaVM → native cleanup → EXIT。
 

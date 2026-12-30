@@ -68,7 +68,6 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Standalone IOCP HTTP ingress/egress adapters 已有 loopback tests，但 production listener/worker dispatch、HTTP response status mapping、response facade integration 與 close/drain policy 仍 pending。
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
 - PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；current static PE audit scope is the Ckarta executable closure plus debug-only direct OpenSSL probe resolution, with no JDK JVM or OpenSSL internal closure traversal. DllCharacteristics mitigation checks remain enabled.
-- JNI `ck_call_start` startup-failure exception path still unbinds the completion publisher binding before the bootstrap owner closes the queue; this RT-2 teardown-order subfinding remains open.
 - End-to-end JNI saturation/rejection test that verifies the C request reaches `FAILED` with RESOURCE/503 remains pending; the current deterministic saturation test exercises the Java result without loading the native publisher.
 - Fuzz/sanitizer、reproducible Windows benchmarks。
 
@@ -261,7 +260,15 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - `CkartaRuntime.dispatchAsync` now returns an internal status: accepted (0) or rejected (1). A stopped/saturated executor returns rejection without calling `publishCompletion` on the JNI submission caller.
 - The JNI bridge consumes the integer result. The native dispatch worker converts rejection into `CK_ERROR_CATEGORY_RESOURCE` / `CK_ERROR_CODE_RESOURCE_EXHAUSTED` / HTTP 503 and publishes the error through the native request state transition. Only accepted Java tasks publish asynchronous completion records.
 - Added deterministic Java regression coverage: hold the only executor worker, fill every queue slot, then dispatch and assert immediate rejection without a native publisher link.
-- The separate `ck_call_start` failure branch still unbinds the completion queue before the bootstrap path closes it; this remains an open teardown-order review item. This change does not close all of historical RT-2.
+- `ck_call_start()` now reports whether Java `start()` was entered. If it throws after partial initialization, bootstrap still calls `stop()`, closes the queue, drains native submitters, and calls `awaitStopped()` before DestroyJavaVM. Callback binding is retained through queue close and publisher drain, then removed only after JNI_OK. Full native-submission saturation-to-FAILED/RESOURCE/503 integration coverage remains pending.
 - **Verification:** exact source/test commit `1bb9e498d3addf8ecb3f2cd56e52dc911c7df64a` passed Windows UCRT64 Actions [run #1234 / ID 52724758142](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52724758142). Environment verification, Debug `make test`, Release build, Clean, and all post-job cleanup completed successfully. The Debug log contains `CKARTA_JAVA_TASK_REJECTED`, `CKARTA_RUNTIME_LIFECYCLE_OK`, Servlet async API/request, native request, and smoke success markers; Debug/Release PE mitigation and import-closure audits passed.
 - **Test boundary:** the saturation regression runs the Java executor test without loading the native publisher, proving the rejection branch does not call `publishCompletion` on the submitter. The C JNI status mapping compiled in this workflow and the accepted JNI path ran in smoke, but a full end-to-end saturated JNI submission proving native `FAILED/RESOURCE/503` remains pending.
-- **Residual RT-2:** the `ck_call_start` exception path still unbinds the callback binding before bootstrap closes the queue. No local UCRT64 execution is claimed; rerun `make test` after syncing this source commit.
+- **Residual RT-2:** a native-submission saturation test proving the full `FAILED/RESOURCE/503` request transition remains pending. Exact-commit Windows UCRT64 CI for the partial-start rollback change is pending; no local UCRT64 execution is claimed.
+
+## 24. JNI bootstrap partial-start rollback — RT-2 (partial)
+
+- `ck_call_start()` now reports whether the Java `start()` entry point was invoked. A pending JNI exception after entry is treated as possible partial executor initialization, not as proof that Java startup did nothing.
+- If `start()` was entered, bootstrap calls `stop()` even after a pending exception, closes the native completion queue, drains active JNI submission workers, and calls `awaitStopped()` before DestroyJavaVM. Stop/await failure pins the VM, queue, callback binding, and runtime storage.
+- The callback binding remains installed while the queue is closed and late publishers receive the closed result; the singleton binding is removed only after DestroyJavaVM returns JNI_OK.
+- Added Java regression coverage that throws from the readiness publication after the executor has been installed, then checks stop/await termination. Added native callback-lifetime assertions for closed-queue publication on both JNI_OK and JNI_ERR DestroyJavaVM outcomes.
+- Full native-submission saturation-to-FAILED/RESOURCE/503 integration remains pending. Exact-commit Windows UCRT64 CI: PENDING. No local UCRT64 execution is claimed.

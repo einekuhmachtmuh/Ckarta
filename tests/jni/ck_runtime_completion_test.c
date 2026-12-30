@@ -1,6 +1,7 @@
 #include "../../c/jni/ck_jni_runtime.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -254,7 +255,11 @@ int main(void)
 	successful_teardown_runtime.completion_queue_initialized = 1;
 	assert(ck_runtime_test_bind_completion_queue(
 			&successful_teardown_runtime.completion_queue) == 0);
+	assert(ck_completion_queue_close(
+			&successful_teardown_runtime.completion_queue) == 0);
+	assert(ck_runtime_test_publish_completion(201, 1, 2, 1, 0, 0) == 2);
 	assert(ck_runtime_test_destroy_jvm(&successful_teardown_runtime) == JNI_OK);
+	assert(ck_runtime_test_publish_completion(201, 1, 2, 1, 0, 0) == -1);
 	assert(InterlockedCompareExchange(
 			&mock_success_jvm_state.admission_open, 0, 0) == 0);
 	assert(InterlockedCompareExchange(
@@ -284,7 +289,11 @@ int main(void)
 	teardown_runtime.completion_queue_initialized = 1;
 	assert(ck_runtime_test_bind_completion_queue(
 			&teardown_runtime.completion_queue) == 0);
+	assert(ck_completion_queue_close(&teardown_runtime.completion_queue) == 0);
+	assert(ck_runtime_test_publish_completion(202, 1, 2, 1, 0, 0) == 2);
 	assert(ck_runtime_test_destroy_jvm(&teardown_runtime) == JNI_ERR);
+	assert(ck_runtime_test_publish_completion(202, 1, 2, 1, 0, 0) == 2);
+	printf("CKARTA_JNI_CALLBACK_BINDING_RETIREMENT_OK\n");
 	assert(InterlockedCompareExchange(
 			&mock_partial_jvm_state.admission_open, 0, 0) == 0);
 	assert(InterlockedCompareExchange(

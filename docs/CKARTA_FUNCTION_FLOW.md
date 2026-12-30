@@ -22,8 +22,12 @@ C main
 → Java stop
 → close completion queue
 → DestroyJavaVM
-→ unload jvm.dll and join bootstrap thread
+→ unbind completion callback after JNI_OK → unload jvm.dll and join bootstrap thread
 ```
+
+## Bootstrap start-failure rollback
+
+If `ck_call_start()` has entered Java `CkartaRuntime.start()` and that call throws after partial initialization, the bootstrap owner still calls Java `stop()`, closes the native completion queue, drains active JNI submission workers, and calls `awaitStopped()`. The callback binding remains installed while the closed queue returns the closed result to late publishers. It is removed only after `DestroyJavaVM()` returns `JNI_OK`; stop, await, or destroy failure pins the VM, queue, binding, and runtime storage. A failure before the Java `start()` entry point is invoked does not require Java executor rollback.
 
 This is the current JNI/software completion smoke path. The IOCP created for this queue is **not associated with a Winsock SOCKET**.
 

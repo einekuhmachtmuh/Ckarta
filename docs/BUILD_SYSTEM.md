@@ -111,6 +111,7 @@ Native tests：
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
+- JNI completion runtime lifecycle：closed-queue callbacks remain bound through rollback; successful DestroyJavaVM unbinds, failed DestroyJavaVM preserves the callback binding and queue.
 - Winsock IOCP listener/connection plus HTTP ingress/egress loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；ingress 測 Content-Length body 跨 receive、fragmented header、pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF；egress 測 finished response header/body wire bytes、copied WSASend submission、final SEND result release、Interlocked state transition、duplicate submit rejection 與 close-after-send intent。Egress loopback 未強迫 partial-send/backpressure。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
@@ -120,6 +121,7 @@ Java tests：
 - `CkartaServletAsyncContextTest`
 - `CkartaServletRequestAsyncTest`
 - `NativeRequestTest`（metadata layout、range validation、buffer views）。
+- `CkartaRuntimeTest`（executor saturation rejection and partial `start()` initialization rollback through stop/await termination）。
 
 最後執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
 

@@ -337,7 +337,17 @@ static jint ck_native_publish_completion(JNIEnv *env, jclass clazz,
 	return (jint)publish_result;
 }
 
-static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
+#ifdef CKARTA_TEST_BUILD
+jint ck_runtime_test_publish_completion(jlong request_id, jlong owner_token,
+		jlong lifetime_token, jlong cycle_id, jlong result, jint status)
+{
+	return ck_native_publish_completion(NULL, NULL, request_id, owner_token,
+			lifetime_token, cycle_id, result, status);
+}
+#endif
+
+static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue,
+	int *start_invoked)
 {
 	jclass runtime_class;
 	jmethodID method;
@@ -352,6 +362,11 @@ static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
+	if (start_invoked == NULL)
+	{
+		return -1;
+	}
+	*start_invoked = 0;
 	if (env == NULL || queue == NULL)
 	{
 		return -1;
@@ -385,10 +400,16 @@ static int ck_call_start(JNIEnv *env, ck_completion_queue_t *queue)
 		return -1;
 	}
 
+	/*
+	 * start() may publish a usable executor before throwing from later
+	 * initialization/logging code. The bootstrap owner must roll that
+	 * partial state back; keep the callback binding alive until the queue
+	 * is closed, publishers have left, and DestroyJavaVM succeeds.
+	 */
+	*start_invoked = 1;
 	(*env)->CallStaticVoidMethod(env, runtime_class, method);
 	if (ck_check_java_exception(env, "CallStaticVoidMethod(start)") != 0)
 	{
-		ck_native_completion_queue_unbind(queue);
 		(*env)->DeleteLocalRef(env, runtime_class);
 		return -1;
 	}
@@ -470,6 +491,7 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	int start_status;
 	int option_length;
 	int stop_status;
+	int start_invoked = 0;
 	int shutdown_wait_failed = 0;
 
 	start_status = ck_runtime_load_jvm(runtime);
@@ -511,7 +533,8 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	EnterCriticalSection(&runtime->lock);
 	runtime->vm = vm;
 	LeaveCriticalSection(&runtime->lock);
-	start_status = ck_call_start(env, &runtime->completion_queue);
+	start_status = ck_call_start(env, &runtime->completion_queue,
+			&start_invoked);
 
 	EnterCriticalSection(&runtime->lock);
 	runtime->bootstrap_status = start_status;
@@ -538,24 +561,26 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	}
 
 	/*
-	 * Close Java admission first, then close the completion queue. Queue close
-	 * wakes Java publishers blocked by bounded-ring backpressure and
-	 * synchronous rejection publication from an in-flight JNI submitter.
-	 * Only after those publishers are released can the native submitter count
-	 * be drained without a shutdown cycle.
+	 * start() can fail after partially installing the Java executor. If the
+	 * Java entry point was reached, always close its admission even when the
+	 * call returned with a pending exception. Keep the completion binding
+	 * published while the queue is closed and publishers are drained.
 	 */
 	stop_status = 0;
-	if (start_status == 0)
+	if (start_status != 0)
+	{
+		ck_runtime_record_shutdown_status(runtime, start_status);
+	}
+	if (start_invoked)
 	{
 		stop_status = ck_call_stop(env);
 		if (stop_status != 0)
 		{
 			ck_runtime_record_shutdown_status(runtime, stop_status);
+			fprintf(stderr,
+					"CKARTA_JAVA_START_ROLLBACK_STOP_ERROR status=%d; JVM retained\n",
+					stop_status);
 		}
-	}
-	else
-	{
-		ck_runtime_record_shutdown_status(runtime, start_status);
 	}
 
 	{
@@ -595,7 +620,7 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 		return 0;
 	}
 
-	if (start_status == 0)
+	if (start_invoked)
 	{
 		stop_status = ck_call_await_stopped(env);
 		if (stop_status != 0)

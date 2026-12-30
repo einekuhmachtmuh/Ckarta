@@ -1,5 +1,6 @@
 package org.ckarta.bootstrap;
 
+import java.io.PrintStream;
 import java.lang.reflect.Field;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -114,6 +115,45 @@ public final class CkartaRuntimeTest
 		assert rejectionReturned;
 		assert CkartaRuntime.awaitStopped();
 		assert saturated.isTerminated();
+
+		/*
+		 * Simulate a failure after start() has installed the executor but
+		 * before the Java bootstrap call can report success.
+		 */
+		PrintStream previousOut = System.out;
+		PrintStream failingOut = new PrintStream(
+				java.io.OutputStream.nullOutputStream())
+		{
+			@Override
+			public void println(String value)
+			{
+				throw new IllegalStateException("injected start publication failure");
+			}
+		};
+		boolean partialStartFailed = false;
+		try
+		{
+			System.setOut(failingOut);
+			CkartaRuntime.start();
+		}
+		catch (IllegalStateException expected)
+		{
+			partialStartFailed = true;
+		}
+		finally
+		{
+			System.setOut(previousOut);
+			failingOut.close();
+		}
+		assert partialStartFailed;
+		ThreadPoolExecutor partialStartExecutor = currentExecutor();
+		assert partialStartExecutor != null;
+		assert !partialStartExecutor.isShutdown();
+		CkartaRuntime.stop();
+		assert partialStartExecutor.isShutdown();
+		assert CkartaRuntime.awaitStopped();
+		assert partialStartExecutor.isTerminated();
+		System.out.println("CKARTA_JAVA_PARTIAL_START_ROLLBACK_OK");
 
 		CkartaRuntime.start();
 		CkartaRuntime.stop();

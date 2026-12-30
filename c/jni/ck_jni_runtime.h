@@ -78,6 +78,8 @@ HANDLE ck_runtime_test_take_failed_wait_handle(void);
 jint ck_runtime_test_destroy_jvm(ck_runtime_t *runtime);
 int ck_runtime_test_bind_completion_queue(ck_completion_queue_t *queue);
 void ck_runtime_test_unbind_completion_queue(ck_completion_queue_t *queue);
+jint ck_runtime_test_publish_completion(jlong request_id, jlong owner_token,
+		jlong lifetime_token, jlong cycle_id, jlong result, jint status);
 #endif
 
 #endif

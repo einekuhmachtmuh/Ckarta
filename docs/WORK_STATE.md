@@ -51,7 +51,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
 - Java `NativeRequest` metadata layout/range validation and read-only buffer views。
 - JNI/JVM smoke：Windows JDK 21 dynamic JVM load、兩筆 async dispatch、IOCP software completion、orderly stop。
-- 新增 bootstrap-init join failure 與 dispatch-worker join failure 的指定注入點；測試另外模型化 DestroyJavaVM 部分拆解後仍有 native publisher 存活的狀態，並以獨立成功 VM 測試 JNI_OK 清理路徑。上述新增測試與 OpenSSL app-local deployment probe 正等待最新 Windows CI。
+- 新增 bootstrap-init join failure 與 dispatch-worker join failure 的指定注入點；測試另外模型化 DestroyJavaVM 部分拆解後仍有 native publisher 存活的狀態，並以獨立成功 VM 測試 JNI_OK 清理路徑。這些測試已由 run 1158 通過。OpenSSL app-local deployment probe 亦在同一 run 成功：動態匯入 libssl、stage libssl/libcrypto pair、遞迴 PE audit，並以 child PATH 限定 System32 執行。
 
 ## 6. Explicitly pending
 
@@ -68,6 +68,8 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 ## 7. Verification status
 
 GitHub Actions run 980（commit `1ba415f0e34b208f5f877f25902ae8dda5093d54`）已在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成所有 workflow steps：environment verification、debug build/tests、release build、clean。PE import-closure audit 在 debug 與 release 均通過；`Build and test` 中的 Winsock cancellation loopback 測試已通過。這是本輪修正的實際 Windows CI evidence。
+
+最新 Windows UCRT64 run 1158（ID `52668916781`，source/build/test commit `14d81d77ce6f3993a262a7a124ef7e35a24feb0d`）在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成所有 workflow steps：environment verification、Debug Build and test、Release build、Clean、post-job cleanup 均成功。該 HEAD 包含 bootstrap-init join failure、dispatch-worker join failure、partial-JVM-teardown mock 及 OpenSSL dynamic import probe。probe 實際觸發 `libssl` import，將 `libssl-4-x64.dll` 與 `libcrypto-4-x64.dll` 複製到測試 EXE 旁，通過遞迴 PE import-closure audit，且在 child `PATH` 僅含 Windows `System32` 時成功啟動。這證明 app-local DLL deployment path 在該 UCRT64 runner 上可用；不代表產品 TLS listener/handshake 已實作。最終 branch HEAD `2ecd249e96a90d6e477004619552572c7a35d123` 相對受測 commit 僅有 README.md、REFERENCE_SOURCES.md、WORKING_TREE.md 三項文件變更（compare: 3 commits, 3 files），沒有 source/build/test 變更。
 
 使用者回報前一輪在本端實機上，MSYS2 UCRT64 + Windows JDK 21 的 smoke tests 已成功；未提供精確 HEAD、完整命令或 stdout，因此保留為 user-reported evidence，不作為本輪新增 connection-owner test 的驗證。GitHub Actions run 975（前一個 HEAD `02fd64401984bb244e3348e4f2e07f3b45bbdb74`）的 environment verification、debug build/tests、release build/PE import audit、clean 全部成功。
 
@@ -93,7 +95,7 @@ GitHub Actions run 1076 (ID `52661807794`) passed the peer-reset regression. Run
 
 ## 9. Next gates
 
-1. Run and inspect the pending Windows UCRT64 CI for the newly added bootstrap-init join, dispatch-worker join, and partial-JVM-teardown failure tests plus conditional OpenSSL build logic. Do not count any of these as passing until that exact source HEAD has a successful workflow.
+1. Expand standalone connection-owner tests for repeated/multiple pending operations, additional close-vs-success schedules, stale-generation rejection, multi-connection peer disconnect and exact-once retirement under concurrency. The bootstrap/dispatch join-failure tests and partial-JVM-teardown model are verified in run 1158.
 2. Expand standalone connection-owner coverage for repeated/multiple pending operations, additional close-vs-success schedules, stale-generation rejection, multi-connection peer disconnect and exact-once retirement under concurrency.
 3. Integrate request/owner/lifetime identity tokens into production network completion handling.
 4. Integrate completed Winsock receive spans with HTTP parser/input state and response output cursors; test framing, pipelining, backpressure, response status and close behavior.
@@ -144,7 +146,7 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 
 - Product contract: TLS is a core C data-plane component and the default configuration must enable a TLS listener. A missing/invalid default certificate configuration must not silently downgrade to plaintext; any plaintext listener must be a separately explicit endpoint.
 - OpenSSL is selected through the UCRT64 external shared DLLs, not static linkage. The current package file names are `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`; the build stages both beside each executable when its PE imports either OpenSSL DLL, or when a selected TLS source requires `libssl`. The build script requires a direct `libssl-4-x64.dll` import for any selected `c/tls/*.c` source and recursively audits the application-local DLL dependency closure.
-- This branch still contains no TLS implementation, production listener, TLS handshake, certificate lifecycle, SNI/Host binding or TLS-to-HTTP stream integration. OpenSSL DLL staging is a build rule, not evidence of functional TLS.
+- This branch still contains no TLS implementation, production listener, TLS handshake, certificate lifecycle, SNI/Host binding or TLS-to-HTTP stream integration. OpenSSL DLL staging is a build rule, not evidence of functional TLS. The dedicated dynamic-import probe and app-local loading/PE-closure verification passed Windows UCRT64 run 1158.
 - The repository has no `build.h`. Runtime DLL copying belongs to the canonical build implementation `scripts/build.sh`, not a C header; `docs/BUILD_SYSTEM.md` owns the exact behavior.
 - Additional JNI test coverage now injects failures at the separate bootstrap-init and dispatch-worker wait sites. The partial teardown mock records stopped admission, started executor shutdown, one released internal resource and a still-active native publisher after `JNI_ERR`; that runtime and callback binding remain pinned. A separate mock VM validates the successful `JNI_OK` path. This remains a deterministic model and cannot reproduce internal HotSpot teardown races.
-- The new code/tests have not yet been verified by a Windows UCRT64 Actions run. Treat them as pending until the exact current source commit completes environment verification, Debug Build and test, Release build and Clean.
+- The bootstrap/dispatch join-failure tests, partial-JVM-teardown model, OpenSSL import probe, app-local pair staging, recursive import-closure audit and System32-only child PATH launch were verified by Windows UCRT64 Actions run 1158. The final branch HEAD is three documentation-only commits beyond that tested code/build/test commit; no source/build/test files changed afterward.

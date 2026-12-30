@@ -453,6 +453,11 @@ int ck_net_iocp_connection_consumer_wait_input(
 		return -ERROR_INVALID_DATA;
 	}
 	entry->waiters--;
+	if (entry->closing && entry->receive_pending && entry->waiters == 0)
+	{
+		/* Consume the close wakeup; the cancellation completion will signal again. */
+		(void)ResetEvent(entry->input_event);
+	}
 	LeaveCriticalSection(&consumer->lock);
 
 	if (wait_result == WAIT_OBJECT_0)

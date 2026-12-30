@@ -837,3 +837,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - The notifier is protected by a runtime admission reservation. If shutdown already closed admission before notification begins, the dispatcher retires the new registry entry and cleans the connection. A successful accept observed after shutdown is closed instead of published.
 - Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, THREAD_MODEL, BUILD_SYSTEM, WORKING_TREE, WORK_STATE and LAST_WORK_REPORT. This adapter is not started by `main()` and does not submit WSARecv, parse HTTP, create request tokens, call JNI/Servlet, or implement global network drain.
 - Exact-commit Windows UCRT64 Actions verification for the latest source/test commit is pending. This editing environment cannot execute Windows MinGW/Winsock/IOCP tests. The user's local log contains the earlier worker-lifetime marker but does not identify a tested source SHA, so it is not evidence for this new dispatcher.
+
+
+## 2026-12-30 — Exact Windows UCRT64 verification of AcceptEx-to-registry dispatch
+
+- The first accept-dispatch runs exposed test issues and were read back individually: #1267 failed on a post-shutdown registry acquire; #1268/#1269 failed strict compilation due missing `<process.h>` and an unused local; #1272 repeated the post-shutdown acquire misuse after the compile fixes.
+- The test helper now obeys the production registry contract: acquire/release the lease while runtime admission is open; after shutdown, retire the existing registry entry without attempting a new acquire. The `<process.h>` include and unused-local correction are also present.
+- Exact source/test commit `b20a25dceb234ce93440b7b8686d9a881d0539a6` passed Windows UCRT64 Actions run #1273 / ID `52768628070`; workflow `head_sha` matched. Environment verification, Debug Build and test, Release build, Clean and all post-job cleanup steps succeeded.
+- The three accept-dispatch markers `CKARTA_IOCP_ACCEPT_REGISTRY_DISPATCH_OK`, `CKARTA_IOCP_ACCEPT_DISPATCH_REJECTION_CLEANUP_OK`, and `CKARTA_IOCP_ACCEPT_SHUTDOWN_PUBLICATION_GATE_OK` each appeared exactly once. The worker-lifetime reservation marker also appeared exactly once.
+- Documentation HEAD `f13ec41bb383f0ceef69a9b810a60a947dbbb40c` passed run #1274 / ID `52768775588` with every step and cleanup successful. It contains no source/test changes beyond the tested b20a25d commit.
+- This verifies the standalone accept-to-registry slice only, not production `main()` startup or HTTP/JNI/Servlet integration. No local MSYS2 UCRT64 execution is claimed.

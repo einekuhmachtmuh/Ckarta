@@ -1,11 +1,12 @@
 # Ckarta implementation report — 2026-12-30
 
-## Verified baseline before end-to-end follow-up
+## Verified baseline and latest commit
 
 - Branch: UCRT64-dev.
 - RT-2 exact-commit Windows UCRT64 run #1238 passed commit 4dcbf527b1700181eb45778af223d3ba3d67b08b.
 - RT-6 exact-commit Windows UCRT64 run #1240 passed commit fcbb48e7da6c88ddce76232e50a9d70cbbc2d943; docs-only follow-up run #1241 passed commit dcc9ef5f022078b1dcb3531b0bafec0f16d168e1.
-- JAVA-9 unit/C split tests passed exact commit ff2db88408c2ec6d4b99f873b7e0f4dea35fc60d in Windows UCRT64 run #1242. This first pass used a fake Java publisher and a synthetic native completion record.
+- JAVA-9 Java/C unit tests passed exact commit ff2db88408c2ec6d4b99f873b7e0f4dea35fc60d in Windows UCRT64 run #1242.
+- JAVA-9 end-to-end correction commit 1591ffc29302cc7a557824d0937035b645ecf739 passed exact-commit Windows UCRT64 run #1244 / ID 52734909687.
 - Product remains Windows x64 / MSYS2 UCRT64 JNI/software-completion smoke and standalone IPv4 IOCP components, not a production HTTP/Servlet server.
 
 ## Implemented
@@ -18,12 +19,11 @@
 
 ## Verification status
 
-- The split JAVA-9 unit/C tests passed run #1242. The new end-to-end callback integration is pending its exact-commit Windows UCRT64 workflow.
-- No local MSYS2 UCRT64, Windows JVM or Windows command execution is claimed.
+- The end-to-end Java task Error callback integration passed exact commit 1591ffc29302cc7a557824d0937035b645ecf739 in Windows UCRT64 Actions run #1244 / ID 52734909687. The log contains CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK once and the expected uncaught AssertionError after rethrow; the workflow conclusion is success and its head SHA matched.
+- The Debug tests, Release build, Clean and all post-job cleanup steps passed. No local MSYS2 UCRT64, Windows JVM or Windows command execution is claimed.
 
 ## Remaining
 
-- Verify the end-to-end Java Error callback handoff in Windows UCRT64 CI; inspect marker, job logs, all steps and exact workflow HEAD SHA.
 - Production listener/worker wiring, cross-layer network request identity, global network completion drain, HTTP/Servlet integration, TLS, Servlet TCK, fuzz/sanitizer, repeatable benchmarks and clean-machine deployment remain separate acceptance gates.
 
 ## User-side verification

@@ -695,3 +695,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 
 - The post-write source review identified a test-only local that was set but never read. Removed it before accepting any CI evidence, keeping the -Wall/-Wextra/-Werror build clean.
 - The corrected source commit owns the end-to-end verification; the parent commit is not treated as a successful test result.
+
+## 2026-12-30 — Verify end-to-end Java task Error callback (JAVA-9)
+
+- Corrected exact-commit `1591ffc29302cc7a557824d0937035b645ecf739` passed Windows UCRT64 Actions [run #1244 / ID 52734909687](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52734909687); `head_sha` matched and conclusion was `success`.
+- The log contains `CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK` once. It also records the native diagnostic for the fatal request, while Java's uncaught AssertionError is intentionally rethrown after the callback; this visible worker exception is expected behavior, not a failed workflow.
+- The e2e test invokes the actual RegisterNatives-bound private publishCompletion callback, receives the fatal status through the real native completion queue, matches the RUNNING request identity, verifies no ordinary ck_error_t/HTTP 500 is fabricated, observes controlled shutdown, and verifies VM/runtime cleanup under the expected fatal shutdown status.
+- Windows environment verification, Debug `make test`, Release build, Clean and every post-job cleanup step passed. PE audit markers and smoke marker also appeared; no local MSYS2 UCRT64 execution is claimed.
+- Parent commit `6524e71a3dab11337017adf1d7f76e10e7077fa4` run #1243 failed compilation because `fatal_test_passed` was set but unused under `-Werror=unused-but-set-variable`. The flag was removed before corrected commit #1591ffc; #1243 is explicitly not counted as pass evidence.

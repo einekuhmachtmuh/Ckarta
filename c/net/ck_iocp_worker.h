@@ -34,6 +34,14 @@ int ck_net_iocp_worker_pool_start(ck_net_iocp_worker_pool_t *pool,
 		ck_net_runtime_t *runtime, DWORD worker_count,
 		ck_net_iocp_dispatch_fn dispatch, void *context);
 
+#if defined(CKARTA_TEST_BUILD)
+/* Hold a new worker before its first IOCP read for runtime-lifetime tests. */
+int ck_net_iocp_worker_pool_test_start(ck_net_iocp_worker_pool_t *pool,
+		ck_net_runtime_t *runtime, DWORD worker_count,
+		ck_net_iocp_dispatch_fn dispatch, void *context,
+		HANDLE worker_start_gate);
+#endif
+
 /*
  * Stop is fail-closed: runtime admission must be closed and every operation,
  * socket, listener, connection and callback must already be drained. It posts

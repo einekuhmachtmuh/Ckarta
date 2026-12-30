@@ -1,6 +1,7 @@
 #include "ck_iocp_worker.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <process.h>
 #include <stdlib.h>
 #include <string.h>
@@ -9,6 +10,7 @@ typedef struct ck_net_iocp_worker_argument
 {
 	ck_net_iocp_worker_pool_t *pool;
 	DWORD index;
+	HANDLE test_start_gate;
 } ck_net_iocp_worker_argument_t;
 
 static void ck_net_iocp_worker_record_error(
@@ -21,14 +23,54 @@ static void ck_net_iocp_worker_record_error(
 	(void)InterlockedCompareExchange(&pool->first_error, (LONG)error, 0);
 }
 
+static int ck_net_iocp_worker_reserve_runtime(ck_net_runtime_t *runtime)
+{
+	LONG active_workers = InterlockedCompareExchange(
+			&runtime->active_workers, 0, 0);
+
+	for (;;)
+	{
+		LONG observed;
+
+		if (active_workers < 0 || active_workers == LONG_MAX)
+		{
+			return -ERROR_ARITHMETIC_OVERFLOW;
+		}
+		observed = InterlockedCompareExchange(&runtime->active_workers,
+				active_workers + 1, active_workers);
+		if (observed == active_workers)
+		{
+			return 0;
+		}
+		active_workers = observed;
+	}
+}
+
 static unsigned __stdcall ck_net_iocp_worker_main(void *argument)
 {
 	ck_net_iocp_worker_argument_t *worker =
 			(ck_net_iocp_worker_argument_t *)argument;
 	ck_net_iocp_worker_pool_t *pool = worker->pool;
-	HANDLE completion_port = pool->runtime->completion_port;
+	HANDLE completion_port = NULL;
+	DWORD wait_result;
 
-	InterlockedIncrement(&pool->runtime->active_workers);
+	/*
+	 * The creator reserved active_workers before _beginthreadex. Keep that
+	 * reference until the worker has made its final runtime access.
+	 */
+	if (worker->test_start_gate != NULL)
+	{
+		wait_result = WaitForSingleObject(worker->test_start_gate, INFINITE);
+		if (wait_result != WAIT_OBJECT_0)
+		{
+			DWORD error = wait_result == WAIT_FAILED
+					? GetLastError() : ERROR_GEN_FAILURE;
+			ck_net_iocp_worker_record_error(pool, error);
+			goto worker_exit;
+		}
+	}
+	completion_port = pool->runtime->completion_port;
+
 	for (;;)
 	{
 		ck_net_iocp_completion_t completion;
@@ -75,13 +117,14 @@ static unsigned __stdcall ck_net_iocp_worker_main(void *argument)
 		}
 	}
 
+worker_exit:
 	InterlockedDecrement(&pool->runtime->active_workers);
 	return 0;
 }
-
-int ck_net_iocp_worker_pool_start(ck_net_iocp_worker_pool_t *pool,
-		ck_net_runtime_t *runtime, DWORD worker_count,
-		ck_net_iocp_dispatch_fn dispatch, void *context)
+static int ck_net_iocp_worker_pool_start_internal(
+		ck_net_iocp_worker_pool_t *pool, ck_net_runtime_t *runtime,
+		DWORD worker_count, ck_net_iocp_dispatch_fn dispatch, void *context,
+		HANDLE test_start_gate)
 {
 	ck_net_iocp_worker_argument_t *arguments;
 	DWORD created = 0;
@@ -131,10 +174,17 @@ int ck_net_iocp_worker_pool_start(ck_net_iocp_worker_pool_t *pool,
 		uintptr_t thread_handle;
 		arguments[created].pool = pool;
 		arguments[created].index = created;
+		arguments[created].test_start_gate = test_start_gate;
+		result = ck_net_iocp_worker_reserve_runtime(runtime);
+		if (result != 0)
+		{
+			break;
+		}
 		thread_handle = _beginthreadex(NULL, 0, ck_net_iocp_worker_main,
 				&arguments[created], 0, NULL);
 		if (thread_handle == 0)
 		{
+			InterlockedDecrement(&runtime->active_workers);
 			result = errno == 0 ? -ERROR_NOT_ENOUGH_MEMORY : -errno;
 			break;
 		}
@@ -156,6 +206,29 @@ int ck_net_iocp_worker_pool_start(ck_net_iocp_worker_pool_t *pool,
 	return 0;
 }
 
+
+int ck_net_iocp_worker_pool_start(ck_net_iocp_worker_pool_t *pool,
+		ck_net_runtime_t *runtime, DWORD worker_count,
+		ck_net_iocp_dispatch_fn dispatch, void *context)
+{
+	return ck_net_iocp_worker_pool_start_internal(pool, runtime, worker_count,
+			dispatch, context, NULL);
+}
+
+#if defined(CKARTA_TEST_BUILD)
+int ck_net_iocp_worker_pool_test_start(ck_net_iocp_worker_pool_t *pool,
+		ck_net_runtime_t *runtime, DWORD worker_count,
+		ck_net_iocp_dispatch_fn dispatch, void *context,
+		HANDLE worker_start_gate)
+{
+	if (worker_start_gate == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	return ck_net_iocp_worker_pool_start_internal(pool, runtime, worker_count,
+			dispatch, context, worker_start_gate);
+}
+#endif
 
 int ck_net_iocp_worker_pool_stop(ck_net_iocp_worker_pool_t *pool)
 {
@@ -206,7 +279,6 @@ int ck_net_iocp_worker_pool_stop(ck_net_iocp_worker_pool_t *pool)
 		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
 
-	callback_error = InterlockedCompareExchange(&pool->first_error, 0, 0);
 	for (index = 0; index < pool->worker_count; index++)
 	{
 		if (pool->thread_handles[index] != NULL
@@ -217,10 +289,14 @@ int ck_net_iocp_worker_pool_stop(ck_net_iocp_worker_pool_t *pool)
 					(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error));
 		}
 	}
-	if (pool->callbacks_idle_event != NULL)
+	if (pool->callbacks_idle_event != NULL
+			&& !CloseHandle(pool->callbacks_idle_event))
 	{
-		CloseHandle(pool->callbacks_idle_event);
+		error = GetLastError();
+		ck_net_iocp_worker_record_error(pool,
+				(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error));
 	}
+	callback_error = InterlockedCompareExchange(&pool->first_error, 0, 0);
 	free(pool->thread_handles);
 	free(pool->worker_arguments);
 	memset(pool, 0, sizeof(*pool));

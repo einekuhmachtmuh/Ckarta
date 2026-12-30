@@ -806,3 +806,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - `CKARTA_IOCP_CONNECTION_REGISTRY_OK` appeared exactly once. The HTTP input/output connection identity, request identity and SEND continuation markers each appeared once; Debug and Release `CKARTA_BUILD_OK`, PE mitigation `00000160`, and import-closure audits passed.
 - This is the first run counted as registry behavioral verification. Run #1259 compiled but did not execute the registry test and is not counted for that assertion set.
 - Production listener/worker/HTTP dispatch, global network drain and process/JVM shutdown integration remain pending.
+
+
+## 2026-12-30 — Reserve IOCP worker lifetime before thread creation
+
+- Source review found that `ck_net_iocp_worker_main()` incremented `runtime->active_workers` only after the new thread began running. Between successful `_beginthreadex` and that increment, a just-created worker could be invisible to `ck_net_runtime_destroy()`, which uses the counter to decide whether it may close the network IOCP.
+- Moved the lifetime reservation to the creator, before each `_beginthreadex`, while runtime submission admission is active. Failed thread creation rolls back exactly its reservation; the worker releases the reservation at its final exit path. Added signed-overflow rejection to the Interlocked reservation loop.
+- Added a `CKARTA_TEST_BUILD`-only worker start gate and a deterministic regression that pauses the created worker before its first runtime/IOCP read. The test checks the reservation, verifies runtime destruction is rejected, then releases and joins the worker before allowing runtime destruction. The existing two-worker AcceptEx test now checks both reservations immediately after start.
+- Updated THREAD_MODEL, EVENT_BACKEND, WORK_STATE and LAST_WORK_REPORT. No production network dispatch or main-entry integration was added.
+- Source/build/test verification: PENDING on exact commit until Windows UCRT64 Actions completes. This editing environment cannot execute Windows Winsock/IOCP or MSYS2 UCRT64 tests.

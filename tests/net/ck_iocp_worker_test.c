@@ -111,6 +111,42 @@ static int ck_net_worker_test_dispatch(
 			? 0 : -ERROR_GEN_FAILURE;
 }
 
+static int ck_net_worker_test_unexpected_dispatch(
+		void *context, const ck_net_iocp_completion_t *completion)
+{
+	(void)context;
+	(void)completion;
+	return -ERROR_INVALID_DATA;
+}
+
+static void ck_net_worker_test_lifetime_reservation(void)
+{
+	ck_net_runtime_t runtime;
+	ck_net_iocp_worker_pool_t pool;
+	HANDLE worker_start_gate;
+
+	memset(&runtime, 0, sizeof(runtime));
+	memset(&pool, 0, sizeof(pool));
+	assert(ck_net_runtime_init(&runtime) == 0);
+	worker_start_gate = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(worker_start_gate != NULL);
+
+	/* The worker is held before its first IOCP read; its lifetime is reserved. */
+	assert(ck_net_iocp_worker_pool_test_start(&pool, &runtime, 1,
+			ck_net_worker_test_unexpected_dispatch, NULL,
+			worker_start_gate) == 0);
+	assert(InterlockedCompareExchange(&runtime.active_workers, 0, 0) == 1);
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
+	assert(ck_net_runtime_destroy(&runtime) == -ERROR_BUSY);
+
+	assert(SetEvent(worker_start_gate));
+	assert(ck_net_iocp_worker_pool_stop(&pool) == 0);
+	assert(InterlockedCompareExchange(&runtime.active_workers, 0, 0) == 0);
+	assert(ck_net_runtime_destroy(&runtime) == 0);
+	assert(CloseHandle(worker_start_gate));
+	puts("CKARTA_IOCP_WORKER_LIFETIME_RESERVATION_OK");
+}
+
 int main(void)
 {
 	ck_net_runtime_t runtime;
@@ -130,6 +166,7 @@ int main(void)
 	memset(&context, 0, sizeof(context));
 	memset(&bind_address, 0, sizeof(bind_address));
 
+	ck_net_worker_test_lifetime_reservation();
 	assert(ck_net_runtime_init(&runtime) == 0);
 	bind_address.sin_family = AF_INET;
 	bind_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -144,6 +181,7 @@ int main(void)
 	assert(context.second_worker_event != NULL && context.completed_event != NULL);
 	assert(ck_net_iocp_worker_pool_start(&pool, &runtime, 2,
 			ck_net_worker_test_dispatch, &context) == 0);
+	assert(InterlockedCompareExchange(&runtime.active_workers, 0, 0) == 2);
 
 	for (index = 0; index < 2U; index++)
 	{

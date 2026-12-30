@@ -249,6 +249,62 @@ int ck_net_connection_registry_acquire(
 	return result;
 }
 
+int ck_net_connection_registry_acquire_admitted(
+		ck_net_connection_registry_t *registry,
+		const ck_net_connection_handle_t *handle,
+		ck_net_connection_lease_t *lease)
+{
+	ck_net_connection_registry_entry_t *entry = NULL;
+	int result;
+
+	if (registry == NULL || !registry->initialized || handle == NULL
+			|| lease == NULL || registry->runtime == NULL
+			|| !registry->runtime->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (lease->active)
+	{
+		return -ERROR_BUSY;
+	}
+	memset(lease, 0, sizeof(*lease));
+
+	/*
+	 * The caller's existing submission reservation keeps runtime storage alive
+	 * and prevents begin_shutdown from completing. Do not enter admission again:
+	 * shutdown may already have closed new admission while waiting for caller.
+	 */
+	EnterCriticalSection(&registry->lock);
+	result = ck_net_connection_registry_resolve_handle(registry, handle,
+			&entry);
+	if (result == 0)
+	{
+		if (entry->state == CK_NET_REGISTRY_ENTRY_RETIRING)
+		{
+			result = -ERROR_OPERATION_ABORTED;
+		}
+		else if (entry->state != CK_NET_REGISTRY_ENTRY_ACTIVE)
+		{
+			result = -ERROR_INVALID_DATA;
+		}
+		else if (entry->lease_count == LONG_MAX)
+		{
+			result = -ERROR_ARITHMETIC_OVERFLOW;
+		}
+		else
+		{
+			entry->lease_count++;
+			lease->registry = registry;
+			lease->connection = entry->connection;
+			lease->generation = entry->generation;
+			lease->slot_index = handle->slot_index;
+			lease->active = 1;
+		}
+	}
+	LeaveCriticalSection(&registry->lock);
+	return result;
+}
+
 int ck_net_connection_registry_release(ck_net_connection_lease_t *lease)
 {
 	ck_net_connection_registry_t *registry;

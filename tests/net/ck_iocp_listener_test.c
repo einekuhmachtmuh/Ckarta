@@ -77,7 +77,7 @@ static unsigned __stdcall run_connection_race_worker(void *argument)
 			break;
 		case CK_NET_TEST_RACE_POST_SEND:
 			worker->result = ck_net_connection_post_send(
-					worker->connection, &worker->send_byte, 1);
+					worker->connection, NULL, &worker->send_byte, 1);
 			break;
 		case CK_NET_TEST_RACE_CLOSE:
 			worker->result = ck_net_connection_close(worker->connection);
@@ -571,6 +571,8 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	ck_net_listener_t *listener, const SOCKADDR_IN *local_address)
 {
 	static const unsigned char body[] = "hello";
+	static const unsigned char request_wire[] =
+			"GET /output HTTP/1.1\r\nHost: x\r\n\r\n";
 	static const unsigned char expected[] =
 			"HTTP/1.1 201 \r\n"
 			"Content-Length: 5\r\n"
@@ -578,6 +580,11 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 			"\r\n"
 			"hello";
 	ck_http_response_t response;
+	ck_http_parser_t request_parser;
+	ck_http_request_t parsed_request;
+	ck_request_t request;
+	ck_request_t pending_request;
+	ck_request_t wrong_connection_request;
 	ck_net_http_output_t output;
 	ck_net_connection_t connection;
 	ck_net_iocp_completion_t completion;
@@ -589,6 +596,7 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	unsigned char received[sizeof(expected) - 1U];
 	DWORD receive_timeout = 5000U;
 	size_t total_received = 0;
+	size_t request_consumed = 0;
 	int received_count;
 	int submission;
 	int retired;
@@ -609,6 +617,27 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	assert(ck_net_connection_init(runtime, &connection, accepted_socket) == 0);
 	accepted_socket = INVALID_SOCKET;
 
+	ck_http_parser_init(&request_parser);
+	assert(ck_http_parser_feed(&request_parser, request_wire,
+			sizeof(request_wire) - 1U, &request_consumed, &parsed_request)
+			== CK_HTTP_PARSE_COMPLETE);
+	assert(request_consumed == sizeof(request_wire) - 1U);
+	assert(ck_request_init_http_for_connection(&request, &parsed_request,
+			NULL, 0, UINT64_C(0xC4A90), UINT64_C(0xC4A91),
+			UINT64_C(0xC4A92), (uint64_t)connection.generation) == 0);
+	assert(request.connection_generation == (uint64_t)connection.generation);
+	assert(ck_request_begin(&request) == 0);
+	assert(ck_request_init_http_for_connection(&pending_request,
+			&parsed_request, NULL, 0, UINT64_C(0xC4A96),
+			UINT64_C(0xC4A97), UINT64_C(0xC4A98),
+			(uint64_t)connection.generation) == 0);
+	assert(ck_request_init_http_for_connection(&wrong_connection_request,
+			&parsed_request, NULL, 0, UINT64_C(0xC4A93),
+			UINT64_C(0xC4A94), UINT64_C(0xC4A95),
+			(uint64_t)(connection.generation == 1
+				? 2 : connection.generation - 1)) == 0);
+	assert(ck_request_begin(&wrong_connection_request) == 0);
+
 	ck_http_response_init(&response);
 	assert(ck_http_response_set_status(&response, 201U) == 0);
 	assert(ck_http_response_set_content_length(&response, sizeof(body) - 1U) == 0);
@@ -623,11 +652,17 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	assert(memcmp(ck_net_http_output_bytes(&output), expected,
 			sizeof(expected) - 1U) == 0);
 	assert(ck_net_http_output_close_after_send(&output));
-	submission = ck_net_http_output_submit(&output, &connection);
+	assert(ck_net_http_output_submit(&output, &connection,
+			&pending_request) == -ERROR_INVALID_DATA);
+	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_PREPARED);
+	assert(ck_net_http_output_submit(&output, &connection,
+			&wrong_connection_request) == -ERROR_INVALID_DATA);
+	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_PREPARED);
+	submission = ck_net_http_output_submit(&output, &connection, &request);
 	assert(submission == CK_NET_SUBMISSION_PENDING
 			|| submission == CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY);
 	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_SUBMITTED);
-	assert(ck_net_http_output_submit(&output, &connection)
+	assert(ck_net_http_output_submit(&output, &connection, &request)
 			== -ERROR_INVALID_PARAMETER);
 
 	while (total_received < sizeof(expected) - 1U)
@@ -665,8 +700,31 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 					== CK_NET_HTTP_OUTPUT_SUBMITTED);
 			assert(io_result.operation != NULL);
 			io_result.connection_generation = result_generation;
+
+			io_result.request_id ^= UINT64_C(1);
+			assert(ck_net_http_output_accept_result(&output, &io_result)
+					== -ERROR_INVALID_DATA);
+			assert(ck_net_http_output_state(&output)
+					== CK_NET_HTTP_OUTPUT_SUBMITTED);
+			io_result.request_id = output.request_identity.request_id;
+
+			io_result.owner_token ^= UINT64_C(1);
+			assert(ck_net_http_output_accept_result(&output, &io_result)
+					== -ERROR_INVALID_DATA);
+			assert(ck_net_http_output_state(&output)
+					== CK_NET_HTTP_OUTPUT_SUBMITTED);
+			io_result.owner_token = output.request_identity.owner_token;
+
+			io_result.lifetime_token ^= UINT64_C(1);
+			assert(ck_net_http_output_accept_result(&output, &io_result)
+					== -ERROR_INVALID_DATA);
+			assert(ck_net_http_output_state(&output)
+					== CK_NET_HTTP_OUTPUT_SUBMITTED);
+			io_result.lifetime_token = output.request_identity.lifetime_token;
+			assert(io_result.operation != NULL);
 			output_identity_checked = 1;
 			printf("CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK\n");
+			printf("CKARTA_HTTP_OUTPUT_REQUEST_IDENTITY_OK\n");
 		}
 		assert(ck_net_http_output_accept_result(&output, &io_result) == 0);
 		assert(io_result.operation == NULL);

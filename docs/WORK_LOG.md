@@ -725,3 +725,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Debug log contains CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK and CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK once each. The ingress test rejects a real RECEIVE result from connection A when offered to connection B's adapter, retains the move-only result, and then successfully delivers it to A. The egress test rejects a wrong-generation SEND result while retaining SUBMITTED and the result, then accepts the restored correct-generation result.
 - Environment verification, Debug make test, Release build, Clean, PE import/mitigation audits, and all post-job cleanup passed. The Debug/Release build markers and JNI smoke marker are present.
 - Parent source commit 1badfd1d59654575443fb4bf48307223f4a76ff3 also passed run #1247. Post-commit review removed one redundant ingress parser poll in 8d72395; #1248 validates the corrected version. No local MSYS2 UCRT64 execution is claimed.
+
+
+## 2026-12-30 — Propagate request identity into HTTP SEND operations
+
+- Added C-only connection_generation to ck_request_t and ck_request_init_http_for_connection(); the existing JNI request descriptor and metadata ABI remain unchanged.
+- Added request ID/owner/lifetime snapshots to explicitly request-associated SEND operation records and retired results. RECEIVE remains connection-scoped because a receive can contain multiple pipelined requests.
+- Changed the HTTP output bridge to require a RUNNING request bound to the same connection generation, capture the tuple before publishing SUBMITTED, and reject any mismatched completion tuple without consuming the result.
+- Extended request-lifecycle, IOCP egress and worker-pool callers/tests. The egress regression covers PENDING request rejection, wrong connection binding, each of the three request identity mismatches, retention of SUBMITTED/result ownership, and eventual correct release.
+- Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, REQUEST_HANDOFF, CKARTA_FUNCTION_FLOW, BUILD_SYSTEM, WORK_STATE and LAST_WORK_REPORT. Exact-commit Windows UCRT64 CI is pending; no local MSYS2/Windows execution is claimed.

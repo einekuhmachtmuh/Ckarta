@@ -47,6 +47,7 @@ typedef struct ck_request_descriptor
 typedef struct ck_request
 {
 	ck_request_descriptor_t descriptor;
+	uint64_t connection_generation;
 	_Atomic uint32_t state;
 	ck_error_t error;
 	unsigned char metadata_storage[CK_REQUEST_METADATA_STORAGE_BYTES];
@@ -61,6 +62,15 @@ int ck_request_init_http(ck_request_t *request,
 		uint64_t request_id,
 		uint64_t owner_token,
 		uint64_t lifetime_token);
+/* Capture connection identity before the initialized request is published. */
+int ck_request_init_http_for_connection(ck_request_t *request,
+		const ck_http_request_t *http_request,
+		const unsigned char *body,
+		size_t body_length,
+		uint64_t request_id,
+		uint64_t owner_token,
+		uint64_t lifetime_token,
+		uint64_t connection_generation);
 int ck_request_begin(ck_request_t *request);
 int ck_request_cancel(ck_request_t *request);
 int ck_request_finish(ck_request_t *request);

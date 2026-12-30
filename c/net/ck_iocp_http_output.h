@@ -3,6 +3,7 @@
 
 #include "ck_iocp_connection.h"
 #include "../output/ck_http_response.h"
+#include "../jni/ck_request.h"
 
 #define CK_NET_HTTP_OUTPUT_BUFFER_SIZE \
 	(CK_HTTP_RESPONSE_HEADER_BUFFER_BYTES + CK_HTTP_RESPONSE_BODY_BUFFER_BYTES)
@@ -24,6 +25,7 @@ typedef struct ck_net_http_output
 	unsigned char buffer[CK_NET_HTTP_OUTPUT_BUFFER_SIZE];
 	size_t buffer_length;
 	LONG64 connection_generation;
+	ck_net_request_identity_t request_identity;
 	volatile LONG error;
 	volatile LONG partial_completions;
 	volatile LONG state;
@@ -37,10 +39,10 @@ int ck_net_http_output_prepare(ck_net_http_output_t *output,
  * SUBMITTED before posting so an immediate IOCP completion can be consumed.
  * State transitions are Interlocked; only one consumer may accept the result. */
 int ck_net_http_output_submit(ck_net_http_output_t *output,
-		ck_net_connection_t *connection);
-/* Only a SEND result from the submitted connection generation is consumed
- * and released. An identity mismatch returns -ERROR_INVALID_DATA and leaves
- * the SUBMITTED state and result ownership unchanged. */
+		ck_net_connection_t *connection, const ck_request_t *request);
+/* Consume only a SEND result matching both connection generation and the
+ * request/owner/lifetime tuple captured at submission. A mismatch returns
+ * -ERROR_INVALID_DATA without changing SUBMITTED or releasing the result. */
 int ck_net_http_output_accept_result(ck_net_http_output_t *output,
 		ck_net_io_result_t *result);
 ck_net_http_output_state_t ck_net_http_output_state(

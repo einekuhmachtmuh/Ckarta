@@ -56,22 +56,33 @@ int ck_net_http_output_prepare(ck_net_http_output_t *output,
 }
 
 int ck_net_http_output_submit(ck_net_http_output_t *output,
-	ck_net_connection_t *connection)
+	ck_net_connection_t *connection, const ck_request_t *request)
 {
 	int result;
 
 	if (output == NULL || connection == NULL || !connection->initialized
-			|| connection->generation <= 0 || output->buffer_length == 0
+			|| request == NULL || connection->generation <= 0
+			|| output->buffer_length == 0
 			|| InterlockedCompareExchange(&output->state,
 				CK_NET_HTTP_OUTPUT_BINDING,
 				CK_NET_HTTP_OUTPUT_PREPARED) != CK_NET_HTTP_OUTPUT_PREPARED)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
+	if (ck_request_state(request) != CK_REQUEST_RUNNING
+			|| request->connection_generation != (uint64_t)connection->generation
+			|| request->descriptor.request_id == 0)
+	{
+		InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_PREPARED);
+		return -ERROR_INVALID_DATA;
+	}
 	output->connection_generation = connection->generation;
+	output->request_identity.request_id = request->descriptor.request_id;
+	output->request_identity.owner_token = request->descriptor.owner_token;
+	output->request_identity.lifetime_token = request->descriptor.lifetime_token;
 	InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_SUBMITTED);
-	result = ck_net_connection_post_send(connection, output->buffer,
-			output->buffer_length);
+	result = ck_net_connection_post_send(connection, &output->request_identity,
+			output->buffer, output->buffer_length);
 	if (result < 0)
 	{
 		InterlockedExchange(&output->error, (LONG)(-result));
@@ -94,7 +105,10 @@ int ck_net_http_output_accept_result(ck_net_http_output_t *output,
 		return -ERROR_INVALID_PARAMETER;
 	}
 	if (output->connection_generation <= 0
-			|| result->connection_generation != output->connection_generation)
+			|| result->connection_generation != output->connection_generation
+			|| result->request_id != output->request_identity.request_id
+			|| result->owner_token != output->request_identity.owner_token
+			|| result->lifetime_token != output->request_identity.lifetime_token)
 	{
 		return -ERROR_INVALID_DATA;
 	}

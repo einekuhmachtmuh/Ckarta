@@ -4,6 +4,7 @@
 #include "ck_iocp_listener.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 #define CK_NET_RECEIVE_BUFFER_SIZE 16384U
 #define CK_NET_MAX_SEND_SIZE 1048576U
@@ -24,10 +25,20 @@ typedef struct ck_net_connection
 
 typedef struct ck_net_io_operation ck_net_io_operation_t;
 
+typedef struct ck_net_request_identity
+{
+	uint64_t request_id;
+	uint64_t owner_token;
+	uint64_t lifetime_token;
+} ck_net_request_identity_t;
+
 typedef struct ck_net_io_result
 {
 	ck_net_io_operation_t *operation;
 	LONG64 connection_generation;
+	uint64_t request_id;
+	uint64_t owner_token;
+	uint64_t lifetime_token;
 	ck_net_operation_kind_t kind;
 	DWORD error;
 	DWORD bytes_transferred;
@@ -59,11 +70,13 @@ typedef enum ck_net_submission_result
 	CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY = 1
 } ck_net_submission_result_t;
 
-/* One outstanding receive and one serialized send chain are allowed per
- * connection. Receive storage is fixed-size; send data is copied into owned
- * storage and limited to CK_NET_MAX_SEND_SIZE. */
+/* One receive and one serialized send chain are allowed per connection.
+ * RECEIVE is connection-scoped because a byte stream can contain multiple
+ * pipelined requests. A request-associated SEND copies its immutable request,
+ * owner and lifetime identity; NULL is for connection-level transport sends. */
 int ck_net_connection_post_receive(ck_net_connection_t *connection);
 int ck_net_connection_post_send(ck_net_connection_t *connection,
+		const ck_net_request_identity_t *request_identity,
 		const void *data, size_t length);
 
 /*

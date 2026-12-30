@@ -1,36 +1,36 @@
 # Ckarta implementation report — 2026-12-30
 
-## Baseline and latest verified commit
+## Baseline
 
 - Branch: UCRT64-dev.
-- Baseline before this slice: d5f7ea95f708305412275cc81fbebe2f7a34807f; docs-only workflow #1246 passed.
-- Connection-affinity source commit: 1badfd1d59654575443fb4bf48307223f4a76ff3 (run #1247 passed).
-- Corrected test/documentation commit: 8d7239569de134a4cc4c70d50eccd3e3d83d3d3a; exact-commit Windows UCRT64 run #1248 passed.
-- Previously verified slices remain: RT-2 run #1238, RT-6 run #1240 and docs #1241, JAVA-9 unit/C run #1242 and end-to-end callback run #1244.
-- Product remains a Windows x64 / MSYS2 UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP components. This change does not wire production listener/worker dispatch into main().
+- Live baseline before this slice: 673ac2790da2e73055da61f689eeb591393e1297.
+- The earlier connection-generation adapter slice passed exact-commit Windows UCRT64 Actions run #1248 / ID 52741047657 at 8d7239569de134a4cc4c70d50eccd3e3d83d3d3a.
+- Docs-only branch HEAD 673ac2790da2e73055da61f689eeb591393e1297 passed run #1249 / ID 52741866334. This is not evidence for the new source slice.
+- Product remains a Windows x64 / MSYS2 UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP components. Production listener/worker dispatch is not wired into main().
 
-## Implemented and verified
+## AssertionError investigation
 
-- Replaced per-runtime connection generation counters with a process-wide Interlocked generation counter. Each retired ck_net_io_result_t carries the immutable generation snapshot from its operation record.
-- Bound the HTTP input adapter to one initialized connection generation. It rejects a RECEIVE result from another connection before parser mutation and leaves the move-only result owned by the caller.
-- Added a BINDING state to HTTP output. It records the connection generation before publishing SUBMITTED, preserving immediate-completion ordering. A wrong-generation SEND result is rejected without changing SUBMITTED or releasing the result.
-- The ingress loopback regression opens two live connection owners with distinct generations, routes a real RECEIVE result from A to B's input adapter, verifies rejection and retained result ownership, then passes that same result to A's adapter.
-- The egress loopback regression changes a final SEND result's generation, verifies rejection and retained SUBMITTED/result state, restores the correct identity, and then accepts/releases the result normally. The low-level two-worker test asserts positive and distinct connection generations.
-- Exact commit 8d7239569de134a4cc4c70d50eccd3e3d83d3d3a passed Windows UCRT64 Actions run #1248 / ID 52741047657. The run head_sha matched the branch HEAD. Both identity regression markers appeared once; Debug tests, Release build, Clean, PE audits, and post-job cleanup passed.
+The end-to-end AssertionError("injected end-to-end task Error") is intentional. The test helper submits a task that throws it; CkartaRuntime.executeTask() publishes the fatal Java-task completion through the registered native callback, then rethrows the same Error. The C integration harness verifies the fatal completion, request identity, absence of an ordinary request error, controlled shutdown and cleanup. The executor worker's uncaught-exception handler prints the rethrown stack trace. Do not swallow this Error or remove the fatal-path test.
 
-## Verification boundary
+## Implemented in this slice
 
-- The identity handoff between IOCP operation retirement and the standalone HTTP input/output adapters is now checked.
-- The generation is connection identity, not request ID, owner token or lifetime token. Those request-level values are still not propagated into network operations.
-- Production listener/worker dispatch is still not connected to main(); there is no production connection registry, multi-connection HTTP dispatch, global network completion drain, production response/status facade, TLS handshake or Servlet response path.
-- This environment did not run local MSYS2 UCRT64 or Windows commands. The verification evidence above is the exact-commit Windows Server 2022 / MSYS2 UCRT64 / JDK 21 GitHub Actions run.
+- Added process-local ck_request_t.connection_generation and ck_request_init_http_for_connection(). The existing ck_request_init_http() remains for unbound requests. The descriptor version, JNI method descriptor, metadata wire format and Java ABI are unchanged.
+- Added a value-only ck_net_request_identity_t (request ID, owner token and lifetime token). A request-associated SEND operation copies this tuple into its operation-owned record; retirement copies it into ck_net_io_result_t.
+- Kept RECEIVE operations connection-scoped because a single receive can contain partial or multiple pipelined requests; assigning one request identity to the whole receive would be incorrect.
+- Updated ck_net_http_output_submit() to require a RUNNING request associated with the same connection generation. It captures the tuple before publishing SUBMITTED. The final SEND result is consumed only if connection generation and all three request fields match.
+- Expanded tests for unbound/bound request initialization, PENDING-request rejection, wrong connection-generation rejection, request-ID/owner-token/lifetime-token mismatch, retained result ownership and successful final release. Updated the low-level worker test to pass NULL identity for its connection-level SEND.
 
-## Remaining
+## Verification
 
-- Propagate request ID/owner/lifetime identity into network operations and validate the full request-to-connection tuple before request-state publication.
-- Integrate production listener/worker lifecycle, connection registry, global network completion drain, HTTP response/status mapping and process/JVM shutdown.
-- TLS, Servlet 6.1 TCK, fuzz/sanitizer, repeatable Windows benchmarks and clean-machine deployment remain separate acceptance gates.
+- Source and documentation edits are prepared from fetched current branch contents and checked for unique replacement points.
+- Exact-commit Windows UCRT64 Actions for this source/test commit: PENDING.
+- No local MSYS2 UCRT64, Windows compiler, Winsock runtime or Windows execution was available in this editing environment. No local build/test is claimed.
+
+## Remaining boundaries
+
+- The new tuple propagation is standalone SEND/HTTP-output adapter coverage. It is not a production connection/request registry, does not retain a live request object across I/O, and does not yet publish request lifecycle state from a production network worker.
+- Production listener/worker lifecycle, connection registry, multi-connection HTTP dispatch, global network completion drain, HTTP response/status mapping, Servlet response facade, TLS, Servlet 6.1 TCK, fuzz/sanitizer, repeatable Windows benchmarks and clean-machine deployment remain pending.
 
 ## User-side verification
 
-After syncing the verified commit, run make clean && make test && make release && make clean in MSYS2 UCRT64 with Windows JDK 21. This environment did not execute those commands.
+After syncing the exact commit, run make clean && make test && make release && make clean in MSYS2 UCRT64 with Windows JDK 21. The GitHub Windows UCRT64 workflow is also required as exact-commit CI evidence.

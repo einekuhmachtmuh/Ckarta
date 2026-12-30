@@ -175,7 +175,7 @@ int main(void)
 	assert(unclosed_accept_socket == INVALID_SOCKET);
 	assert(ck_net_connection_post_receive(&context.connections[0])
 			== -WSAESHUTDOWN);
-	assert(ck_net_connection_post_send(&context.connections[1], "x", 1U)
+	assert(ck_net_connection_post_send(&context.connections[1], NULL, "x", 1U)
 			== -WSAESHUTDOWN);
 	for (index = 0; index < 2U; index++)
 	{

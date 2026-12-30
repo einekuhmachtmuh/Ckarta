@@ -18,7 +18,7 @@ bash scripts/build.sh clean
 
 `make test`、`make debug`、`make release`、`make clean` 是 thin compatibility aliases；root Makefile 只呼叫 `scripts/build.sh`，不得自行維護 compiler flags 或 source list。
 
-- `debug`：編譯 smoke executable、standalone Winsock listener/connection/HTTP ingress adapter、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以 OpenSSL probe 驗證 app-local direct-import resolution。
+- `debug`：編譯 smoke executable、standalone Winsock listener/connection/HTTP ingress/egress adapters、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以 OpenSSL probe 驗證 app-local direct-import resolution。
 - `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並檢查 product EXE 的 static PE import closure.
 - `clean`：只刪除 repository-local `build/`；不要求 JDK、GCC 或 network。
 
@@ -90,7 +90,7 @@ UCRT64 smoke executable 編譯：
 - `c/net/ck_iocp_connection.c` (standalone tracked WSARecv/WSASend connection owner; not yet connected to main server flow)
 - `c/net/ck_iocp_worker.c` (low-level IOCP worker-pool implementation; compiled into the product source set but not started or wired by `main()`)
 - `c/net/ck_iocp_http_input.c` (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
-- `c/net/ck_iocp_http_output.c` (standalone response serialization/final SEND result bridge; not yet called by production dispatch)
+- `c/net/ck_iocp_http_output.c` (standalone response serialization/final SEND bridge; carries and validates request ID/owner/lifetime tuple with connection generation; not yet called by production dispatch)
 - `c/http/ck_http_parser.c`
 - `c/http/ck_http_chunked.c`
 - `c/http/ck_http_input.c`
@@ -114,7 +114,7 @@ Native tests：
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
 - JNI completion runtime lifecycle：closed-queue callbacks remain bound through rollback; successful DestroyJavaVM unbinds, failed DestroyJavaVM preserves the callback binding and queue.
 - JNI executor-rejection integration：a native test executable starts the real Windows JVM, a test-only Java helper blocks the executor worker and fills its bounded queue, then a native JNI dispatch verifies the request reaches `FAILED` with RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 and no completion record; the helper is released before orderly runtime shutdown.
-- Winsock IOCP listener/connection plus HTTP ingress/egress loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；ingress 測 Content-Length body 跨 receive、fragmented header、pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF；egress 測 finished response header/body wire bytes、copied WSASend submission、final SEND result release、Interlocked state transition、duplicate submit rejection 與 close-after-send intent。Egress loopback 未強迫 partial-send/backpressure。
+- Winsock IOCP listener/connection plus HTTP ingress/egress loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；ingress 測 Content-Length body 跨 receive、fragmented header、pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF；egress 測 finished response header/body wire bytes、copied WSASend submission、RUNNING request/connection binding、request ID/owner/lifetime tuple capture and mismatch rejection、final SEND result release、Interlocked state transition、duplicate submit rejection 與 close-after-send intent。Egress loopback 未強迫 partial-send/backpressure。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
 Java tests：

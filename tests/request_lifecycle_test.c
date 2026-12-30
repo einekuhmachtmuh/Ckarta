@@ -52,6 +52,15 @@ int main(void)
 		assert(http_request.descriptor.body_length == 0);
 		assert(http_request.descriptor.feature_flags
 				& CK_REQUEST_FEATURE_METADATA_BUFFER);
+		assert(http_request.connection_generation == 0);
+		{
+			ck_request_t bound_request;
+			assert(ck_request_init_http_for_connection(&bound_request,
+					&parsed, NULL, 0, 94, 95, 96, 97) == 0);
+			assert(bound_request.connection_generation == 97);
+			assert(ck_request_init_http_for_connection(&bound_request,
+					&parsed, NULL, 0, 94, 95, 96, 0) == -1);
+		}
 
 		{
 			ck_request_descriptor_t invalid = http_request.descriptor;

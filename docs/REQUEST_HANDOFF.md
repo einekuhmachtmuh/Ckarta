@@ -68,6 +68,14 @@ The canonical request descriptor must not outlive its native owner. Java may ret
 In the current JNI smoke path, Java completion publication carries `request_id`, `owner_token`, `lifetime_token` and `cycle_id`; `ck_runtime_poll_completion()` matches this identity tuple against the still-live C descriptor before applying a request state transition. This validates the existing smoke boundary, not a production network/Servlet owner registry or request-recycle protocol.
 
 
+## Connection and response identity
+
+ck_request_t now has a C-only connection_generation field. The existing ck_request_init_http() remains available for request objects that are not yet bound to a network connection and initializes this field to zero. Network-bound code uses ck_request_init_http_for_connection(), which requires a nonzero generation and captures it before the request can be published. This field is not part of ck_request_descriptor_t, the version-2 descriptor wire view, or the JNI dispatchAsync() arguments; the JNI ABI and Java metadata format are unchanged.
+
+The HTTP ingress adapter remains connection-scoped: one WSARecv result can contain bytes from multiple pipelined requests, so it must not be assigned a single request ID. The HTTP egress adapter has a one-response/one-request association. It requires the request to be RUNNING on the same connection generation, copies request_id, owner_token and lifetime_token into the output and then into the SEND operation, and checks the same tuple on the retired SEND result. A mismatch leaves the output SUBMITTED and the move-only result owned by the caller.
+
+This proves request-to-SEND value correlation in the standalone loopback adapter only. It does not implement a production connection/request registry, retain a live ck_request_t reference across I/O, publish request state from the production network worker, or complete response/Servlet routing. Those remain explicit integration gates.
+
 ## Upstream cross-check
 
 Tomcat 11.0.25 separates protocol processing from Catalina request creation: `Http11Processor.service()` parses the HTTP request, prepares it, then calls `CoyoteAdapter.service()`, where the Coyote request/response are connected to Catalina objects and the Container Pipeline is invoked.

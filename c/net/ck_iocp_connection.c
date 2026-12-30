@@ -16,6 +16,7 @@ struct ck_net_io_operation
 	DWORD buffer_offset;
 	DWORD total_transferred;
 	DWORD partial_completions;
+	ck_net_request_identity_t request_identity;
 };
 
 static void ck_net_io_operation_free(ck_net_io_operation_t *operation)
@@ -194,13 +195,19 @@ int ck_net_connection_post_receive(ck_net_connection_t *connection)
 }
 
 static int ck_net_connection_post_send_admitted(ck_net_connection_t *connection,
+	const ck_net_request_identity_t *request_identity,
 	const void *data, size_t length)
 {
 	ck_net_io_operation_t *operation;
 	int result;
 
 	if (connection == NULL || !connection->initialized || data == NULL
-			|| length == 0 || length > CK_NET_MAX_SEND_SIZE)
+			|| length == 0 || length > CK_NET_MAX_SEND_SIZE
+			|| (request_identity != NULL
+				&& (request_identity->request_id == 0
+					|| request_identity->request_id > (uint64_t)INT64_MAX
+					|| request_identity->owner_token > (uint64_t)INT64_MAX
+					|| request_identity->lifetime_token > (uint64_t)INT64_MAX)))
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
@@ -221,6 +228,10 @@ static int ck_net_connection_post_send_admitted(ck_net_connection_t *connection,
 	operation->base.kind = CK_NET_OPERATION_SEND;
 	operation->connection = connection;
 	operation->generation = connection->generation;
+	if (request_identity != NULL)
+	{
+		operation->request_identity = *request_identity;
+	}
 
 	EnterCriticalSection(&connection->lock);
 	if (connection->closing || connection->socket == INVALID_SOCKET)
@@ -256,6 +267,7 @@ static int ck_net_connection_post_send_admitted(ck_net_connection_t *connection,
 }
 
 int ck_net_connection_post_send(ck_net_connection_t *connection,
+	const ck_net_request_identity_t *request_identity,
 	const void *data, size_t length)
 {
 	int result;
@@ -269,7 +281,8 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
 	{
 		return result;
 	}
-	result = ck_net_connection_post_send_admitted(connection, data, length);
+	result = ck_net_connection_post_send_admitted(connection, request_identity,
+			data, length);
 	ck_net_runtime_submission_leave(connection->runtime);
 	return result;
 }
@@ -294,6 +307,9 @@ static void ck_net_io_finish_locked(ck_net_io_operation_t *operation,
 
 	result->operation = operation;
 	result->connection_generation = operation->generation;
+	result->request_id = operation->request_identity.request_id;
+	result->owner_token = operation->request_identity.owner_token;
+	result->lifetime_token = operation->request_identity.lifetime_token;
 	result->kind = operation->base.kind;
 	result->error = error;
 	result->bytes_transferred =

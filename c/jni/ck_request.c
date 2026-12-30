@@ -65,13 +65,14 @@ static void write_u32_be(unsigned char *output, uint32_t value)
 	output[3] = (unsigned char)value;
 }
 
-int ck_request_init_http(ck_request_t *request,
+static int ck_request_init_http_internal(ck_request_t *request,
 	const ck_http_request_t *http_request,
 	const unsigned char *body,
 	size_t body_length,
 	uint64_t request_id,
 	uint64_t owner_token,
-	uint64_t lifetime_token)
+	uint64_t lifetime_token,
+	uint64_t connection_generation)
 {
 	ck_request_descriptor_t descriptor;
 	size_t offset = 12U;
@@ -85,7 +86,8 @@ int ck_request_init_http(ck_request_t *request,
 			|| http_request->target.length > CK_HTTP_MAX_TARGET_BYTES
 			|| http_request->version.length > CK_HTTP_MAX_VERSION_BYTES
 			|| (body == NULL && body_length != 0)
-			|| body_length > (size_t)INT32_MAX)
+			|| body_length > (size_t)INT32_MAX
+			|| connection_generation > (uint64_t)INT64_MAX)
 	{
 		return -1;
 	}
@@ -135,7 +137,42 @@ int ck_request_init_http(ck_request_t *request,
 	descriptor.body = body;
 	descriptor.body_length = (uint64_t)body_length;
 
-	return ck_request_init(request, &descriptor);
+	if (ck_request_init(request, &descriptor) != 0)
+	{
+		return -1;
+	}
+	request->connection_generation = connection_generation;
+	return 0;
+}
+
+int ck_request_init_http(ck_request_t *request,
+	const ck_http_request_t *http_request,
+	const unsigned char *body,
+	size_t body_length,
+	uint64_t request_id,
+	uint64_t owner_token,
+	uint64_t lifetime_token)
+{
+	return ck_request_init_http_internal(request, http_request, body,
+			body_length, request_id, owner_token, lifetime_token, 0);
+}
+
+int ck_request_init_http_for_connection(ck_request_t *request,
+	const ck_http_request_t *http_request,
+	const unsigned char *body,
+	size_t body_length,
+	uint64_t request_id,
+	uint64_t owner_token,
+	uint64_t lifetime_token,
+	uint64_t connection_generation)
+{
+	if (connection_generation == 0)
+	{
+		return -1;
+	}
+	return ck_request_init_http_internal(request, http_request, body,
+			body_length, request_id, owner_token, lifetime_token,
+			connection_generation);
 }
 
 int ck_request_init(ck_request_t *request,
@@ -147,6 +184,7 @@ int ck_request_init(ck_request_t *request,
 	}
 
 	request->descriptor = *descriptor;
+	request->connection_generation = 0;
 	ck_error_init(&request->error);
 	atomic_init(&request->state, CK_REQUEST_PENDING);
 	return 0;

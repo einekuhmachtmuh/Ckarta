@@ -157,6 +157,7 @@ Java executor 必須使用有界容量；飽和時不得 fallback 到 C event-lo
 ## 18. Windows completion notification
 
 The runtime-owned completion queue is a bounded software-completion queue. Its ring is protected by CRITICAL_SECTION; producer backpressure uses CONDITION_VARIABLE. Each successful publication posts one data packet with PostQueuedCompletionStatus to a dedicated IOCP. The single current consumer waits through GetQueuedCompletionStatusEx, then pops matching value-only records. Java receives no completion-queue address. A C-side SRWLOCK protects the singleton queue binding while native publishers enqueue. Shutdown closes the queue first to wake blocked publishers, then unbinds and frees it only after DestroyJavaVM succeeds. If JVM destruction fails, the closed queue and JVM module remain pinned and ck_runtime_destroy refuses to destroy the queue; this intentionally prefers a retained resource over a possible late-callback use-after-free.
+An unknown completion status is a private ABI invariant violation: the C runtime records a diagnostic, requests controlled shutdown and returns CK_RUNTIME_COMPLETION_FATAL; it is never translated into an ordinary request-level HTTP 500. Recognized Java application exceptions and executor rejections retain their separate APPLICATION and RESOURCE mappings.
 
 Data and close-control packets use separate completion keys. The wait API returns only the data-packet count; close-control is not a record. Closed/drained returns ERROR_OPERATION_ABORTED.
 

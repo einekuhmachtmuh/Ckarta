@@ -610,6 +610,7 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	int retired;
 	int result;
 	int send_completed = 0;
+	unsigned int attempts = 0;
 	int output_identity_checked = 0;
 	LONG64 result_generation;
 	uint64_t result_request_id;
@@ -711,7 +712,8 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	assert(InterlockedCompareExchange(&connection.outstanding_operations,
 			0, 0) == 1);
 
-	while (!send_completed || total_received < expected_length)
+	while ((!send_completed || total_received < expected_length)
+			&& attempts++ < 5000U)
 	{
 		if (total_received < expected_length)
 		{
@@ -796,6 +798,7 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 		}
 	}
 
+	assert(send_completed);
 	assert(total_received == expected_length);
 	assert(memcmp(received, ck_net_http_output_bytes(&output),
 			expected_length) == 0);

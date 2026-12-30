@@ -3,6 +3,18 @@
 #include <assert.h>
 #include <string.h>
 
+static jint mock_destroy_result = JNI_ERR;
+
+static jint JNICALL mock_destroy_java_vm(JavaVM *vm)
+{
+	(void)vm;
+	return mock_destroy_result;
+}
+
+static const struct JNIInvokeInterface_ mock_jni_invoke = {
+	.DestroyJavaVM = mock_destroy_java_vm
+};
+
 static void init_running_request(ck_request_t *request, uint64_t request_id)
 {
 	ck_request_descriptor_t descriptor;
@@ -20,8 +32,13 @@ static void init_running_request(ck_request_t *request, uint64_t request_id)
 int main(void)
 {
 	ck_runtime_t runtime;
+	ck_runtime_t teardown_runtime;
+	ck_runtime_t join_runtime;
+	ck_completion_queue_t other_queue;
+	JavaVM mock_vm = &mock_jni_invoke;
 	ck_request_t requests[3];
 	ck_completion_record_t completion;
+	int shutdown_result;
 
 	memset(&runtime, 0, sizeof(runtime));
 	InitializeCriticalSection(&runtime.lock);
@@ -85,5 +102,64 @@ int main(void)
 	ck_runtime_destroy(&runtime);
 	assert(runtime.sync_initialized == 0);
 	assert(runtime.completion_queue_initialized == 0);
+
+	/*
+	 * Exercise both sides of DestroyJavaVM using a fake Invocation API
+	 * vtable. Failed destruction must retain the queue binding and VM;
+	 * successful destruction releases the binding and clears the VM.
+	 */
+	memset(&teardown_runtime, 0, sizeof(teardown_runtime));
+	InitializeCriticalSection(&teardown_runtime.lock);
+	InitializeConditionVariable(&teardown_runtime.condition);
+	teardown_runtime.sync_initialized = 1;
+	teardown_runtime.vm = &mock_vm;
+	assert(ck_completion_queue_init(&teardown_runtime.completion_queue) == 0);
+	teardown_runtime.completion_queue_initialized = 1;
+	memset(&other_queue, 0, sizeof(other_queue));
+	assert(ck_completion_queue_init(&other_queue) == 0);
+	assert(ck_runtime_test_bind_completion_queue(
+			&teardown_runtime.completion_queue) == 0);
+	mock_destroy_result = JNI_ERR;
+	assert(ck_runtime_test_destroy_jvm(&teardown_runtime) == JNI_ERR);
+	assert(teardown_runtime.vm == &mock_vm);
+	assert(teardown_runtime.shutdown_status == JNI_ERR);
+	assert(teardown_runtime.completion_queue.initialized == 1);
+	assert(ck_runtime_test_bind_completion_queue(&other_queue) != 0);
+	mock_destroy_result = JNI_OK;
+	assert(ck_runtime_test_destroy_jvm(&teardown_runtime) == JNI_OK);
+	assert(teardown_runtime.vm == NULL);
+	assert(teardown_runtime.completion_queue.initialized == 1);
+	assert(ck_runtime_test_bind_completion_queue(&other_queue) == 0);
+	ck_runtime_test_unbind_completion_queue(&other_queue);
+	teardown_runtime.shutdown_complete = 1;
+	ck_runtime_destroy(&teardown_runtime);
+	ck_completion_queue_destroy(&other_queue);
+	assert(teardown_runtime.sync_initialized == 0);
+
+	/*
+	 * A real invalid Win32 thread handle forces the shutdown join-failure
+	 * branch. The runtime/queue/handle remain pinned and the error persists.
+	 */
+	memset(&join_runtime, 0, sizeof(join_runtime));
+	InitializeCriticalSection(&join_runtime.lock);
+	InitializeConditionVariable(&join_runtime.condition);
+	join_runtime.sync_initialized = 1;
+	assert(ck_completion_queue_init(&join_runtime.completion_queue) == 0);
+	join_runtime.completion_queue_initialized = 1;
+	join_runtime.bootstrap_thread = (HANDLE)(uintptr_t)1U;
+	join_runtime.bootstrap_thread_started = 1;
+	shutdown_result = ck_runtime_shutdown(&join_runtime);
+	assert(shutdown_result == -ERROR_INVALID_HANDLE);
+	assert(join_runtime.shutdown_requested == 1);
+	assert(join_runtime.shutdown_status == -ERROR_INVALID_HANDLE);
+	assert(join_runtime.bootstrap_thread_started == 1);
+	assert(join_runtime.bootstrap_thread == (HANDLE)(uintptr_t)1U);
+	assert(join_runtime.shutdown_complete == 0);
+	assert(join_runtime.completion_queue.initialized == 1);
+	join_runtime.bootstrap_thread = NULL;
+	join_runtime.bootstrap_thread_started = 0;
+	join_runtime.shutdown_complete = 1;
+	ck_runtime_destroy(&join_runtime);
+	assert(join_runtime.sync_initialized == 0);
 	return 0;
 }

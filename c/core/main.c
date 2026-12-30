@@ -81,9 +81,9 @@ int main(int argc, char **argv)
 	static const char request_two[] =
 			"GET /handoff-two HTTP/1.1\r\nHost: x\r\n\r\n";
 	const char *config_path = CKARTA_DEFAULT_CONFIG_PATH;
-	ck_config_t config;
-	ck_runtime_t runtime;
-	ck_request_t requests[2];
+	static ck_config_t config;
+	static ck_runtime_t runtime;
+	static ck_request_t requests[2];
 	char config_error[512];
 	int test_only = 0;
 	int dump_config = 0;
@@ -184,7 +184,24 @@ int main(int argc, char **argv)
 	result = ck_runtime_init(&runtime, config.class_path);
 	if (check_result("INIT", result) != 0)
 	{
-		ck_config_destroy(&config);
+		if (runtime.bootstrap_thread_started)
+		{
+			int shutdown_result = ck_runtime_shutdown(&runtime);
+			if (shutdown_result != 0)
+			{
+				(void)check_result("INIT_SHUTDOWN", shutdown_result);
+			}
+		}
+		if (!runtime.bootstrap_thread_started)
+		{
+			ck_runtime_destroy(&runtime);
+			ck_config_destroy(&config);
+		}
+		/*
+		 * runtime/config/request storage has static duration. If bootstrap
+		 * could not be joined, keep the borrowed class path and all state
+		 * referenced by that thread alive until process termination.
+		 */
 		return EXIT_FAILURE;
 	}
 	result = ck_runtime_dispatch_async_smoke(&runtime, requests, 2);

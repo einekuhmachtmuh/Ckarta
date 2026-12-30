@@ -860,7 +860,7 @@ int ck_runtime_shutdown(ck_runtime_t *runtime)
 			wait_error = ERROR_GEN_FAILURE;
 		}
 		fprintf(stderr,
-				"CKARTA_SHUTDOWN_JOIN_ERROR wait=%lu os_error=%lu\\n",
+				"CKARTA_SHUTDOWN_JOIN_ERROR wait=%lu os_error=%lu\n",
 				(unsigned long)wait_result, (unsigned long)wait_error);
 		EnterCriticalSection(&runtime->lock);
 		if (runtime->shutdown_status == 0)

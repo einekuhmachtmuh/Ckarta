@@ -74,7 +74,7 @@ The build script inspects each generated executable's PE import table. If a TLS 
 
 This is an application-local deployment policy that keeps the product independent of the developer's `/ucrt64/bin` PATH. It is not a claim that the PE file format itself mandates the DLLs' location. Copying these two PE dependencies alone does not deploy certificate stores, OpenSSL configuration, application certificates/private keys, or other separately managed runtime data.
 
-The current source set has no TLS implementation, so this conditional staging path is present but is not exercised by the current smoke build until a `c/tls/*.c` module imports OpenSSL.
+The current source set has no production TLS implementation. The debug build nevertheless exercises the staging path using `tests/build/openssl_import_probe.c`, which imports `libssl`, causes both DLLs to be staged, runs the recursive PE audit, and starts with child `PATH` restricted to `System32`. This validates the deployment mechanism, not the production TLS module or handshake.
 
 ## 6. Current product source set
 

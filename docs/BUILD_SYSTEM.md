@@ -18,7 +18,7 @@ bash scripts/build.sh clean
 
 `make test`、`make debug`、`make release`、`make clean` 是 thin compatibility aliases；root Makefile 只呼叫 `scripts/build.sh`，不得自行維護 compiler flags 或 source list。
 
-- `debug`：編譯 smoke executable、standalone Winsock listener/connection/HTTP ingress/egress adapters、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以 OpenSSL probe 驗證 app-local direct-import resolution。
+- `debug`：編譯 smoke executable、standalone Winsock listener/connection、bounded connection registry、IOCP worker、HTTP ingress/egress adapters、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以 OpenSSL probe 驗證 app-local direct-import resolution。
 - `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並檢查 product EXE 的 static PE import closure.
 - `clean`：只刪除 repository-local `build/`；不要求 JDK、GCC 或 network。
 
@@ -95,6 +95,7 @@ UCRT64 smoke executable 編譯：
 - `c/completion/ck_completion_queue.c`
 - `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle)
 - `c/net/ck_iocp_connection.c` (standalone tracked WSARecv/WSASend connection owner; not yet connected to main server flow)
+- `c/net/ck_iocp_connection_registry.c` (bounded generation-protected connection lookup/lease registry; not yet wired into production dispatch)
 - `c/net/ck_iocp_worker.c` (low-level IOCP worker-pool implementation; compiled into the product source set but not started or wired by `main()`)
 - `c/net/ck_iocp_http_input.c` (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
 - `c/net/ck_iocp_http_output.c` (standalone response serialization/final SEND bridge; carries and validates request ID/owner/lifetime tuple with connection generation; not yet called by production dispatch)
@@ -110,6 +111,7 @@ Java product source set 由 `java/` 編譯。
 ## 7. Debug native/Java test inventory
 
 Native tests：
+- bounded IOCP connection-registry lifecycle test (`iocp-connection-registry`): fixed capacity, duplicate publish rejection, lease pinning, retirement/release, stale-handle rejection after slot reuse, and runtime shutdown admission.
 - IOCP worker-pool loopback (`iocp-worker`): two workers dispatch AcceptEx completions, accepted sockets become connection owners, shutdown rejects new receive/send submissions, and owners are closed/destroyed before worker stop. This tests the low-level worker primitive, not production runtime integration.
 
 - config load（valid/invalid config）。

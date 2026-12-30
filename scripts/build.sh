@@ -161,6 +161,7 @@ PRODUCT_SOURCES=(
   c/completion/ck_completion_queue.c
   c/net/ck_iocp_listener.c
   c/net/ck_iocp_connection.c
+  c/net/ck_iocp_connection_registry.c
   c/net/ck_iocp_worker.c
   c/net/ck_iocp_http_input.c
   c/net/ck_iocp_http_output.c
@@ -257,6 +258,8 @@ if [[ "$MODE" == "debug" ]]; then
     c/jni/ck_request.c c/error/ck_error.c
   compile_test completion-queue tests/completion/ck_completion_queue_test.c \
     c/completion/ck_completion_queue.c
+  compile_test iocp-connection-registry tests/net/ck_iocp_connection_registry_test.c \
+    c/net/ck_iocp_listener.c c/net/ck_iocp_connection_registry.c
   compile_test iocp-worker tests/net/ck_iocp_worker_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_worker.c

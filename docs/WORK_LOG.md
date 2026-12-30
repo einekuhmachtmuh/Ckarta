@@ -781,3 +781,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - UCRT64 environment verification, Debug `make test`, Release build, Clean and all post-job cleanup steps succeeded.
 - `CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK`, `CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK`, `CKARTA_HTTP_OUTPUT_REQUEST_IDENTITY_OK` and `CKARTA_HTTP_OUTPUT_SEND_CONTINUATION_OK` each appeared once. Debug and Release `CKARTA_BUILD_OK` each appeared once; PE mitigation flags `00000160` and PE import audits passed.
 - This closes the prior run #1255 test-design failure. It verifies deterministic logical SEND continuation through multiple actual WSASend/IOCP operations; it does not claim provider-level short completion for a single WSABUF, application-level queue backpressure, production listener/worker integration, or local user-machine execution.
+
+
+## 2026-12-30 — Add bounded generation-protected connection registry
+
+- Added `ck_net_connection_registry.[ch]` with fixed capacity, process-wide monotonic 64-bit generation handles, runtime-admission-gated initialization/publication/acquisition, explicit connection leases, and ACTIVE → RETIRING → EMPTY transfer semantics.
+- A retiring entry rejects new leases and returns `ERROR_BUSY` until existing leases release. Release remains available after runtime admission closes. The registry does not own or retire socket operations; connection operation/result counters remain authoritative for OVERLAPPED and buffer lifetime.
+- Added `iocp-connection-registry` unit coverage for capacity exhaustion, duplicate publication, lease pinning, stale handles after slot reuse, shutdown admission, and retirement after release. Added it to the canonical UCRT64 build source/test lists.
+- Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, THREAD_MODEL, BUILD_SYSTEM, WORKING_TREE and WORK_STATE. Production worker/dispatch integration remains pending.
+- Exact-commit Windows UCRT64 CI and local user-side verification of this new test are pending; no execution result is claimed.

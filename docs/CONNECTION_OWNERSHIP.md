@@ -2,7 +2,7 @@
 
 ## Current boundary
 
-The current UCRT64 product has a standalone IPv4 Winsock listener, reusable connection-owner/WSARecv/WSASend modules, separately tested HTTP input/output adapters, and a low-level IOCP worker-pool module under `c/net`. The worker pool is compiled into the product source set and has a separate two-worker loopback test, but `main()` does not start it. These modules and tests are not wired into process runtime or production HTTP/Servlet dispatch. There is still no production connection registry or Servlet response path. The POSIX connection/registry sources and synchronous reader/output writer remain removed; they were not wrapped in a Windows compatibility API.
+The current UCRT64 product has a standalone IPv4 Winsock listener, reusable connection-owner/WSARecv/WSASend modules, a bounded generation-protected connection registry, separately tested HTTP input/output adapters, and a low-level IOCP worker-pool module under `c/net`. The registry has a dedicated unit test but is not yet used by production accept/worker dispatch. The worker pool is compiled into the product source set and has a separate two-worker loopback test, but `main()` does not start it. These modules and tests are not wired into process runtime or production HTTP/Servlet dispatch. There is still no production request registry or Servlet response path. The POSIX connection/registry sources and synchronous reader/output writer remain removed; they were not wrapped in a Windows compatibility API.
 
 The remaining C request object (`ck_request_t`) is a process-local request descriptor and atomic request lifecycle. It is not a connection or SOCKET owner.
 
@@ -22,6 +22,16 @@ SOCKET is not a generic HANDLE or POSIX fd. Use Winsock APIs and WSAGetLastError
 ## Future registry identity
 
 If a bounded registry is reintroduced, handles must be opaque generation-protected values. Completion handlers must validate connection generation and request/owner/lifetime tokens before publishing state. Registry identity validation does not replace operation refcounting or OVERLAPPED/buffer lifetime.
+
+## Bounded connection registry
+
+`ck_net_connection_registry_t` is a fixed-capacity lookup and lease owner, separate from the socket connection owner. Publication accepts only an initialized `ck_net_connection_t` bound to the registry's runtime and participates in runtime admission. Each handle contains a slot index and a process-wide monotonic 64-bit generation; the counter is never reset when a registry is destroyed. A stale handle therefore cannot resolve to a later connection that reuses the same slot. Generation exhaustion fails closed before signed wrap.
+
+Acquire also enters runtime admission before it increments the slot's lease count. Once retirement begins, the entry rejects new leases with `ERROR_OPERATION_ABORTED`. Existing leases remain valid until released, including after runtime admission has closed. Retire changes ACTIVE to RETIRING and returns `ERROR_BUSY` while any lease remains; the caller retries after release. Exactly one successful retire transfers the connection pointer to its caller and frees the registry slot. Duplicate publication of the same connection is rejected.
+
+A lease protects only the registry-borrowed connection object. It does not replace the connection owner's outstanding-operation or active-result counts and does not make pending OVERLAPPED storage safe to reclaim. After retire returns the pointer, the caller must close the socket, dequeue and retire all pending operations, release every result, and only then destroy the connection. Registry destruction requires every slot to be empty and external registry API callers to be quiescent; the runtime must outlive the registry.
+
+The `iocp-connection-registry` unit test covers capacity exhaustion, duplicate publication, lease pinning, rejection after retirement starts, release and retry, stale-handle rejection after slot reuse, runtime-shutdown admission rejection, release/retirement during shutdown, and destruction of an empty registry. It is a registry contract test, not production dispatch or concurrent IOCP integration.
 
 ## HTTP components retained independently
 

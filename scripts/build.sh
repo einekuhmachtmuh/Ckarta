@@ -128,16 +128,16 @@ stage_openssl_runtime() {
 
   imports="$("$OBJDUMP" -p "$image" 2>&1)" ||
     fail "objdump failed while checking OpenSSL imports in $image"
-  grep -Eiq 'DLL Name:[[:space:]]*libcrypto-4-x64\\.dll' <<<"$imports" && has_crypto=1
-  grep -Eiq 'DLL Name:[[:space:]]*libssl-4-x64\\.dll' <<<"$imports" && has_ssl=1
+  grep -Eiq 'DLL Name:[[:space:]]*libcrypto-4-x64\.dll' <<<"$imports" && has_crypto=1
+  grep -Eiq 'DLL Name:[[:space:]]*libssl-4-x64\.dll' <<<"$imports" && has_ssl=1
 
-  if [[ "$require_tls" == "1" && ( "$has_crypto" != "1" || "$has_ssl" != "1" ) ]]; then
-    fail "TLS sources were selected but both OpenSSL shared-DLL imports were not found in $image"
+  if [[ "$require_tls" == "1" && "$has_ssl" != "1" ]]; then
+    fail "TLS sources were selected but the OpenSSL libssl shared-DLL import was not found in $image"
   fi
-  if [[ "$has_crypto" != "$has_ssl" ]]; then
-    fail "incomplete OpenSSL PE imports in $image; libcrypto and libssl must be deployed together"
+  # Stage libcrypto even when it is only a transitive import of libssl.
+  if [[ "$has_crypto" != "1" && "$has_ssl" != "1" && "$require_tls" != "1" ]]; then
+    return 0
   fi
-  [[ "$has_crypto" == "1" ]] || return 0
 
   for dll in libcrypto-4-x64.dll libssl-4-x64.dll; do
     source="$MINGW_PREFIX/bin/$dll"

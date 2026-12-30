@@ -1,6 +1,8 @@
 #include "../../c/net/ck_iocp_connection.h"
+#include "../../c/net/ck_iocp_http_input.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <process.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -228,6 +230,180 @@ static void test_connection_close_submit_race(ck_net_runtime_t *runtime,
 		assert(ck_net_connection_destroy(&connection) == 0);
 		close_client(&client_socket);
 	}
+}
+
+static void send_http_receive(ck_net_runtime_t *runtime,
+	ck_net_connection_t *connection, SOCKET client_socket,
+	ck_net_http_input_t *reader, const char *bytes, size_t length)
+{
+	ck_net_iocp_completion_t completion;
+	ck_net_operation_kind_t kind;
+	ck_net_io_result_t io_result;
+
+	assert(length != 0 && length <= (size_t)INT_MAX);
+	assert(ck_net_connection_post_receive(connection)
+			>= CK_NET_SUBMISSION_PENDING);
+	assert(send(client_socket, bytes, (int)length, 0) == (int)length);
+	assert(ck_net_iocp_wait(runtime, 5000, &completion) == 1);
+	assert(completion.completion_key == (ULONG_PTR)runtime);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_RECEIVE);
+	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	assert(io_result.error == ERROR_SUCCESS);
+	assert(io_result.bytes_transferred != 0);
+	assert(ck_net_http_input_accept_receive(reader, &io_result) == 0);
+	assert(io_result.operation == NULL);
+	assert(InterlockedCompareExchange(&connection->active_results, 0, 0) == 0);
+}
+
+static void test_http_input_bridge(ck_net_runtime_t *runtime,
+	ck_net_listener_t *listener, const SOCKADDR_IN *local_address)
+{
+	static const char first_fragment[] =
+			"POST /upload HTTP/1.1\r\nHost: example.test\r\n"
+			"Content-Length: 5\r\n\r\nhe";
+	static const char second_fragment[] =
+			"lloGET /next HTTP/1.1\r\nHost: example.test\r\n\r\n";
+	static const char fragmented_header_a[] =
+			"GET /fragment HTTP/1.1\r\nHost:";
+	static const char fragmented_header_b[] = "example.test\r\n\r\n";
+	static const char chunked_fragment[] =
+			"POST /chunked HTTP/1.1\r\nHost: example.test\r\n"
+			"Transfer-Encoding: chunked\r\n\r\n1\r\na\r";
+	static const char chunked_remainder[] = "\n0\r\n\r\n";
+	static const char incomplete_header[] =
+			"GET /unfinished HTTP/1.1\r\nHost: example.test\r\n";
+	ck_net_connection_t connection;
+	ck_net_http_input_t reader;
+	ck_net_http_input_event_t event;
+	const ck_http_request_t *request;
+	const unsigned char *body;
+	size_t body_length;
+	DWORD transport_error;
+	SOCKET client_socket;
+	SOCKET accepted_socket = INVALID_SOCKET;
+	SOCKET unclosed_accept_socket = INVALID_SOCKET;
+
+	memset(&connection, 0, sizeof(connection));
+	assert(ck_net_listener_post_accept(listener, &unclosed_accept_socket) == 0);
+	assert(unclosed_accept_socket == INVALID_SOCKET);
+	client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, WSA_FLAG_OVERLAPPED);
+	assert(client_socket != INVALID_SOCKET);
+	assert(connect(client_socket, (const SOCKADDR *)local_address,
+			(int)sizeof(*local_address)) == 0);
+	wait_for_accept(runtime, &listener[0], &accepted_socket);
+	assert(ck_net_connection_init(runtime, &connection, accepted_socket) == 0);
+	accepted_socket = INVALID_SOCKET;
+	ck_net_http_input_init(&reader);
+
+	/* Body data must stay valid until the consumer acknowledges it. */
+	send_http_receive(runtime, &connection, client_socket, &reader,
+			first_fragment, sizeof(first_fragment) - 1U);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_BODY);
+	assert(request != NULL && request->target.length == 7U);
+	assert(memcmp(request->target.data, "/upload", 7U) == 0);
+	assert(body_length == 2U && memcmp(body, "he", 2U) == 0);
+	assert(ck_net_http_input_ack_body(&reader) == 0);
+	assert(ck_net_http_input_ack_body(&reader) == -ERROR_INVALID_PARAMETER);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
+
+	/* The remainder of the body and the next request share one receive. */
+	send_http_receive(runtime, &connection, client_socket, &reader,
+			second_fragment, sizeof(second_fragment) - 1U);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_BODY);
+	assert(body_length == 3U && memcmp(body, "llo", 3U) == 0);
+	assert(ck_net_http_input_ack_body(&reader) == 0);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_REQUEST_COMPLETE);
+	assert(request != NULL && request->target.length == 7U);
+	assert(memcmp(request->target.data, "/upload", 7U) == 0);
+	assert(ck_net_http_input_next_request(&reader) == 0);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_REQUEST_COMPLETE);
+	assert(request != NULL && request->target.length == 5U);
+	assert(memcmp(request->target.data, "/next", 5U) == 0);
+	assert(ck_net_http_input_next_request(&reader) == 0);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
+
+	/* An incomplete header survives release of the prior receive result. */
+	send_http_receive(runtime, &connection, client_socket, &reader,
+			fragmented_header_a, sizeof(fragmented_header_a) - 1U);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
+	send_http_receive(runtime, &connection, client_socket, &reader,
+			fragmented_header_b, sizeof(fragmented_header_b) - 1U);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_REQUEST_COMPLETE);
+	assert(request != NULL && request->target.length == 9U);
+	assert(memcmp(request->target.data, "/fragment", 9U) == 0);
+	assert(ck_net_http_input_next_request(&reader) == 0);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
+
+	/* Carry a chunked framing CR across two independent WSARecv results. */
+	send_http_receive(runtime, &connection, client_socket, &reader,
+			chunked_fragment, sizeof(chunked_fragment) - 1U);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_BODY);
+	assert(body_length == 1U && body[0] == 'a');
+	assert(ck_net_http_input_ack_body(&reader) == 0);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
+	send_http_receive(runtime, &connection, client_socket, &reader,
+			chunked_remainder, sizeof(chunked_remainder) - 1U);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_REQUEST_COMPLETE);
+	assert(request != NULL && request->target.length == 8U);
+	assert(memcmp(request->target.data, "/chunked", 8U) == 0);
+	assert(ck_net_http_input_next_request(&reader) == 0);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
+
+	/* EOF within an unfinished request is not a clean message boundary. */
+	send_http_receive(runtime, &connection, client_socket, &reader,
+			incomplete_header, sizeof(incomplete_header) - 1U);
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
+	assert(shutdown(client_socket, SD_SEND) == 0);
+	assert(ck_net_connection_post_receive(&connection)
+			>= CK_NET_SUBMISSION_PENDING);
+	{
+		ck_net_iocp_completion_t completion;
+		ck_net_io_result_t io_result;
+		ck_net_operation_kind_t kind;
+		assert(ck_net_iocp_wait(runtime, 5000, &completion) == 1);
+		assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+		assert(kind == CK_NET_OPERATION_RECEIVE);
+		assert(ck_net_connection_retire(&completion, &io_result) == 1);
+		assert(io_result.error == ERROR_SUCCESS && io_result.peer_eof);
+		assert(ck_net_http_input_accept_receive(&reader, &io_result) == 0);
+		assert(io_result.operation == NULL);
+	}
+	event = ck_net_http_input_next(&reader, &request, &body, &body_length,
+			&transport_error);
+	assert(event == CK_NET_HTTP_INPUT_EOF_INCOMPLETE);
+	assert(ck_net_connection_close(&connection) == 0);
+	assert(ck_net_connection_destroy(&connection) == 0);
+	close_client(&client_socket);
 }
 
 int main(void)
@@ -572,6 +748,7 @@ int main(void)
 
 	/* Race both submit directions against duplicate concurrent closes. */
 	test_connection_close_submit_race(&runtime, &listener, &local_address);
+	test_http_input_bridge(&runtime, &listener, &local_address);
 
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
 	cancel_client = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,

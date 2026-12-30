@@ -122,6 +122,12 @@ MSYS2 UCRT64 OpenSSL package metadata（本輪檢查版本 4.1.1-3）列出上�
 - OpenSSL probe 不是 TLS handshake/certificate validation 測試。CA bundle、OpenSSL config、應用程式 certificate/private key 的正式 deployment/configuration 尚待設計。
 - 獨立 clean Windows machine deployment、完整 production PATH lockdown、fuzz/sanitizer profile 及 reproducible performance benchmark 仍是獨立驗收項目。
 
+## 7A. 最新測試切片（等待 CI）
+
+- 在 `tests/net/ck_iocp_listener_test.c` 的同一 connection loopback case 中，新增連續 receive-slot reuse：先 retire 前一筆（stale generation）completion，再 post 新 receive 並驗證新 payload 正常成功，接著再 post receive 並驗證 peer half-close 正常產生 EOF。
+- 此變更位於 source/test commit `afce6bc2297159dde3277c9e7efa2d7ed5ea327d`。它是本報告最後更新時最新的程式／測試提交；Windows UCRT64 Actions 尚待完成，故尚不列為通過。
+- 本測試不表示同方向多筆 WSARecv 可並行，也不表示所有 closesocket-vs-submit races 已覆蓋；其目標只是驗證 retire 後同一 live connection owner 可安全重複使用 receive slot。
+
 ## 8. 下一個工作順序
 
 依 `WORK_STATE.md` 的 gates 繼續，不要跳過依賴順序：

@@ -277,7 +277,7 @@ int main(void)
 	test_valid_content_length();
 	test_duplicate_equal_content_length();
 	test_conflicting_content_length();
-	test_chunked_overrides_content_length();
+	test_content_length_and_transfer_encoding_rejected();
 	test_non_chunked_final_transfer_encoding_is_rejected();
 	test_bad_request_line();
 	test_header_too_large();

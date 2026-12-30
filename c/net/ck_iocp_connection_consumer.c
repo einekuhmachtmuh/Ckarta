@@ -608,7 +608,6 @@ int ck_net_iocp_connection_consumer_discard_next(
 {
 	ck_net_connection_consumer_item_t *item;
 	ck_net_connection_t *connection;
-	DWORD index;
 	int result;
 
 	if (consumer == NULL || !consumer->initialized)

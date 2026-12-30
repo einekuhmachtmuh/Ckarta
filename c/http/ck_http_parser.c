@@ -1,5 +1,6 @@
 #include "ck_http_parser.h"
 
+#include <ctype.h>
 #include <string.h>
 
 static int is_tchar(unsigned char c)

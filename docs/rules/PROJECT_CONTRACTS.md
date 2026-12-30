@@ -14,6 +14,14 @@ C event-loop／native I/O worker thread MUST NOT 執行 Servlet application code
 
 Java/Native 邊界不得把 C HTTP／connection implementation details 直接變成 Servlet-visible semantics；需要對 Servlet 應用程式可見的行為必須依 Servlet specification 定義。
 
+### TLS core product contract
+
+TLS is a core C data-plane component, not an optional build feature. The default product configuration MUST enable a TLS listener; absence of valid certificate/key configuration must fail startup rather than silently downgrade that listener to plaintext. A plaintext listener, when deliberately supported, must be a separately and explicitly configured endpoint. It must never inherit secure-transport attributes from an unrelated TLS listener.
+
+OpenSSL is the selected TLS implementation for the UCRT64 product and is consumed through its external shared DLLs, not statically linked into Ckarta. The exact DLL names, dynamic-link and application-local deployment rules are owned by `docs/BUILD_SYSTEM.md`; protocol, certificate, handshake, identity-binding and security-test requirements are owned by `docs/SECURITY_BASELINE.md`.
+
+This is the normative target contract. It does not claim that TLS is implemented in the current source tree or that the current smoke executable is a production HTTPS server.
+
 ## 6. Normative source policy
 
 ### 6.1 HTTP

@@ -81,7 +81,7 @@ Next-session startup: `WORKING_RULES` → `docs/WORK_PROMPT.txt` → `docs/DOCUM
 ## 4. UCRT64 verification
 
 - Run #1215 (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52686490833), exact code HEAD f4c848ce7b31ea062b7cc9fc45640b6825cf215b, completed successfully. UCRT64 environment setup/verification, Debug Build and test, Release build, Clean and post-job cleanup all passed.
-- Run #1216 (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52686730069), exact code HEAD cbf1cabe1f555c68a5c2e285320375938e908668, was still in progress when this report was written. Its additional Java callback serialization and concurrent-close tests must not be described as passed until the run concludes.
+- Run #1216 (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52686730069), exact code HEAD cbf1cabe1f555c68a5c2e285320375938e908668, completed successfully. Environment verification, Debug Build and test, Release build, Clean and all post-job cleanup steps passed. The job log contains CKARTA_SERVLET_ASYNC_API_OK, CKARTA_SMOKE_OK, and CKARTA_BUILD_OK for both debug and release; the new callback-serialization and concurrent-close assertions run before the Servlet async API success marker.
 - No local MSYS2 UCRT64/Windows environment is available in this editing session. No local Windows compile, Java execution, IOCP loopback, PE audit or PowerShell runtime probe is claimed.
 
 ## 5. Remaining gates

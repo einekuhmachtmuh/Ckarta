@@ -502,3 +502,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Code commits: f4c848ce7b31ea062b7cc9fc45640b6825cf215b and cbf1cabe1f555c68a5c2e285320375938e908668. The first passed full Windows UCRT64 Actions run #1215 (ID 52686490833); the second run #1216 (ID 52686730069) was in progress when this entry was drafted. Do not mark the second commit's tests as passing until that run concludes.
 - Review limits: this does not prove all scheduler interleavings, simulate freeing/reusing OVERLAPPED memory before retirement, implement global network drain, or exercise a production HTTP/Servlet dispatcher. Production connection registry/request identity wiring, response status/close mapping, deterministic partial-send/backpressure, TLS, Servlet TCK, fuzzing, sanitizer and clean-machine deployment gates remain open.
 - No local Windows UCRT64 compiler/runtime is available here; no local UCRT64 build, Java execution or native loopback test is claimed.
+
+
+## 2026-12-30 — Verify Servlet callback serialization and exact-once stream close
+
+- Windows UCRT64 Actions run #1216 (ID 52686730069), exact source/test HEAD cbf1cabe1f555c68a5c2e285320375938e908668, completed successfully. Environment verification, Debug Build and test, Release build, Clean and all post-job cleanup steps passed.
+- The workflow log contains CKARTA_SERVLET_ASYNC_API_OK, CKARTA_SMOKE_OK, and CKARTA_BUILD_OK for both debug and release. The Java test includes the multi-thread callback-serialization test and concurrent-close exact-once assertion; both execute before the Servlet async API success marker.
+- This verifies the tested Java adapter scenarios on Windows OpenJDK 21. It does not establish Servlet 6.1 TCK compatibility or production native body-source integration.

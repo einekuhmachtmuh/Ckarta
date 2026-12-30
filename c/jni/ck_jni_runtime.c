@@ -639,9 +639,27 @@ int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
 				}
 				else
 				{
-					category = CK_ERROR_CATEGORY_INTERNAL;
-					code = CK_ERROR_CODE_INTERNAL_INVARIANT;
-					http_status = 500;
+					/*
+					 * An unknown completion status violates the private JNI
+					 * completion ABI. Do not turn a runtime invariant failure
+					 * into an ordinary request-level HTTP 500.
+					 */
+					fprintf(stderr,
+							"CKARTA_FATAL_COMPLETION_STATUS request=%llu status=%d\\n",
+							(unsigned long long)completion.request_id,
+							(int)completion.status);
+					if (runtime->sync_initialized)
+					{
+						EnterCriticalSection(&runtime->lock);
+						if (runtime->shutdown_status == 0)
+						{
+							runtime->shutdown_status = -ERROR_INVALID_DATA;
+						}
+						runtime->shutdown_requested = 1;
+						WakeConditionVariable(&runtime->condition);
+						LeaveCriticalSection(&runtime->lock);
+					}
+					return CK_RUNTIME_COMPLETION_FATAL;
 				}
 				ck_error_init(&error);
 				if (ck_error_set(&error, category, code, http_status,

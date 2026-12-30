@@ -36,7 +36,7 @@ A future IOCP receive handler will publish completed byte spans into the parser/
 
 ## Required integration tests
 
-Loopback listener/AcceptEx, WSARecv/WSASend immediate and pending completion, partial transfers, graceful peer EOF, remote abortive reset (Winsock `WSAECONNRESET`; current IOCP runner observed raw Win32 `ERROR_NETNAME_DELETED` 64), local close cancellation, cancellation-vs-success, close with pending I/O, late completion after generation reuse, exact-once resource release, and shutdown drain.
+Loopback listener/AcceptEx, WSARecv/WSASend immediate and pending completion, partial transfers, graceful peer EOF, remote abortive reset (Winsock `WSAECONNRESET`; current IOCP runner observed raw Win32 `ERROR_NETNAME_DELETED` 64), local close cancellation, cancellation-vs-success, close with pending I/O, late completion after generation reuse, exact-once resource release, and shutdown drain. The peer-reset distinction passed UCRT64 run 1076; one tested Windows runner returned raw completion status 64.
 
 
 ## Operation ownership contract

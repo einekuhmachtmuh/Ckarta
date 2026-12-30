@@ -629,3 +629,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added a Java regression which injects an exception from `start()` readiness publication after the executor is installed, then verifies the executor is stopped and terminated. Added native marker `CKARTA_JNI_CALLBACK_BINDING_RETIREMENT_OK` and Java marker `CKARTA_JAVA_PARTIAL_START_ROLLBACK_OK` for exact CI-log verification.
 - Updated STARTUP_STATE_MACHINE, COMPLETION_NOTIFICATION_RESEARCH, THREAD_MODEL, JNI_ABI, CKARTA_FUNCTION_FLOW, SECURITY_BASELINE, WORK_STATE and BUILD_SYSTEM.
 - Verification at preparation: source/blob read-back and ordering assertions only. Exact-commit Windows UCRT64 workflow is pending; no local MSYS2/UCRT64 execution is claimed.
+
+## 2026-12-30 — Verify JNI partial-start rollback on Windows UCRT64
+
+- Exact source/test commit: `8e37585476427e1e4ff3e119ec57af11a61a47a9`.
+- GitHub Actions [run #1236 / ID 52729475730](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52729475730) completed with conclusion `success`.
+- Windows Server 2022 workflow passed UCRT64 environment verification, Debug `make test`, Release build, Clean and all post-job cleanup.
+- Debug log contains `CKARTA_JAVA_PARTIAL_START_ROLLBACK_OK` and `CKARTA_JNI_CALLBACK_BINDING_RETIREMENT_OK`; Servlet async API/request, native request, runtime lifecycle and smoke markers also passed. Debug/Release PE mitigation and import-closure audits passed.
+- The Java regression injects an exception from the readiness publication after executor creation and verifies stop/await termination. Native regression verifies closed-queue callback behavior, unbind after JNI_OK, and binding retention after JNI_ERR.
+- The separate end-to-end native-submission saturation-to-FAILED/RESOURCE/503 regression remains pending. No local MSYS2 UCRT64 execution of this commit is claimed.

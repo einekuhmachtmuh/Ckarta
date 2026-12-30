@@ -93,7 +93,7 @@ Ckarta 應優先讓「硬上限」可驗證，而不是提供大量微調參數�
 
 候選：
 
-- TLS enable
+- default TLS listener (enabled by default; not a compile-time optional module)
 - certificate/key material reference
 - protocol version policy
 - cipher policy
@@ -102,7 +102,7 @@ Ckarta 應優先讓「硬上限」可驗證，而不是提供大量微調參數�
 - handshake timeout
 - SNI host mapping
 
-TLS 是 Ckarta C data plane 的責任，但憑證與私密金鑰生命週期必須與 configuration snapshot 明確分離；設定快照只能持有經驗證的 resource reference（資源參照）。
+TLS 是 Ckarta C data plane 的核心責任，預設配置必須啟用 TLS listener。不得因憑證缺失而自動降級為 plaintext；若提供 plaintext listener，必須作為獨立且明確配置的 endpoint。憑證與私密金鑰生命週期必須與 configuration snapshot 明確分離；設定快照只能持有經驗證的 resource reference（資源參照）。
 
 Tomcat 將 SSLHostConfig 與 Connector 組合；Nginx 以 server/listen/SSL 相關模組組合。兩者都顯示 TLS 設定不能只是一個 boolean。
 

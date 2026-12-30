@@ -659,3 +659,8 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added `request-failing-state` regression: pause the real publisher in FAILING, assert error accessor returns NULL, cancellation/completion/duplicate failure all lose, resume the writer, and verify the original RESOURCE error is visible only after the release-store to FAILED.
 - Clarified the borrowed error-pointer and request-owner lifetime requirements in `ck_request.h` and the canonical `ERROR_STATE_MATRIX.md`; updated function-flow/build/work-state documentation.
 - Verification at commit preparation: source and documentation read-back only. Exact-commit Windows UCRT64 Actions is pending; no local Windows/MSYS2 execution is claimed.
+
+## 2026-12-30 — Correct RT-6 regression test declaration
+
+- Read-back caught a missing standard I/O declaration for the test's success marker. Added the explicit stdio header before relying on Windows compiler output.
+- The earlier run for the pre-correction commit is not treated as verification; the corrected exact commit has its own workflow.

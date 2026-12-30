@@ -1,6 +1,7 @@
 #include "../../c/jni/ck_request.h"
 
 #include <assert.h>
+#include <stdio.h>
 #include <process.h>
 #include <string.h>
 #include <windows.h>

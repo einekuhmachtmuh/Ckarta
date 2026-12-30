@@ -17,7 +17,7 @@
 
 - Audited all C source/header files in the current branch: the product callers of `ck_request_fail()` are in the JNI dispatch worker and completion-poll path in `c/jni/ck_jni_runtime.c`. Neither currently calls `ck_request_error()`; the accessor is used by tests after FAILED.
 - Clarified that the request owner must pin the request object throughout failure publication and while any borrowed error pointer is used. The acquire/release state transition orders error-record publication but does not provide object lifetime management.
-- Added a `CKARTA_TEST_BUILD`-only atomic hook after the actual RUNNING→FAILING CAS, plus `request-failing-state` to observe the intermediate state and test access suppression and competing terminal operations. The hook is absent from the product build.
+- Added a `CKARTA_TEST_BUILD`-only atomic hook after the actual RUNNING→FAILING CAS, plus `request-failing-state` to observe the intermediate state and test access suppression and competing terminal operations. The hook is absent from the product build. Read-back caught and corrected the test's missing stdio declaration before accepting its CI result.
 - Exact-commit UCRT64 CI for this new RT-6 source/test change is pending. This commit is not yet claimed as passing.
 
 ## Remaining

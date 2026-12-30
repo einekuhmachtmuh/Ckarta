@@ -114,7 +114,7 @@ ck_http_input_result_t ck_http_input_feed(
 		{
 			take = (size_t)input->content_length_remaining;
 		}
-		*body_data = source + *consumed;
+		*body_data = take == 0 ? NULL : source + *consumed;
 		*body_length = take;
 		input->pending_body_data = *body_data;
 		input->pending_body_length = take;
@@ -135,8 +135,8 @@ ck_http_input_result_t ck_http_input_feed(
 		ck_http_chunked_result_t chunk_result;
 
 		chunk_result = ck_http_chunked_feed(&input->chunked,
-				source + *consumed, length - *consumed, &chunk_consumed,
-				body_data, body_length);
+				source == NULL ? NULL : source + *consumed,
+				length - *consumed, &chunk_consumed, body_data, body_length);
 		if (*body_length != 0)
 		{
 			input->pending_body_data = *body_data;

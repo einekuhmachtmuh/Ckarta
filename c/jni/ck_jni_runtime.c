@@ -591,6 +591,14 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 		fprintf(stderr,
 				"CKARTA_DISPATCH_WORKER_JOIN_ERROR wait=%lu os_error=%lu\n",
 				(unsigned long)wait_result, (unsigned long)wait_error);
+		EnterCriticalSection(&runtime->lock);
+		runtime->shutdown_requested = 1;
+		if (runtime->shutdown_status == 0)
+		{
+			runtime->shutdown_status = -(int)wait_error;
+		}
+		WakeConditionVariable(&runtime->condition);
+		LeaveCriticalSection(&runtime->lock);
 		(void)CloseHandle(thread);
 		/*
 		 * Do not free worker: the thread may still use it. The caller must
@@ -712,7 +720,8 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 	DWORD wait_error;
 	int status;
 
-	if (runtime == NULL || class_path == NULL || class_path[0] == '\0')
+	if (runtime == NULL || class_path == NULL || class_path[0] == '\0'
+			|| runtime->sync_initialized)
 		return -ERROR_INVALID_PARAMETER;
 
 	memset(runtime, 0, sizeof(*runtime));

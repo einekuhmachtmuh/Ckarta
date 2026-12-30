@@ -63,6 +63,19 @@ Java sources 以 `javac --release 21` 編譯。MSYS path 與 native Windows path
 - Winsock AcceptEx module links the documented MSWSock and Winsock import libraries (`-lmswsock -lws2_32`). The PE linker explicitly requests `--dynamicbase`, `--high-entropy-va` and `--nxcompat`; the PE audit checks `DllCharacteristics` for `DYNAMIC_BASE`, `HIGH_ENTROPY_VA` and `NX_COMPAT` on `ckarta.exe`.
 - CRT-using thread 使用 `_beginthreadex`；native synchronization 使用 documented Win32 APIs。
 
+### OpenSSL dynamic-link contract
+
+OpenSSL is the selected TLS implementation for the UCRT64 product. When product or test source selection includes `c/tls/*.c`, link against the UCRT64 shared import libraries dynamically (`-Wl,-Bdynamic -lssl -lcrypto`); do not use static OpenSSL archives. The current runtime DLL names are:
+
+- `/ucrt64/bin/libcrypto-4-x64.dll`
+- `/ucrt64/bin/libssl-4-x64.dll`
+
+The build script inspects each generated executable's PE import table. If a TLS source is selected, both DLL imports are mandatory. If either OpenSSL DLL is imported, both must be imported and both source DLLs must exist in `/ucrt64/bin`; the script copies both beside that executable and verifies byte equality. The rule applies to product and test executables. The recursive PE import audit then checks the copied DLLs and their non-System32 dependencies. A missing or incomplete OpenSSL import/deployment is a build failure, not a runtime PATH fallback.
+
+This is an application-local deployment policy that keeps the product independent of the developer's `/ucrt64/bin` PATH. It is not a claim that the PE file format itself mandates the DLLs' location. Copying these two PE dependencies alone does not deploy certificate stores, OpenSSL configuration, application certificates/private keys, or other separately managed runtime data.
+
+The current source set has no TLS implementation, so this conditional staging path is present but is not exercised by the current smoke build until a `c/tls/*.c` module imports OpenSSL.
+
 ## 6. Current product source set
 
 UCRT64 smoke executable 編譯：
@@ -112,7 +125,7 @@ Build script 會呼叫 `scripts/audit_pe_dependencies.sh`，遞迴檢查兩個 P
 1. `ckarta.exe`：依 application output directory 與 Windows `System32` 搜尋其 import dependencies。
 2. `%JAVA_HOME%/bin/server/jvm.dll`：依 DLL 所在目錄、`%JAVA_HOME%/bin`（對應目前 `AddDllDirectory`）及 `System32` 搜尋 dependencies。
 
-此 audit 讀取 GNU `objdump -p` 所列 DLL imports，遞迴檢查找到的非-System32 modules；API-set contracts（`api-ms-win-*`、`ext-ms-win-*`）視為 Windows loader 提供。若 dependency 無法在上述 runtime search scope 找到，或只能在 `/ucrt64/bin` 找到，build 即失敗；MSYS/Cygwin/winpthreads DLL 無論位於何處都拒絕。這是 static import-closure check，不涵蓋任意 `LoadLibrary`、JNI/native-library 動態載入、side-by-side manifest 或所有 Windows loader runtime 行為。
+此 audit 讀取 GNU `objdump -p` 所列 DLL imports，遞迴檢查找到的非-System32 modules；API-set contracts（`api-ms-win-*`、`ext-ms-win-*`）視為 Windows loader 提供。若 dependency 無法在上述 runtime search scope 找到，或只能在 `/ucrt64/bin` 找到，build 即失敗；MSYS/Cygwin/winpthreads DLL 無論位於何處都拒絕。OpenSSL imports 先由 build script 複製兩個指定 DLL 至 executable directory，再由本 audit 遞迴驗證其依賴。這是 static import-closure check，不涵蓋任意 `LoadLibrary`、JNI/native-library 動態載入、side-by-side manifest 或所有 Windows loader runtime 行為。
 
 Release build 後，在 64-bit Windows PowerShell（非 MSYS shell）執行：
 

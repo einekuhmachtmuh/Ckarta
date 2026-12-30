@@ -118,14 +118,13 @@ static void ck_net_accept_test_retire_connection(
 		ck_net_connection_registry_t *registry,
 		const ck_net_connection_handle_t *handle)
 {
-	ck_net_connection_lease_t lease;
 	ck_net_connection_t *connection = NULL;
 
-	memset(&lease, 0, sizeof(lease));
-	assert(ck_net_connection_registry_acquire(registry, handle, &lease) == 0);
-	assert(lease.active);
-	assert(lease.connection != NULL && lease.connection->initialized);
-	assert(ck_net_connection_registry_release(&lease) == 0);
+	/*
+	 * Acquire is deliberately admission-gated and must not be attempted after
+	 * begin_shutdown. The success test already validates a live lease before
+	 * shutdown; teardown here only retires the registry owner.
+	 */
 	assert(ck_net_connection_registry_retire(registry, handle, &connection) == 0);
 	assert(connection != NULL);
 	assert(ck_net_connection_close(connection) == 0);

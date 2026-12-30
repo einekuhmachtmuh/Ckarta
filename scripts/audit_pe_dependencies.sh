@@ -110,6 +110,23 @@ audit_root() {
 # The executable uses the normal application-directory/System32 search scope.
 audit_root "$PRODUCT_EXE" "$(dirname "$PRODUCT_EXE")" "$SYSTEM32"
 
+# Verify the Windows PE mitigation bits on the Ckarta executable itself.
+PRODUCT_HEADERS="$("$OBJDUMP" -p "$PRODUCT_EXE" 2>&1)" ||
+  fail "objdump could not inspect product PE headers"
+DLL_CHARACTERISTICS="$(printf '%s\\n' "$PRODUCT_HEADERS" |
+  awk '$1 == "DllCharacteristics" { print $2; exit }')"
+[[ "$DLL_CHARACTERISTICS" =~ ^0[xX][0-9a-fA-F]+$ ]] ||
+  fail "product PE DllCharacteristics is missing or unrecognized"
+DLL_FLAGS=$((DLL_CHARACTERISTICS))
+(( (DLL_FLAGS & 0x0020) != 0 )) ||
+  fail "product PE is missing HIGH_ENTROPY_VA"
+(( (DLL_FLAGS & 0x0040) != 0 )) ||
+  fail "product PE is missing DYNAMIC_BASE"
+(( (DLL_FLAGS & 0x0100) != 0 )) ||
+  fail "product PE is missing NX_COMPAT"
+printf 'CKARTA_PE_MITIGATIONS_OK flags=%s required=HIGH_ENTROPY_VA,DYNAMIC_BASE,NX_COMPAT\\n' \\
+  "$DLL_CHARACTERISTICS"
+
 # jvm.dll is loaded with DLL_LOAD_DIR, USER_DIRS (JAVA_HOME/bin), and SYSTEM32.
 JAVA_HOME_UNIX="$("$CYGPATH" -au "${JAVA_HOME:?JAVA_HOME must point to Windows JDK 21}")"
 audit_root "$JVM_DLL" "$(dirname "$JVM_DLL")" "$JAVA_HOME_UNIX/bin" "$SYSTEM32"

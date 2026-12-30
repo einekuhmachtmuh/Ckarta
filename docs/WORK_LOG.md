@@ -797,3 +797,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Post-run read-back of Windows UCRT64 Actions #1259 / ID 52758495808 confirmed that `iocp-connection-registry.exe` was compiled successfully but was absent from the Debug executable invocation list. The overall workflow passed, but the registry assertions did not run; the run is not counted as registry behavioral verification.
 - Added the missing invocation immediately after the completion-queue test. Initialized the local generation output to zero before the helper call as an additional warning-safe invariant.
 - A fresh exact-commit Windows UCRT64 workflow must pass before claiming the registry test verified.
+
+
+## 2026-12-30 — Verify the connection-registry test on exact Windows UCRT64 commit
+
+- Corrected source/build/test commit `3146ea69d867643d617f5e8092eb28a6f8b945ab` passed Windows UCRT64 Actions run #1261 / ID `52758970815`; workflow `head_sha` matched the tested commit.
+- Environment verification, Debug Build and test, Release build, Clean and post-job cleanup all succeeded.
+- `CKARTA_IOCP_CONNECTION_REGISTRY_OK` appeared exactly once. The HTTP input/output connection identity, request identity and SEND continuation markers each appeared once; Debug and Release `CKARTA_BUILD_OK`, PE mitigation `00000160`, and import-closure audits passed.
+- This is the first run counted as registry behavioral verification. Run #1259 compiled but did not execute the registry test and is not counted for that assertion set.
+- Production listener/worker/HTTP dispatch, global network drain and process/JVM shutdown integration remain pending.

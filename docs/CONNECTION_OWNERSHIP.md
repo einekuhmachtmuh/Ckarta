@@ -27,7 +27,7 @@ Acquire also enters runtime admission before it increments the slot's lease coun
 
 A lease protects only the registry-borrowed connection object. It does not replace the connection owner's outstanding-operation or active-result counts and does not make pending OVERLAPPED storage safe to reclaim. After retire returns the pointer, the caller must close the socket, dequeue and retire all pending operations, release every result, and only then destroy the connection. Registry destruction requires every slot to be empty and external registry API callers to be quiescent; the runtime must outlive the registry.
 
-The `iocp-connection-registry` unit test covers capacity exhaustion, duplicate publication, lease pinning, rejection after retirement starts, release and retry, stale-handle rejection after slot reuse, runtime-shutdown admission rejection, release/retirement during shutdown, and destruction of an empty registry. It is a registry contract test, not production dispatch or concurrent IOCP integration.
+The `iocp-connection-registry` unit test covers capacity exhaustion, duplicate publication, lease pinning, rejection after retirement starts, release and retry, stale-handle rejection after slot reuse, runtime-shutdown admission rejection, release/retirement during shutdown, and destruction of an empty registry. It is executed by the Debug UCRT64 build and passed exact-commit Actions run #1261 / ID `52758970815`. It is a registry contract test, not production dispatch or concurrent IOCP integration.
 
 ## HTTP components retained independently
 

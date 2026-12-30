@@ -221,6 +221,28 @@ Ckarta 不因使用 submodule 而取得修改或重新授權第三方程式碼�
 
 ## 12. Security and platform evidence
 
+### UCRT64 OpenSSL package and runtime DLL names
+
+MSYS2, UCRT64 package page, `mingw-w64-ucrt-x86_64-openssl` (package metadata and file list checked 2026-12-30; page reported package version 4.1.1-3):
+
+https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-openssl?repo=ucrt64
+
+The UCRT64 file list includes `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`. These are the currently selected shared runtime DLL names for Ckarta's UCRT64 OpenSSL linkage. Recheck the package file list when updating the OpenSSL package/ABI; a renamed DLL must not silently fall back to another path.
+
+### Windows PE DLL loading
+
+Microsoft, *Dynamic-link library search order*:
+
+https://learn.microsoft.com/en-us/windows/desktop/Dlls/dynamic-link-library-search-order
+
+The documented Windows desktop DLL search order includes the application directory. Ckarta's requirement to copy imported OpenSSL DLLs beside each executable is an explicit application-local deployment policy, not a claim that PE format requires a particular filesystem directory.
+
+Microsoft, *Dynamic-link library security*:
+
+https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security
+
+Use the documented loader search and security rules when choosing DLL-loading flags and deployment directories. Do not add the UCRT64 toolchain directory to the production search path to make an incomplete package run.
+
 ### JNI local-reference lifetime
 
 Oracle, *Java Native Interface Specification*, Java SE 21, Design Overview and JNI Functions:

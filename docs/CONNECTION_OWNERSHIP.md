@@ -2,7 +2,7 @@
 
 ## Current boundary
 
-The current UCRT64 product has a standalone IPv4 Winsock listener and reusable connection-owner/WSARecv/WSASend modules under `c/net`. They are compiled/tested as isolated slices, but are not wired into process runtime, production listener dispatch, HTTP socket reader/writer, or IOCP workers. There is still no production connection registry. The POSIX connection/registry sources and synchronous reader/output writer remain removed; they were not wrapped in a Windows compatibility API.
+The current UCRT64 product has a standalone IPv4 Winsock listener, reusable connection-owner/WSARecv/WSASend modules, and a separately tested receive-to-HTTP-input adapter under `c/net`. They are compiled/tested as isolated slices, but are not wired into process runtime, production listener dispatch or IOCP workers. There is still no production connection registry or HTTP response output path. The POSIX connection/registry sources and synchronous reader/output writer remain removed; they were not wrapped in a Windows compatibility API.
 
 The remaining C request object (`ck_request_t`) is a process-local request descriptor and atomic request lifecycle. It is not a connection or SOCKET owner.
 
@@ -32,7 +32,7 @@ The following source components are transport-independent and remain in the tree
 - bounded request-body FIFO;
 - response transaction and header serialization.
 
-A future IOCP receive handler will publish completed byte spans into the parser/input state. A future send handler will advance a response output cursor after each completed WSASend. Neither network continuation exists yet.
+`ck_net_http_input_t` now provides a standalone tested receive-to-input path: it copies bytes from a retired receive result into a bounded per-reader buffer, releases the network result, and returns body spans that stay valid until explicit acknowledgement. It preserves pipelined bytes and a split chunked CR. This is not yet called from a production IOCP worker. A send handler/response output cursor after completed WSASend remains future work.
 
 ## Required integration tests
 
@@ -54,7 +54,7 @@ A connection owner serializes all calls that can race with closesocket. No threa
 
 Do not free a connection, listener, operation, WSABUF array, or I/O buffer until all operations that reference it have been dequeued and retired. Generation validation prevents stale completions from mutating a reused logical connection; it does not make stale OVERLAPPED memory safe to free. When a dequeued receive/send completion has a mismatched runtime completion key or owner generation, the current standalone owner converts the result to `ERROR_INVALID_DATA` and retires the already-completed operation exactly once: it clears the corresponding active slot, decrements outstanding-operation ownership, and keeps the operation/result storage alive until `ck_net_io_result_release()`. Consumers must not consume a receive buffer when `result.error != ERROR_SUCCESS`, even though the move-only result still carries its storage until release. The regression temporarily advances a still-live connection's generation before retirement; it does not simulate memory freed before completion or prove production request-level owner/lifetime-token integration. The JNI smoke path separately carries and checks the request identity tuple; its production HTTP/Servlet routing integration remains a separate gate. The current standalone connection module validates the runtime completion key and connection generation and retains operation/buffer storage through completion retirement. It is not yet integrated with the request-level owner/lifetime token registry; production dispatch must validate those cross-layer identities before publishing request state.
 
-The current slice implements the native Winsock runtime, listener ownership, socket-associated IOCP, AcceptEx posting/retirement, tracked WSARecv, and serialized WSASend with partial-send continuation. HTTP byte-stream integration and production workers remain subsequent slices.
+The current slice implements the native Winsock runtime, listener ownership, socket-associated IOCP, AcceptEx posting/retirement, tracked WSARecv, serialized WSASend with partial-send continuation, and a standalone WSARecv-result-to-HTTP-input adapter. The adapter passed its loopback regression in UCRT64 run 1197; production worker dispatch and response output integration remain subsequent slices.
 
 
 ## Implemented listener boundary

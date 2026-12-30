@@ -17,15 +17,17 @@ UCRT64-dev targets Windows x64/UCRT. The eventual network I/O backend is Winsock
 
 This port is not attached to any Winsock SOCKET. It is not a socket/network IOCP backend.
 
-## Future network backend
+## Standalone network backend slice
 
 The standalone network slice now has a socket-associated IOCP, an IPv4 AcceptEx listener, and a reusable connection owner in `c/net/ck_iocp_connection.[ch]`. The software/JNI completion port remains separate. Every AcceptEx/WSARecv/WSASend operation retains stable OVERLAPPED and buffer storage until final completion retirement.
+
+`c/net/ck_iocp_http_input.[ch]` is a standalone receive-to-parser bridge. It copies a retired WSARecv result into a bounded adapter buffer and immediately releases the move-only network result; body spans borrow adapter storage until acknowledgement, pipelined bytes remain staged until the next request, and a split chunked CR is carried across receives. It does not submit I/O or provide production listener dispatch.
 
 Cancellation is asynchronous. A successful CancelIoEx request is not the memory-reclamation boundary. Socket close, operation cancellation, completion dequeue and operation retirement are separate events.
 
 ## Required tests
 
-WSAStartup/WSACleanup, listener/AcceptEx, accepted socket association, WSARecv/WSASend immediate and pending completions, partial transfers, peer disconnect, cancellation-vs-success, late completion/stale generation, close with pending I/O and final shutdown drain.
+WSAStartup/WSACleanup, listener/AcceptEx, accepted socket association, WSARecv-result-to-HTTP-input copy/release, fragmented request header and Content-Length body, pipelined requests, chunked CRLF split carry, incomplete-request EOF,
 
 The former epoll/eventfd/io_uring and POSIX socket path has been removed from the product tree. Linux event tests are not substitutes for Windows tests.
 
@@ -68,7 +70,7 @@ Official API contracts:
 
 The loopback test covers AcceptEx, accepted-socket IOCP association, tracked WSARecv data, a 256 KiB WSASend transfer with completion-driven continuation, graceful peer EOF (successful zero-byte receive), remote abortive close, closesocket cancellation of a receive first verified as pending, and simultaneous receive/send close retirement. The Winsock API identifies remote stream reset as `WSAECONNRESET`; the Windows runner's IOCP completion reported raw Win32 `ERROR_NETNAME_DELETED` (64), so the test accepts either without translating or overwriting `result.error`. `cancelled_by_close` classifies local-close statuses (995 or observed 1236) without rewriting raw status. Result/connection busy guards and pending AcceptEx shutdown are also covered. The peer-reset regression passed Windows UCRT64 run 1076 (commit `7167ddd5410c6d35f998facffce210fc27bf44c7`); the preceding diagnostic run 1070 observed raw status 64 (`ERROR_NETNAME_DELETED`). It emits the raw status and classification context if the assertion fails. The test does not force the OS to split the large send into multiple completion packets on every run; actual partial-send branch execution remains an environment-dependent coverage item.
 
-This remains a standalone transport slice: no production listener dispatch, IOCP worker pool, HTTP parser/input integration, response cursor, or process/JVM shutdown integration exists. IPv6/dual-stack policy is also pending.
+The standalone loopback bridge passed Windows UCRT64 run 1197 (tested HEAD `04155aa275531e6f0f0b4c7479e5e7450e24a577`). No production listener dispatch, IOCP worker pool, production connection registry, response cursor/send integration, global drain, or process/JVM shutdown integration exists. IPv6/dual-stack policy is also pending.
 
 
 The loopback regression also races one WSARecv submission and one WSASend submission against two concurrent closes over 16 fresh connections. Each submission must either be accepted and retired exactly once or be rejected after close; no operation/result reference may remain when the owner is destroyed. This is bounded race coverage, not exhaustive scheduler proof or the future global network drain.

@@ -18,7 +18,7 @@ Current transport-independent source:
 - `c/http/ck_http_input.[ch]`
 - `c/http/ck_http_request_body.[ch]`
 
-These components do not own SOCKET, OVERLAPPED, IOCP or a network reader. Future Winsock receive completions must feed bounded spans into these interfaces without reintroducing POSIX descriptor/readiness APIs.
+These components do not own SOCKET, OVERLAPPED, IOCP or a network reader. The standalone transport adapter `c/net/ck_iocp_http_input.[ch]` is a separate boundary: it accepts retired RECEIVE results and copies bytes into bounded adapter-owned storage before releasing the network result. Future production Winsock receive dispatch must feed bounded spans into these interfaces without reintroducing POSIX descriptor/readiness APIs.
 
 ## 3. Request line, Host and fields
 
@@ -44,7 +44,9 @@ The parser accepts only non-empty ASCII decimal digits and checks uint64 overflo
 
 `ck_http_input` owns per-request framing progress and reports exactly how many bytes were consumed. `ck_http_input_next_request` advances only after `message_complete`; it is a no-op for incomplete or rejected messages. Unconsumed bytes remain with the caller. Body spans are borrowed from the caller's input storage and that storage must remain valid until `ck_http_input_ack_body` acknowledges the span. `(NULL, 0)` is a valid empty feed while waiting for more body bytes; it must not advance parser state or produce a body span. `ck_http_request_body` is a bounded FIFO for already-framed body bytes; it is not a socket or completion source.
 
-The input layer preserves distinct parser outcomes for Bad Request, header-too-large, URI-too-long (414), and Not Implemented (501). The production HTTP response writer/status mapping and connection-close behavior are not yet integrated because the Winsock connection owner is not connected to the HTTP state machines. Header-too-large is the planned 431 response category, not yet an end-to-end response.
+The standalone `ck_net_http_input_t` adapter copies each accepted receive span out of the move-only network result and releases that result immediately. Any returned BODY span then borrows the adapter's bounded buffer until `ck_net_http_input_ack_body` succeeds. Pipelined bytes remain buffered until `ck_net_http_input_next_request`; one trailing CR may be retained across receive results for chunked CRLF parsing. The adapter is single-consumer and does not itself post WSARecv or dispatch requests.
+
+The input layer preserves distinct parser outcomes for Bad Request, header-too-large, URI-too-long (414), and Not Implemented (501). The standalone adapter exercises receive-to-input lifetime, but the production HTTP response writer/status mapping and connection-close behavior are not yet integrated into a production Winsock dispatch path. Header-too-large is the planned 431 response category, not yet an end-to-end response.
 
 ## 7. Current test and verification boundary
 
@@ -52,10 +54,10 @@ Tests cover HTTP parser, chunked decoder, input framing and request-body FIFO, i
 
 Windows UCRT64 GitHub Actions run 986 passed on code commit `9f2b4584b4aa68b449f287304dc5b08dac684ca7`: UCRT64 environment verification, complete build/test, release build, and clean. Debug and release PE import audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
 
-Portable tests cover parser, chunked decoder, input framing and request-body FIFO. POSIX socketpair/epoll integration tests have been removed. Production Windows loopback/WSARecv integration with the HTTP state machines remains pending until the Winsock network backend is wired to these components.
+Tests cover parser, chunked decoder, input framing and request-body FIFO. The standalone Windows loopback bridge additionally covers WSARecv-result copy/release, fragmented headers and Content-Length body, pipelined requests, split chunked CRLF and incomplete-request EOF; exact HEAD `04155aa275531e6f0f0b4c7479e5e7450e24a577` passed UCRT64 run [#1197](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52677104166). POSIX socketpair/epoll integration tests have been removed. Production listener/worker dispatch and response output integration remain pending.
 
 ## 8. Security and remaining gates
 
 HTTP request smuggling is a parser-consistency issue. Ckarta must maintain one canonical framing decision before application dispatch or future upstream forwarding. Never let independent layers reinterpret ambiguous framing differently.
 
-This parser does not decode or canonicalize filesystem paths and does not prove filesystem containment. Static-file routing must separately apply one canonical decoding/normalization policy and reject traversal, including platform-specific separator and encoded-path cases. Absolute-form target-authority handling, production response-status/connection-close integration, decoded body cap, production trailer forwarding, HTTP/Winsock state-machine integration, fuzzing and additional memory-lifetime/error-path tests remain pending.
+This adapter does not provide production dispatch. This parser does not decode or canonicalize filesystem paths

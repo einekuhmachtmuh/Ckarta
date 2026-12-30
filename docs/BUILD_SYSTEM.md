@@ -18,7 +18,7 @@ bash scripts/build.sh clean
 
 `make test`、`make debug`、`make release`、`make clean` 是 thin compatibility aliases；root Makefile 只呼叫 `scripts/build.sh`，不得自行維護 compiler flags 或 source list。
 
-- `debug`：編譯 smoke executable、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 與 Windows JDK JVM DLL 的 static PE import closure。
+- `debug`：編譯 smoke executable、standalone Winsock listener/connection/HTTP ingress adapter、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 與 Windows JDK JVM DLL 的 static PE import closure。
 - `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並執行同一 static PE import audit。
 - `clean`：只刪除 repository-local `build/`；不要求 JDK、GCC 或 network。
 
@@ -88,8 +88,10 @@ UCRT64 smoke executable 編譯：
 - `c/completion/ck_completion_queue.c`
 - `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle)
 - `c/net/ck_iocp_connection.c` (standalone tracked WSARecv/WSASend connection owner; not yet connected to main server flow)
-- `c/http/ck_http_parser.c`
+- `c/net/ck_iocp_http_input.c` (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
+- `c/http/ck_http_parser.c'
 - `c/http/ck_http_chunked.c`
+- `c/http/ck_http_input.c`
 
 Java product source set 由 `java/` 編譯。
 
@@ -105,7 +107,7 @@ Native tests：
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
-- Winsock IOCP listener/connection loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）。
+- Winsock IOCP listener/connection loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；另測 Content-Length body 跨 receive、fragmented header、同一 receive 中的 pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
 Java tests：
@@ -126,7 +128,7 @@ Build script 會呼叫 `scripts/audit_pe_dependencies.sh`，遞迴檢查兩個 P
 1. `ckarta.exe`：依 application output directory 與 Windows `System32` 搜尋其 import dependencies。
 2. `%JAVA_HOME%/bin/server/jvm.dll`：依 DLL 所在目錄、`%JAVA_HOME%/bin`（對應目前 `AddDllDirectory`）及 `System32` 搜尋 dependencies。
 
-此 audit 讀取 GNU `objdump -p` 所列 DLL imports，遞迴檢查找到的非-System32 modules；API-set contracts（`api-ms-win-*`、`ext-ms-win-*`）視為 Windows loader 提供。若 dependency 無法在上述 runtime search scope 找到，或只能在 `/ucrt64/bin` 找到，build 即失敗；MSYS/Cygwin/winpthreads DLL 無論位於何處都拒絕。OpenSSL imports 先由 build script 複製兩個指定 DLL 至 executable directory，再由本 audit 遞迴驗證其依賴。這是 static import-closure check，不涵蓋任意 `LoadLibrary`、JNI/native-library 動態載入、side-by-side manifest 或所有 Windows loader runtime 行為。
+此 audit 讀取 GNU `objdump -p` 所列 DLL imports，遞迴檢查找到的非-System32 modules；API-set contracts（`api-ms-win-*`、`ext-ms-win-*`）視為 Windows loader 提供。 PE `DllCharacteristics` 擷取會讓 awk 讀完整個 objdump 輸出，避免在 `pipefail` 下因上游 SIGPIPE 而產生錯誤 141。若 dependency 無法在上述 runtime search scope 找到，或只能在 `/ucrt64/bin` 找到，build 即失敗；MSYS/Cygwin/winpthreads DLL 無論位於何處都拒絕。OpenSSL imports 先由 build script 複製兩個指定 DLL 至 executable directory，再由本 audit 遞迴驗證其依賴。這是 static import-closure check，不涵蓋任意 `LoadLibrary`、JNI/native-library 動態載入、side-by-side manifest 或所有 Windows loader runtime 行為。
 
 Release build 後，在 64-bit Windows PowerShell（非 MSYS shell）執行：
 
@@ -142,11 +144,15 @@ ASan/UBSan are not enabled in the primary UCRT64 MinGW-w64 GCC profile because c
 
 ## 9. Verification status
 
+Windows UCRT64 run 1197（tested HEAD `04155aa275531e6f0f0b4c7479e5e7450e24a577`）已完成 environment verification、Debug Build and test、Release build、Clean 與所有 post-job cleanup。Debug log 包含 PE mitigation flags `00000160`、`CKARTA_PE_IMPORT_CLOSURE_OK roots=2` 與 `CKARTA_BUILD_OK`；該 run 編譯並執行新 IOCP HTTP ingress loopback assertions。
+
+Adapter-integrated intermediate runs 1193/1194 曾在 PE mitigation audit 因 awk 提前 exit 導致 SIGPIPE/141 而失敗；`DllCharacteristics` 擷取現已改為讀完整個輸入，修正後 exact HEAD run 1197 通過。
+
 本次 GitHub Actions 的 Windows UCRT64 workflow 在 `Verify UCRT64 environment` 使用 MSYS2 shell 執行裸命令 `javac` 時，曾因 setup-java 的 JDK `bin` 未出現在該 shell 的 `PATH` 而於 build 前失敗（`javac: command not found`）。Workflow 現改為由 `JAVA_HOME` 經 `cygpath` 取得 Windows JDK 路徑，再直接執行 `javac.exe`／`java.exe`；build script 本身亦使用同一絕對路徑，不依賴 PATH。
 
 使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
 
-本次編輯環境沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。Windows CI run 980 已完成本輪 source/test 的 environment verification、debug build/tests、release build、clean，全部成功。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
+本次編輯環境沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。Windows CI run 1197 已完成本輪 source/test 的 environment verification、debug build/tests、release build、clean，全部成功。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
 
 Next gates：
 

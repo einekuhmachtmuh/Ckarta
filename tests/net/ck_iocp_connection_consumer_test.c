@@ -13,6 +13,55 @@ typedef struct ck_net_consumer_shutdown_state
 	int result;
 } ck_net_consumer_shutdown_state_t;
 
+typedef struct ck_net_consumer_wait_state
+{
+	ck_net_iocp_connection_consumer_t *consumer;
+	ck_net_connection_handle_t handle;
+	HANDLE entered_event;
+	HANDLE done_event;
+	int wait_result;
+} ck_net_consumer_wait_state_t;
+
+static unsigned __stdcall ck_net_consumer_wait_main(void *opaque)
+{
+	ck_net_consumer_wait_state_t *state =
+			(ck_net_consumer_wait_state_t *)opaque;
+
+	(void)SetEvent(state->entered_event);
+	state->wait_result = ck_net_iocp_connection_consumer_wait_input(
+			state->consumer, &state->handle, INFINITE);
+	(void)SetEvent(state->done_event);
+	return 0;
+}
+
+static void ck_net_consumer_wait_for_entry_waiter(
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_connection_handle_t *handle)
+{
+	DWORD elapsed;
+
+	for (elapsed = 0; elapsed < 5000U; elapsed++)
+	{
+		LONG waiters = 0;
+
+		EnterCriticalSection(&consumer->lock);
+		if (handle->slot_index < consumer->capacity
+				&& consumer->entries[handle->slot_index].active
+				&& consumer->entries[handle->slot_index].handle.generation
+						== handle->generation)
+		{
+			waiters = consumer->entries[handle->slot_index].waiters;
+		}
+		LeaveCriticalSection(&consumer->lock);
+		if (waiters == 1)
+		{
+			return;
+		}
+		Sleep(1);
+	}
+	assert(0);
+}
+
 typedef struct ck_net_consumer_publish_gate
 {
 	ck_net_iocp_connection_consumer_t *consumer;
@@ -87,6 +136,25 @@ static void ck_net_consumer_start_runtime(
 	assert(ck_net_listener_get_local_address(listener, local_address) == 0);
 }
 
+static void ck_net_consumer_drain_until_idle(
+		ck_net_iocp_connection_consumer_t *consumer)
+{
+	DWORD attempt;
+	int result = -ERROR_BUSY;
+
+	for (attempt = 0; attempt < 5000U; attempt++)
+	{
+		result = ck_net_iocp_connection_consumer_drain(consumer);
+		if (result == 0)
+		{
+			return;
+		}
+		assert(result == -ERROR_BUSY);
+		Sleep(1);
+	}
+	assert(result == 0);
+}
+
 static void ck_net_consumer_stop_runtime(
 		ck_net_runtime_t *runtime,
 		ck_net_connection_registry_t *registry,
@@ -102,6 +170,14 @@ static void ck_net_consumer_stop_runtime(
 	}
 	assert(ck_net_iocp_accept_dispatch_stop(dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(dispatch, 5000) == 0);
+	ck_net_consumer_drain_until_idle(consumer);
+	EnterCriticalSection(&consumer->lock);
+	assert(consumer->shutting_down == 1 && consumer->count == 0);
+	for (DWORD index = 0; index < consumer->capacity; index++)
+	{
+		assert(!consumer->entries[index].active);
+	}
+	LeaveCriticalSection(&consumer->lock);
 	assert(ck_net_listener_destroy(listener) == 0);
 	assert(ck_net_iocp_worker_pool_stop(workers) == 0);
 	assert(ck_net_iocp_accept_dispatch_retry_cleanup(dispatch) == 0);
@@ -159,7 +235,9 @@ static void ck_net_consumer_http_ingress_and_cancel(void)
 	size_t body_length = 0;
 	DWORD transport_error = ERROR_SUCCESS;
 	ck_net_http_input_event_t event;
-	int close_result;
+	ck_net_consumer_wait_state_t waiter;
+	HANDLE waiter_thread;
+	uintptr_t waiter_thread_value;
 
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&registry, 0, sizeof(registry));
@@ -207,22 +285,36 @@ static void ck_net_consumer_http_ingress_and_cancel(void)
 	assert(event == CK_NET_HTTP_INPUT_NEED_RECEIVE);
 	assert(consumer.entries[handle.slot_index].receive_pending);
 
-	close_result = ck_net_iocp_connection_consumer_close(&consumer, &handle);
-	assert(close_result == -ERROR_BUSY);
-	while (close_result == -ERROR_BUSY)
-	{
-		assert(ck_net_iocp_connection_consumer_wait_input(&consumer, &handle,
-				5000) == 1);
-		close_result = ck_net_iocp_connection_consumer_close(
-				&consumer, &handle);
-	}
-	assert(close_result == 0);
-	assert(consumer.entries[handle.slot_index].active == 0);
-	assert(closesocket(client) == 0);
-	client = INVALID_SOCKET;
+	memset(&waiter, 0, sizeof(waiter));
+	waiter.consumer = &consumer;
+	waiter.handle = handle;
+	waiter.entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	waiter.done_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(waiter.entered_event != NULL && waiter.done_event != NULL);
+	waiter_thread_value = _beginthreadex(NULL, 0,
+			ck_net_consumer_wait_main, &waiter, 0, NULL);
+	assert(waiter_thread_value != 0);
+	waiter_thread = (HANDLE)waiter_thread_value;
+	assert(WaitForSingleObject(waiter.entered_event, 5000) == WAIT_OBJECT_0);
+	ck_net_consumer_wait_for_entry_waiter(&consumer, &handle);
+
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
+	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
+	assert(ck_net_iocp_connection_consumer_drain(&consumer) == -ERROR_BUSY);
+	assert(WaitForSingleObject(waiter.done_event, 5000) == WAIT_OBJECT_0);
+	assert(waiter.wait_result == 1);
+	ck_net_consumer_drain_until_idle(&consumer);
 
 	ck_net_consumer_stop_runtime(&runtime, &registry, &listener, &consumer,
-			&workers, &dispatch, 0);
+			&workers, &dispatch, 1);
+	assert(WaitForSingleObject(waiter_thread, 5000) == WAIT_OBJECT_0);
+	assert(CloseHandle(waiter_thread));
+	assert(CloseHandle(waiter.entered_event));
+	assert(CloseHandle(waiter.done_event));
+	assert(closesocket(client) == 0);
+	client = INVALID_SOCKET;
+	puts("CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK");
 	puts("CKARTA_IOCP_CONNECTION_CONSUMER_HTTP_INGRESS_CANCEL_OK");
 }
 
@@ -289,8 +381,9 @@ static void ck_net_consumer_admitted_lease_survives_shutdown(void)
 	assert(CloseHandle(shutdown.done_event));
 
 	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
-	assert(ck_net_iocp_connection_consumer_discard_next(&consumer) == 1);
-	assert(ck_net_iocp_connection_consumer_discard_next(&consumer) == 0);
+	EnterCriticalSection(&consumer.lock);
+	assert(consumer.count == 1);
+	LeaveCriticalSection(&consumer.lock);
 	assert(closesocket(client) == 0);
 	client = INVALID_SOCKET;
 

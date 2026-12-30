@@ -38,6 +38,8 @@ typedef struct ck_net_iocp_connection_consumer
 	DWORD count;
 	volatile LONG active_callbacks;
 	volatile LONG active_waiters;
+	int shutting_down;
+	int drain_in_progress;
 	ck_net_iocp_dispatch_fn fallback;
 	void *fallback_context;
 	int initialized;
@@ -119,6 +121,18 @@ int ck_net_iocp_connection_consumer_close(
 
 /* Retire one not-yet-consumed queued connection without posting WSARecv. */
 int ck_net_iocp_connection_consumer_discard_next(
+		ck_net_iocp_connection_consumer_t *consumer);
+
+/*
+ * Begin retryable consumer drain after runtime admission is closed and all
+ * runtime submitters have left. New publication/dequeue/waiters are rejected;
+ * existing waiters are signalled, queued leases are discarded and active
+ * entries are closed. Returns -ERROR_BUSY while I/O completions, body borrows
+ * or waiters remain. Retry while network IOCP workers continue to run.
+ * The caller must exclude new external consumer API entrants, except existing
+ * wait_input waiters and ack_body calls needed to retire body spans.
+ */
+int ck_net_iocp_connection_consumer_drain(
 		ck_net_iocp_connection_consumer_t *consumer);
 
 /*

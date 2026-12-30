@@ -146,6 +146,11 @@ int ck_net_iocp_connection_consumer_publish(
 	{
 		return -ERROR_BUSY;
 	}
+	if (consumer->shutting_down)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -WSAESHUTDOWN;
+	}
 	if (consumer->count == consumer->capacity
 			|| consumer->entries[handle->slot_index].active)
 	{
@@ -192,6 +197,11 @@ int ck_net_iocp_connection_consumer_wait_queued(
 		return -ERROR_INVALID_PARAMETER;
 	}
 	EnterCriticalSection(&consumer->lock);
+	if (consumer->shutting_down)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -WSAESHUTDOWN;
+	}
 	if (consumer->count != 0)
 	{
 		LeaveCriticalSection(&consumer->lock);
@@ -207,7 +217,18 @@ int ck_net_iocp_connection_consumer_wait_queued(
 	}
 	EnterCriticalSection(&consumer->lock);
 	InterlockedDecrement(&consumer->active_waiters);
-	LeaveCriticalSection(&consumer->lock);
+	{
+		int shutting_down = consumer->shutting_down;
+		LeaveCriticalSection(&consumer->lock);
+		if (wait_result == WAIT_FAILED)
+		{
+			return ck_net_consumer_win32_error(error);
+		}
+		if (shutting_down)
+		{
+			return -WSAESHUTDOWN;
+		}
+	}
 
 	if (wait_result == WAIT_OBJECT_0)
 	{
@@ -238,6 +259,11 @@ int ck_net_iocp_connection_consumer_accept_next(
 	}
 	memset(handle, 0, sizeof(*handle));
 	EnterCriticalSection(&consumer->lock);
+	if (consumer->shutting_down)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -WSAESHUTDOWN;
+	}
 	if (consumer->count == 0)
 	{
 		LeaveCriticalSection(&consumer->lock);
@@ -425,11 +451,21 @@ int ck_net_iocp_connection_consumer_wait_input(
 		return -ERROR_INVALID_PARAMETER;
 	}
 	EnterCriticalSection(&consumer->lock);
+	if (consumer->shutting_down)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -WSAESHUTDOWN;
+	}
 	entry = ck_net_consumer_find_entry_locked(consumer, handle);
 	if (entry == NULL)
 	{
 		LeaveCriticalSection(&consumer->lock);
 		return -ERROR_NOT_FOUND;
+	}
+	if (entry->closing)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -WSAESHUTDOWN;
 	}
 	entry->waiters++;
 	input_event = entry->input_event;
@@ -669,6 +705,149 @@ int ck_net_iocp_connection_consumer_discard_next(
 	ck_net_consumer_remove_queue_head_locked(consumer);
 	LeaveCriticalSection(&consumer->lock);
 	return 1;
+}
+
+int ck_net_iocp_connection_consumer_drain(
+		ck_net_iocp_connection_consumer_t *consumer)
+{
+	DWORD index;
+	int pending = 0;
+	int first_error = 0;
+
+	if (consumer == NULL || !consumer->initialized
+			|| consumer->runtime == NULL
+			|| InterlockedCompareExchange(
+					&consumer->runtime->shutting_down, 0, 0) == 0)
+	{
+		return -ERROR_INVALID_STATE;
+	}
+	if (InterlockedCompareExchange(
+			&consumer->runtime->active_submitters, 0, 0) != 0)
+	{
+		return -ERROR_BUSY;
+	}
+
+	EnterCriticalSection(&consumer->lock);
+	if (consumer->drain_in_progress)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_BUSY;
+	}
+	consumer->drain_in_progress = 1;
+	consumer->shutting_down = 1;
+	if (!SetEvent(consumer->queued_event))
+	{
+		DWORD error = GetLastError();
+		first_error = (int)(error == ERROR_SUCCESS
+				? ERROR_GEN_FAILURE : error);
+	}
+	for (index = 0; index < consumer->capacity; index++)
+	{
+		ck_net_connection_consumer_entry_t *entry =
+				&consumer->entries[index];
+
+		if (!entry->active)
+		{
+			continue;
+		}
+		entry->closing = 1;
+		if (!SetEvent(entry->input_event) && first_error == 0)
+		{
+			DWORD error = GetLastError();
+			first_error = (int)(error == ERROR_SUCCESS
+					? ERROR_GEN_FAILURE : error);
+		}
+	}
+	LeaveCriticalSection(&consumer->lock);
+
+	/*
+	 * Queued entries have not posted WSARecv. Retire them before active slots,
+	 * preserving lease -> registry retirement -> connection destruction order.
+	 */
+	for (index = 0; index < consumer->capacity; index++)
+	{
+		int result = ck_net_iocp_connection_consumer_discard_next(consumer);
+
+		if (result == 1)
+		{
+			continue;
+		}
+		if (result == 0)
+		{
+			break;
+		}
+		if (result == -ERROR_BUSY)
+		{
+			pending = 1;
+		}
+		else if (first_error == 0)
+		{
+			first_error = -result;
+		}
+		break;
+	}
+
+	/*
+	 * A busy result is expected while RECEIVE cancellation completions, body
+	 * acknowledgements or input waiters remain. Workers must stay alive so
+	 * closesocket completion packets can retire the connection operations.
+	 */
+	for (index = 0; index < consumer->capacity; index++)
+	{
+		ck_net_connection_handle_t handle;
+		int active;
+		int result;
+
+		memset(&handle, 0, sizeof(handle));
+		EnterCriticalSection(&consumer->lock);
+		active = consumer->entries[index].active;
+		if (active)
+		{
+			handle = consumer->entries[index].handle;
+		}
+		LeaveCriticalSection(&consumer->lock);
+		if (!active)
+		{
+			continue;
+		}
+
+		result = ck_net_iocp_connection_consumer_close(consumer, &handle);
+		if (result == -ERROR_BUSY)
+		{
+			pending = 1;
+		}
+		else if (result != 0 && first_error == 0)
+		{
+			first_error = -result;
+		}
+	}
+
+	EnterCriticalSection(&consumer->lock);
+	if (consumer->count != 0
+			|| InterlockedCompareExchange(
+					&consumer->active_callbacks, 0, 0) != 0
+			|| InterlockedCompareExchange(
+					&consumer->active_waiters, 0, 0) != 0)
+	{
+		pending = 1;
+	}
+	for (index = 0; index < consumer->capacity; index++)
+	{
+		if (consumer->entries[index].active
+				|| consumer->entries[index].waiters != 0)
+		{
+			pending = 1;
+			break;
+		}
+	}
+	consumer->drain_in_progress = 0;
+	LeaveCriticalSection(&consumer->lock);
+
+	if (first_error != 0)
+	{
+		return -first_error;
+	}
+	return pending ? -ERROR_BUSY : 0;
 }
 
 int ck_net_iocp_connection_consumer_destroy(

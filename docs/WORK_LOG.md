@@ -876,3 +876,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - The source review found a benchmark GlobalRef path whose `NewGlobalRef` result/exception check needs follow-up before `GetStaticMethodID`. No code was changed in this documentation-only task. No security vulnerability or runtime fix is claimed.
 - Exact post-edit keyword, owner-routing, cross-reference and raw-diff checks are recorded in `WORK_STATE.md`. Windows UCRT64 Actions for the documentation commit: PENDING at commit creation. No local MSYS2 test was run.
 - A final JNI-specification check tightened the `NewDirectByteBuffer` address precondition: `address` is non-NULL even when capacity is zero. This was corrected in the follow-up documentation commit.
+
+
+## 2026-12-31 — Add retryable downstream IOCP consumer drain
+
+- Added `ck_net_iocp_connection_consumer_drain()` as a component-level retryable cleanup primitive. It requires runtime admission closed and zero active submitters, rejects new consumer publication/dequeue/waiters, wakes queued/input waiters, discards queued leases and closes active entries.
+- The API returns `-ERROR_BUSY` while pending RECEIVE cancellation completions, callbacks, input waiters or body-span borrows remain. The network IOCP worker pool must remain alive while the caller retries. Existing `ack_body()` remains available to retire an outstanding body span. The caller must stop other new consumer API entrants.
+- Extended `iocp-connection-consumer` loopback coverage with a blocked input waiter plus pending RECEIVE cancellation and an unconsumed queued lease. Added `CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK`.
+- Updated EVENT_BACKEND, CONNECTION_OWNERSHIP, THREAD_MODEL, STARTUP_STATE_MACHINE, BUILD_SYSTEM, WORK_STATE and LAST_WORK_REPORT. `main()` and the process-wide coordinator were not changed.
+- Bounded upstream review: Nginx 1.30.4 `ngx_master_process_cycle()` graceful shutdown notifies workers before closing listening sockets; Tomcat 11.0.25 `NioEndpoint.stopInternal()` stops acceptor/poller and awaits its stop latch before executor shutdown, while `unbind()` closes the server socket and releases endpoint resources. Only staged shutdown/quiescence principles were retained; no POSIX or selector mechanism was ported.
+- Exact source/test commit Windows UCRT64 Actions: PENDING. No local UCRT64 build/test was executed in this environment.

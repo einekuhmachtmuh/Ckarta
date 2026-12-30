@@ -165,6 +165,18 @@ static int valid_trailer_field(const char *line, size_t length)
 	return 1;
 }
 
+static ck_http_chunked_result_t fail_decoder(
+	ck_http_chunked_decoder_t *decoder,
+	size_t *consumed,
+	size_t position,
+	ck_http_chunked_result_t result)
+{
+	decoder->state = CK_HTTP_CHUNKED_FAILED;
+	decoder->failure_result = result;
+	*consumed = position;
+	return result;
+}
+
 void ck_http_chunked_init(ck_http_chunked_decoder_t *decoder)
 {
 	if (decoder == NULL)
@@ -172,6 +184,7 @@ void ck_http_chunked_init(ck_http_chunked_decoder_t *decoder)
 		return;
 	}
 	decoder->state = CK_HTTP_CHUNKED_SIZE;
+	decoder->failure_result = CK_HTTP_CHUNKED_INCOMPLETE;
 	decoder->chunk_remaining = 0;
 	decoder->total_decoded = 0;
 	decoder->line_length = 0;
@@ -204,6 +217,10 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 	{
 		return CK_HTTP_CHUNKED_COMPLETE;
 	}
+	if (decoder->state == CK_HTTP_CHUNKED_FAILED)
+	{
+		return decoder->failure_result;
+	}
 
 	while (position < length)
 	{
@@ -220,13 +237,13 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 				}
 				if (source[position] != '\n')
 				{
-					return CK_HTTP_CHUNKED_BAD_REQUEST;
+					return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 				}
 				position++;
 				finish_line(decoder);
 				if (!parse_chunk_size(decoder, &decoder->chunk_remaining))
 				{
-					return CK_HTTP_CHUNKED_BAD_REQUEST;
+					return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 				}
 				decoder->line_length = 0;
 				decoder->state = decoder->chunk_remaining == 0
@@ -238,11 +255,11 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 			if (value == '\n' || value == 0 || value == 0x7f
 					|| (value < 0x20 && value != '\t'))
 			{
-				return CK_HTTP_CHUNKED_BAD_REQUEST;
+				return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 			}
 			if (!append_line_byte(decoder, value))
 			{
-				return CK_HTTP_CHUNKED_TOO_LARGE;
+				return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_TOO_LARGE);
 			}
 			continue;
 		}
@@ -260,7 +277,7 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 					|| (uint64_t)take > CK_HTTP_CHUNKED_MAX_BODY
 				- decoder->total_decoded)
 			{
-				return CK_HTTP_CHUNKED_TOO_LARGE;
+				return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_TOO_LARGE);
 			}
 
 			*body_data = source + position;
@@ -284,7 +301,7 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 			}
 			if (source[position] != '\r')
 			{
-				return CK_HTTP_CHUNKED_BAD_REQUEST;
+				return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 			}
 			if (length - position < 2)
 			{
@@ -292,7 +309,7 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 			}
 			if (source[position + 1] != '\n')
 			{
-				return CK_HTTP_CHUNKED_BAD_REQUEST;
+				return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 			}
 			position += 2;
 			decoder->state = CK_HTTP_CHUNKED_SIZE;
@@ -305,7 +322,7 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 
 			if (decoder->trailer_bytes >= CK_HTTP_CHUNKED_MAX_TRAILER_BYTES)
 			{
-				return CK_HTTP_CHUNKED_TOO_LARGE;
+				return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_TOO_LARGE);
 			}
 			decoder->trailer_bytes++;
 			if (value == '\r')
@@ -318,7 +335,7 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 				}
 				if (source[position] != '\n')
 				{
-					return CK_HTTP_CHUNKED_BAD_REQUEST;
+					return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 				}
 				position++;
 				decoder->trailer_bytes++;
@@ -332,7 +349,7 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 				if (decoder->trailer_count >= CK_HTTP_CHUNKED_MAX_TRAILERS
 						|| !valid_trailer_field(decoder->line, decoder->line_length))
 				{
-					return CK_HTTP_CHUNKED_BAD_REQUEST;
+					return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 				}
 				decoder->trailer_count++;
 				decoder->line_length = 0;
@@ -341,16 +358,16 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 			if (value == '\n' || value == 0 || value == 0x7f
 					|| (value < 0x20 && value != '\t'))
 			{
-				return CK_HTTP_CHUNKED_BAD_REQUEST;
+				return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 			}
 			if (!append_line_byte(decoder, value))
 			{
-				return CK_HTTP_CHUNKED_TOO_LARGE;
+				return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_TOO_LARGE);
 			}
 			continue;
 		}
 
-		return CK_HTTP_CHUNKED_BAD_REQUEST;
+		return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 	}
 
 	*consumed = position;

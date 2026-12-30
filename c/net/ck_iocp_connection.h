@@ -25,6 +25,7 @@ typedef struct ck_net_connection
 
 typedef struct ck_net_io_operation ck_net_io_operation_t;
 
+/* Value-only correlation copied into each request-associated SEND. */
 typedef struct ck_net_request_identity
 {
 	uint64_t request_id;
@@ -36,6 +37,7 @@ typedef struct ck_net_io_result
 {
 	ck_net_io_operation_t *operation;
 	LONG64 connection_generation;
+	/* Zero for connection-scoped RECEIVE and unassociated SEND operations. */
 	uint64_t request_id;
 	uint64_t owner_token;
 	uint64_t lifetime_token;

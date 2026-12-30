@@ -47,6 +47,7 @@ typedef struct ck_request_descriptor
 typedef struct ck_request
 {
 	ck_request_descriptor_t descriptor;
+	/* Process-local routing identity; not part of the descriptor/JNI ABI. */
 	uint64_t connection_generation;
 	_Atomic uint32_t state;
 	ck_error_t error;

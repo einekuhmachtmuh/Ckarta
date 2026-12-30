@@ -175,7 +175,7 @@ static void test_connection_close_submit_race(ck_net_runtime_t *runtime,
 				|| workers[1].result == -WSAESHUTDOWN);
 		assert(ck_net_connection_post_receive(&connection)
 				== -WSAESHUTDOWN);
-		assert(ck_net_connection_post_send(&connection,
+		assert(ck_net_connection_post_send(&connection, NULL,
 				&workers[1].send_byte, 1) == -WSAESHUTDOWN);
 		assert(connection.closing);
 		assert(connection.socket == INVALID_SOCKET);
@@ -276,7 +276,7 @@ static void test_completed_io_close_retirement_ordering(
 		/* Both operations must complete successfully before the close. */
 		assert(ck_net_connection_post_receive(&connection)
 				== CK_NET_SUBMISSION_PENDING);
-		assert(ck_net_connection_post_send(&connection,
+		assert(ck_net_connection_post_send(&connection, NULL,
 				&server_byte, 1U) >= CK_NET_SUBMISSION_PENDING);
 		assert(send(client_socket, &client_byte, 1, 0) == 1);
 
@@ -826,7 +826,7 @@ int main(void)
 
 	assert(ck_net_connection_post_receive(&connection)
 			== CK_NET_SUBMISSION_PENDING);
-	assert(ck_net_connection_post_send(&connection, &sent_byte, 1)
+	assert(ck_net_connection_post_send(&connection, NULL, &sent_byte, 1)
 			>= CK_NET_SUBMISSION_PENDING);
 	assert(send(client_socket, &sent_byte, 1, 0) == 1);
 	assert(ioctlsocket(client_socket, FIONBIO, &nonblocking) == 0);
@@ -907,9 +907,9 @@ int main(void)
 		send_payload[i] = (char)(i * 31U + 7U);
 	}
 	assert(ioctlsocket(client_socket, FIONBIO, &nonblocking) == 0);
-	assert(ck_net_connection_post_send(&connection, send_payload,
+	assert(ck_net_connection_post_send(&connection, NULL, send_payload,
 			CK_NET_TEST_SEND_SIZE) >= CK_NET_SUBMISSION_PENDING);
-	assert(ck_net_connection_post_send(&connection, &sent_byte, 1)
+	assert(ck_net_connection_post_send(&connection, NULL, &sent_byte, 1)
 			== -ERROR_BUSY);
 
 	for (i = 0; i < 5000U
@@ -1114,7 +1114,7 @@ int main(void)
 				result);
 	}
 	assert(result == CK_NET_SUBMISSION_PENDING);
-	assert(ck_net_connection_post_send(&connection, &sent_byte, 1)
+	assert(ck_net_connection_post_send(&connection, NULL, &sent_byte, 1)
 			>= CK_NET_SUBMISSION_PENDING);
 	assert(ck_net_connection_close(&connection) == 0);
 	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);

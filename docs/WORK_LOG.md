@@ -734,3 +734,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Changed the HTTP output bridge to require a RUNNING request bound to the same connection generation, capture the tuple before publishing SUBMITTED, and reject any mismatched completion tuple without consuming the result.
 - Extended request-lifecycle, IOCP egress and worker-pool callers/tests. The egress regression covers PENDING request rejection, wrong connection binding, each of the three request identity mismatches, retention of SUBMITTED/result ownership, and eventual correct release.
 - Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, REQUEST_HANDOFF, CKARTA_FUNCTION_FLOW, BUILD_SYSTEM, WORK_STATE and LAST_WORK_REPORT. Exact-commit Windows UCRT64 CI is pending; no local MSYS2/Windows execution is claimed.
+
+
+## 2026-12-30 — Fix remaining connection-level SEND test call sites
+
+- Exact-commit Windows UCRT64 run #1250 (de4eb5016ca092007cb70a999de9f2dbf8755524) failed during native test compilation. Its diagnostics identified six raw connection-level SEND calls in tests/net/ck_iocp_listener_test.c that still used the old three-argument signature after ck_net_connection_post_send gained an explicit request-identity parameter.
+- Updated those calls to pass NULL, preserving their intended connection-level semantics. The request-associated HTTP output path continues to pass its captured request tuple.
+- The follow-up run and full Release/Clean stages remain required; this repair is not claimed as tested until exact-commit CI completes.

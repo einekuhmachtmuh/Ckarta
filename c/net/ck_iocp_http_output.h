@@ -35,9 +35,10 @@ typedef struct ck_net_http_output
 void ck_net_http_output_init(ck_net_http_output_t *output);
 int ck_net_http_output_prepare(ck_net_http_output_t *output,
 		const ck_http_response_t *response);
-/* Binds the prepared response to a connection generation, then publishes
- * SUBMITTED before posting so an immediate IOCP completion can be consumed.
- * State transitions are Interlocked; only one consumer may accept the result. */
+/* Requires a RUNNING request bound to this connection generation. Copies its
+ * request/owner/lifetime tuple and publishes SUBMITTED before posting so an
+ * immediate completion can be consumed safely. The request pointer is not
+ * retained. State transitions are Interlocked; only one consumer accepts. */
 int ck_net_http_output_submit(ck_net_http_output_t *output,
 		ck_net_connection_t *connection, const ck_request_t *request);
 /* Consume only a SEND result matching both connection generation and the

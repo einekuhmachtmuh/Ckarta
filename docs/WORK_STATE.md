@@ -75,7 +75,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 
 ### Request-scoped SEND identity — verification pending
 
-The source/test slice now copies request ID, owner token and lifetime token from a RUNNING connection-bound request into the SEND operation and retired result. The standalone output adapter checks these values together with the connection generation. The request descriptor/JNI wire ABI is unchanged. The exact-commit Windows UCRT64 workflow has not yet run; do not treat this implementation as verified until that run completes.
+The source/test slice now copies request ID, owner token and lifetime token from a RUNNING connection-bound request into the SEND operation and retired result. The standalone output adapter checks these values together with the connection generation. The request descriptor/JNI wire ABI is unchanged. Initial exact-commit Windows UCRT64 run #1250 (de4eb501) failed at compile time because six raw connection-level SEND calls in the listener test had not yet adopted the new explicit NULL identity argument. No runtime assertion from this slice was reached. Those call sites are corrected in the follow-up commit; exact-commit CI remains pending.
 
 ## 7. Verification status
 

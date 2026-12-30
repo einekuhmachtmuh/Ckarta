@@ -23,7 +23,7 @@ The end-to-end AssertionError("injected end-to-end task Error") is intentional. 
 ## Verification
 
 - Source and documentation edits are prepared from fetched current branch contents and checked for unique replacement points.
-- Exact-commit Windows UCRT64 Actions for this source/test commit: PENDING.
+- First exact-commit Windows UCRT64 run #1250 for de4eb5016ca092007cb70a999de9f2dbf8755524 failed during test compilation: six connection-level SEND calls in the listener test still used the old API arity. The call sites were changed to pass NULL identity; exact-commit verification of the corrected commit remains pending.
 - No local MSYS2 UCRT64, Windows compiler, Winsock runtime or Windows execution was available in this editing environment. No local build/test is claimed.
 
 ## Remaining boundaries

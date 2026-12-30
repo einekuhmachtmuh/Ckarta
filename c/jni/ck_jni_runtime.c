@@ -645,7 +645,7 @@ int ck_runtime_poll_completion(ck_runtime_t *runtime, ck_request_t *requests,
 					 * into an ordinary request-level HTTP 500.
 					 */
 					fprintf(stderr,
-							"CKARTA_FATAL_COMPLETION_STATUS request=%llu status=%d\\n",
+							"CKARTA_FATAL_COMPLETION_STATUS request=%llu status=%d\n",
 							(unsigned long long)completion.request_id,
 							(int)completion.status);
 					if (runtime->sync_initialized)

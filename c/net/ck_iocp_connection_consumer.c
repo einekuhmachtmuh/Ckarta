@@ -38,7 +38,9 @@ ck_net_consumer_find_generation_locked(
 		ck_net_connection_consumer_entry_t *entry =
 				&consumer->entries[index];
 
-		if (entry->active && entry->handle.generation == (uint64_t)generation)
+		if (entry->active && entry->lease.active
+				&& entry->lease.connection != NULL
+				&& entry->lease.connection->generation == generation)
 		{
 			return entry;
 		}

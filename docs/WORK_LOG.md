@@ -591,3 +591,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Shutdown-status first-error writes performed outside an existing locked region now use a helper that serializes the check-and-set; post-join VM/status reads use a lock-protected snapshot. JVM destruction clears the shared VM pointer under the lock.
 - Updated the current thread-model and security-baseline owners. No ABI, public API, document ownership, or production network integration changed.
 - Verification at commit preparation: transformation assertions and source-level access inventory/read-back only. Exact-commit Windows UCRT64 workflow is pending; no local MSYS2/UCRT64 compile or test is claimed.
+
+## 2026-12-30 — Verify RT-5 runtime publication fix on Windows UCRT64
+
+- Exact source commit: `443ac5d1d10e2fd6067a2920d3cea3f00ae9803a`.
+- GitHub Actions [run #1232 / ID 52723491314](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52723491314) completed with conclusion `success`.
+- Windows Server 2022 workflow passed UCRT64 environment verification, Debug `make test`, Release build, Clean, and all post-job cleanup.
+- Debug log contains `CKARTA_SERVLET_ASYNC_API_OK`, `CKARTA_SERVLET_REQUEST_ASYNC_OK`, `CKARTA_NATIVE_REQUEST_OK`, `CKARTA_RUNTIME_LIFECYCLE_OK`, and `CKARTA_SMOKE_OK`; debug/release PE mitigation flags and import-closure audits passed, as did the OpenSSL app-local load probe.
+- This exact-commit run validates the RT-5 source change through the repository's current test/build workflow. It does not establish production HTTP dispatch/Servlet integration, production network/global completion drain, Servlet TCK compatibility, fuzz/sanitizer coverage, or clean-machine deployment.
+- The local `make test` output supplied in the chat has no exact HEAD and is not treated as evidence for this commit. Local MSYS2 UCRT64 verification after syncing the commit remains user-side work.

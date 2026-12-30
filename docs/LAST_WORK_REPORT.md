@@ -1,26 +1,29 @@
 # Ckarta implementation report — 2026-12-30
 
-## Branch and baseline
+## Branch and commits
 
 - Branch: `UCRT64-dev`.
-- Parent baseline: `11308cf6802d70de20c86d32f7e9c5f62edaacc0`.
-- Scope: close the JNI smoke runtime's RT-5 state-publication data races only.
-- No production network dispatch, worker-pool integration, or Servlet implementation is claimed.
+- RT-5 source/test commit: `443ac5d1d10e2fd6067a2920d3cea3f00ae9803a`.
+- The source commit is verified by Windows UCRT64 Actions run [#1232 / ID 52723491314](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52723491314).
+- No production HTTP/Servlet integration is claimed.
 
 ## Implemented
 
-- `ck_runtime_init` now snapshots `bootstrap_done` under `runtime->lock` before branching after the wait.
-- The bootstrap thread publishes `runtime->vm` under the runtime lock. Dispatch admission snapshots the VM pointer while reserving the active-worker reference; the worker uses that immutable snapshot until its final JNI detach/runtime access.
-- Concurrent first-error writes to `shutdown_status` use a lock-taking helper; post-join status and VM reads are captured under the same lock. JVM teardown clears the VM pointer under the lock.
-- Updated `THREAD_MODEL.md`, `SECURITY_BASELINE.md`, `WORK_STATE.md`, and appended this work to `WORK_LOG.md`.
+- Serialized JNI smoke runtime publication of `bootstrap_done`, `JavaVM *`, and `shutdown_status` with `runtime->lock`.
+- Captured `JavaVM *` at dispatch admission while reserving the active-worker lifetime reference; worker attach/detach uses this captured pointer.
+- Updated `THREAD_MODEL.md`, `SECURITY_BASELINE.md`, and `WORK_STATE.md`; appended verification to `WORK_LOG.md`.
 
 ## Verification
 
-- Transformation assertions and a complete source-reference inventory were performed before commit.
-- Windows UCRT64 Debug tests, Release build, and workflow verification: PENDING exact commit.
-- User-side local MSYS2 UCRT64 verification: not performed by this environment; rerun `make test` after syncing this commit.
-- This slice does not close RT-2, RT-6, the remaining JAVA-9 findings, NET-1, production network/global drain, Servlet TCK, fuzz/sanitizer, or clean-machine deployment.
+- Exact commit passed Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21 workflow: environment verification, Debug `make test`, Release build, Clean, and all post-job cleanup.
+- Debug log includes Servlet async API/request, native request, runtime lifecycle and smoke success markers.
+- Debug and Release PE mitigation/import-closure audits passed; the OpenSSL app-local load probe passed.
+- Workflow scope remains JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection/worker loopback tests. Production HTTP dispatch/Servlet integration remains pending.
+- The user's supplied local `make test` output has no exact tested HEAD; no local verification of this new commit is claimed. Run `make test` locally after syncing `443ac5d`.
 
-## Next step
+## Remaining work
 
-Verify the exact commit in Windows UCRT64 CI and by user-side `make test`; then take the next remaining shutdown/publication finding (RT-2 or RT-6) as a separate slice.
+- RT-2 and RT-6 require separate caller/lifetime analysis before implementation.
+- JAVA-9 remains partial; its public-entrypoint and task-`Error` paths remain open.
+- Production listener/worker wiring, cross-layer identity, global network drain, HTTP response integration, TLS, Servlet TCK, fuzz/sanitizer, reproducible benchmarks and clean-machine deployment remain open.
+- The next source slice should address one remaining shutdown/publication finding, with an associated deterministic Windows regression and canonical document updates.

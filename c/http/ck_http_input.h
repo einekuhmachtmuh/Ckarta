@@ -55,6 +55,7 @@ ck_http_input_result_t ck_http_input_eof(
 	size_t *body_length);
 const ck_http_request_t *ck_http_input_request(const ck_http_input_t *input);
 int ck_http_input_complete(const ck_http_input_t *input);
+/* Advances only after message completion; incomplete/failed input is terminal. */
 void ck_http_input_next_request(ck_http_input_t *input);
 
 #endif

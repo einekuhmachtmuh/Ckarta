@@ -115,9 +115,12 @@ PRODUCT_HEADERS="$("$OBJDUMP" -p "$PRODUCT_EXE" 2>&1)" ||
   fail "objdump could not inspect product PE headers"
 DLL_CHARACTERISTICS="$(printf '%s\n' "$PRODUCT_HEADERS" |
   awk '$1 == "DllCharacteristics" { print $2; exit }')"
-[[ "$DLL_CHARACTERISTICS" =~ ^0[xX][0-9a-fA-F]+$ ]] ||
+if [[ "$DLL_CHARACTERISTICS" == 0x* || "$DLL_CHARACTERISTICS" == 0X* ]]; then
+  DLL_CHARACTERISTICS="${DLL_CHARACTERISTICS:2}"
+fi
+[[ "$DLL_CHARACTERISTICS" =~ ^[0-9a-fA-F]+$ ]] ||
   fail "product PE DllCharacteristics is missing or unrecognized"
-DLL_FLAGS=$((DLL_CHARACTERISTICS))
+DLL_FLAGS=$((16#$DLL_CHARACTERISTICS))
 (( (DLL_FLAGS & 0x0020) != 0 )) ||
   fail "product PE is missing HIGH_ENTROPY_VA"
 (( (DLL_FLAGS & 0x0040) != 0 )) ||

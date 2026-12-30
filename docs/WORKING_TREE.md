@@ -22,7 +22,7 @@ Product target: Windows x64 / MSYS2 UCRT64 only.
 - `completion/`：bounded software completion ring + dedicated IOCP notification。
 - `http/`：HTTP parser、chunked framing、input/body FIFO。
 - `output/`：transport-independent response transaction/header serialization。
-- TLS/proxy/static/cache/limit/logging 等為後續 subsystem。
+- TLS 是核心產品契約且預設啟用，UCRT64 使用外部 OpenSSL shared DLL；TLS listener/handshake 與資料路徑仍屬後續實作階段。Proxy/static/cache/limit/logging 等為其他後續 subsystem。
 
 POSIX socket/event/readiness transport、reader/writer、Linux connection registry glue 已移除；Winsock network replacement 尚未實作。
 

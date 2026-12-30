@@ -87,7 +87,6 @@ int main(void)
 	wchar_t failing_java_home[32768];
 	int path_length;
 	HANDLE failed_dispatch_thread;
-	unsigned int i;
 
 	memset(&mock_jni_invoke, 0, sizeof(mock_jni_invoke));
 	mock_jni_invoke.AttachCurrentThread = mock_attach_current_thread;

@@ -263,7 +263,25 @@ int ck_net_iocp_accept_dispatch_start(
 	}
 	dispatch->state = CK_NET_ACCEPT_DISPATCH_RUNNING;
 	LeaveCriticalSection(&dispatch->lock);
-	return ck_net_accept_dispatch_post_next(dispatch);
+	{
+		int result = ck_net_accept_dispatch_post_next(dispatch);
+		if (result == 0)
+		{
+			int stopped_without_pending_accept;
+			EnterCriticalSection(&dispatch->lock);
+			stopped_without_pending_accept =
+					dispatch->state == CK_NET_ACCEPT_DISPATCH_STOPPING
+					&& !dispatch->accept_pending;
+			LeaveCriticalSection(&dispatch->lock);
+			if (stopped_without_pending_accept
+					&& InterlockedCompareExchange(
+							&dispatch->runtime->shutting_down, 0, 0) != 0)
+			{
+				return -WSAESHUTDOWN;
+			}
+		}
+		return result;
+	}
 }
 
 static int ck_net_accept_dispatch_publish_socket(
@@ -365,6 +383,16 @@ static int ck_net_accept_dispatch_accept_completion(
 
 	if (identity_error)
 	{
+		if (accepted_socket != INVALID_SOCKET)
+		{
+			int close_result = ck_net_accept_dispatch_close_socket(
+					dispatch, &accepted_socket);
+			if (close_result != 0)
+			{
+				ck_net_accept_dispatch_record_error(dispatch,
+						(DWORD)(-close_result));
+			}
+		}
 		ck_net_accept_dispatch_fail(dispatch, ERROR_INVALID_DATA);
 		result = -ERROR_INVALID_DATA;
 	}
@@ -484,11 +512,7 @@ int ck_net_iocp_accept_dispatch_stop(
 		return -ERROR_INVALID_PARAMETER;
 	}
 	EnterCriticalSection(&dispatch->lock);
-	if (dispatch->state == CK_NET_ACCEPT_DISPATCH_READY
-			|| dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING)
-	{
-		dispatch->state = CK_NET_ACCEPT_DISPATCH_STOPPING;
-	}
+	dispatch->state = CK_NET_ACCEPT_DISPATCH_STOPPING;
 	LeaveCriticalSection(&dispatch->lock);
 
 	result = ck_net_listener_close(dispatch->listener);
@@ -630,8 +654,7 @@ int ck_net_iocp_accept_dispatch_destroy(
 		return -ERROR_BUSY;
 	}
 	EnterCriticalSection(&dispatch->lock);
-	busy = dispatch->state == CK_NET_ACCEPT_DISPATCH_READY
-			|| dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING
+	busy = dispatch->state != CK_NET_ACCEPT_DISPATCH_STOPPING
 			|| dispatch->accept_pending || dispatch->cleanup_in_progress
 			|| dispatch->cleanup_kind != CK_NET_ACCEPT_CLEANUP_NONE
 			|| InterlockedCompareExchange(

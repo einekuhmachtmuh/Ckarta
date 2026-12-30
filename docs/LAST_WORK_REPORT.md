@@ -3,36 +3,33 @@
 ## Branch and exact verification
 
 - Branch: `UCRT64-dev`.
-- Latest source/test commit: `b20a25dceb234ce93440b7b8686d9a881d0539a6`.
-- Exact source/test commit passed Windows UCRT64 Actions run #1273 / ID `52768628070`; workflow `head_sha` matched. Environment verification, Debug Build and test, Release build, Clean and every post-job cleanup step succeeded.
-- The tested job log contains each of these exactly once: `CKARTA_IOCP_ACCEPT_REGISTRY_DISPATCH_OK`, `CKARTA_IOCP_ACCEPT_DISPATCH_REJECTION_CLEANUP_OK`, `CKARTA_IOCP_ACCEPT_SHUTDOWN_PUBLICATION_GATE_OK`, and `CKARTA_IOCP_WORKER_LIFETIME_RESERVATION_OK`.
-- Documentation HEAD `f13ec41bb383f0ceef69a9b810a60a947dbbb40c` also passed Windows UCRT64 Actions run #1274 / ID `52768775588`; Debug Build and test, Release build, Clean and all post-job cleanup succeeded. No source/test changes were made after the run-1273 source commit.
-- Previous worker-lifetime reservation commit `5abf2925ace954f2b09a417b86fe736885305af2` passed run #1263 / ID `52762478279`.
-
-## Upstream-reference method
-
-The core work rules require a bounded Nginx/Tomcat reference-gap review before finalizing a substantial implementation plan, and exact OpenJDK/HotSpot source tracing for JVM/JNI-dependent behavior. Nginx 1.30.4 and Tomcat 11.0.25 are pinned implementation references, not normative authority or code to port blindly. The OpenJDK reference is the unsigned `jdk-21.0.13-ga` tag at commit `ba94eace682733f66e623c089bcafcf4a1b8e39c`; its existence does not prove byte identity with the CI Temurin binary. Details and evidence boundaries are recorded in `docs/REFERENCE_SOURCES.md` and `docs/OPENJDK_21U_SOURCE_AUDIT.md`.
+- Exact source/test commit: `9bd59bef18436c8fa3640de9dda10288327ffbd3`.
+- Windows UCRT64 Actions run [#1290 / ID 52778467058](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52778467058) tested exactly that `head_sha`.
+- Environment verification, Debug Build and test, Release build, Clean generated build and every post-job cleanup step succeeded.
+- New test markers `CKARTA_IOCP_CONNECTION_CONSUMER_HTTP_INGRESS_CANCEL_OK` and `CKARTA_IOCP_CONNECTION_CONSUMER_ADMITTED_LEASE_SHUTDOWN_OK` each appeared exactly once. Existing registry, worker-lifetime and all three accept-dispatch markers also appeared exactly once. Debug and Release `CKARTA_BUILD_OK`, PE import-closure audits, PE mitigation flags `00000160`, and the debug OpenSSL app-local load probe succeeded.
+- No local MSYS2 UCRT64, MinGW, Winsock or IOCP execution was performed in this editing environment. This is Windows Actions evidence, not a local run.
 
 ## Implemented slice
 
-- Added `c/net/ck_iocp_accept_dispatch.[ch]`. It borrows one initialized listener, a matching runtime and its bounded connection registry.
-- It maintains at most one pending AcceptEx; worker dispatch retires the AcceptEx through the listener owner, creates the accepted connection owner, publishes it under a process-wide generation handle, and calls a notifier with only the value handle. No raw connection pointer, SOCKET or OVERLAPPED is sent to the downstream queue.
-- The notifier must be a bounded nonblocking enqueue. It runs within runtime admission. A concurrent `ck_net_runtime_begin_shutdown()` cannot return while an admitted notification is in progress. If admission closes before notification begins, the new registry handle is retired and its connection cleaned up. A successful accept observed after shutdown is closed rather than published.
-- Notifier rejection triggers registry retirement and connection cleanup. If cleanup fails, one typed resource (socket, connection or registry handle) is retained for retry. The adapter fails closed on unexpected routing/identity errors.
-- The dispatcher accepts a fallback callback for other operation kinds and foreign-listener ACCEPT completions. A shared IOCP with multiple listeners must provide the router; this adapter does not implement production multi-listener routing.
-- Added `tests/net/ck_iocp_accept_dispatch_test.c` and wired product/test source selection and invocation in `scripts/build.sh`. Tests cover successful AcceptEx/registry handle publication, lease acquisition/release before shutdown, notifier rejection cleanup, and deterministic shutdown-vs-publication ordering.
-- Updated `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/rules/PROJECT_CONTRACTS.md`, `docs/REFERENCE_SOURCES.md`, `docs/OPENJDK_21U_SOURCE_AUDIT.md`, `WORK_STATE.md`, `WORK_LOG.md`, `LAST_WORK_REPORT.md`, `CONNECTION_OWNERSHIP.md`, `EVENT_BACKEND.md`, `THREAD_MODEL.md`, `BUILD_SYSTEM.md` and `WORKING_TREE.md`.
+- Added `c/net/ck_iocp_connection_consumer.[ch]`: a bounded fixed-capacity ring carrying `{ck_net_connection_handle_t, ck_net_connection_lease_t}`, with one per-registry-slot HTTP input context and Win32 event. A successful enqueue transfers the lease with the handle; no raw connection pointer or SOCKET crosses the queue.
+- Added `ck_net_connection_registry_try_acquire_admitted()`. It is a nonblocking registry-lock attempt for a caller that already holds the accept dispatcher's runtime submission reservation. It does not re-enter runtime admission. This is necessary because `begin_shutdown()` may close new admission while waiting for the notifier's existing reservation. Ordinary code must continue to use `ck_net_connection_registry_acquire()`.
+- The consumer dequeues a lease, initializes the per-connection HTTP input adapter, posts the first tracked WSARecv, routes RECEIVE completions through connection retirement and HTTP result copy/release, exposes body acknowledgement and next-request advancement, and supports retryable close/cancellation cleanup plus discard of queued-but-unconsumed connections.
+- Completion matching uses the connection generation captured by the operation and checked against the leased connection. Registry-handle generation is independent and is not substituted for connection generation.
+- Added `tests/net/ck_iocp_connection_consumer_test.c` and the Debug build target. Windows loopback coverage includes POST Content-Length body delivery/acknowledgement, parser advancement, pending RECEIVE cancellation with close retry, and an event-gated notifier race in which runtime admission closes while the already-admitted notifier still obtains and enqueues its lease.
+- Updated the canonical build source/test inventory and network ownership, event backend, thread model, working-tree, work-state and work-log documents.
 
 ## CI failure history and corrections
 
-- Run #1267 (`de5d91c`) and run #1272 (`e72c234`) reached the loopback assertions but failed on the same test-contract error: a helper attempted to acquire a new registry lease after `ck_net_runtime_begin_shutdown()`. Registry acquire correctly rejects new leases after shutdown. The success path now performs lease acquire/release before shutdown; teardown retires the existing handle without acquiring a new lease.
-- Run #1268 (`d1014ee`) found an implicit `_beginthreadex` declaration and an unused local under `-Werror`; `<process.h>` was added and the unused variable was removed in later commits. Run #1269 (`f8288e8`) still failed on that unused local; those strict-build failures were corrected before run #1273.
-- The failed runs are retained as failed evidence and are not counted as passes.
+- Intermediate per-file commits produced failed Actions runs #1283–#1289; these are not counted as passing evidence.
+- Run #1289 found an unused local in `ck_net_iocp_connection_consumer_discard_next()` under the repository's `-Werror` build. The variable was removed before the tested commit.
+- Run #1290 is the exact-commit successful verification listed above. It is the only pass claimed for this consumer source/test slice.
+
+## Upstream-reference review
+
+- Nginx 1.30.4 commit `017cf98dcce217946572a896f0992370475e189f`: `src/event/ngx_event_accept.c` and `src/http/ngx_http_request.c`. The inspected accept/request paths reinforce per-connection state ownership and cleanup when initialization or input processing cannot continue.
+- Tomcat 11.0.25 commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`: `NioEndpoint.java`, `SocketProcessorBase.java`, and `Http11Processor.java`. The inspected paths reinforce serialized socket lifecycle processing, closed-state checks, and retaining incomplete HTTP request input.
+- These are implementation references, not normative HTTP/Win32 authority; no upstream code was copied. HTTP framing remains governed by RFC 9112 and the existing Ckarta parser/security policy.
 
 ## Remaining implementation boundary
 
-This is a standalone AcceptEx → connection owner → generation registry → value-handle notification slice, not a production server. `main()` does not start the listener, dispatcher or worker pool. The next implementation gate is a downstream handle consumer that acquires/releases leases, owns a per-connection HTTP input context, posts WSARecv and routes RECEIVE completions to `ck_net_http_input`. Production request identity, response/Servlet bridge, multi-listener routing, global network completion drain, process/JVM shutdown integration, TLS, Servlet routing/TCK, sanitizer profile and clean-machine deployment remain pending.
-
-## Local execution status
-
-No local MSYS2 UCRT64, MinGW compilation, Windows loader, Winsock or IOCP execution was performed in this environment. The user's supplied log is user-reported evidence and had no tested source SHA; it is not used as exact-commit verification.
+This remains a standalone tested IOCP consumer, not a production network server. `main()` does not start the listener, accept dispatcher, worker pool or consumer. Multi-listener routing, listener configuration/control plane, request identity registry, response/SEND integration from this consumer, Servlet execution, global network completion drain, process/JVM shutdown integration, production TLS data path, timeouts, fuzzing/sanitizers, and clean-machine deployment remain pending. The consumer's explicit close/discard APIs are building blocks; they do not constitute an automatic global drain coordinator.

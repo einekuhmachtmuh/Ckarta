@@ -140,51 +140,41 @@ int ck_net_iocp_connection_consumer_publish(
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
-
-	/*
-	 * The accept dispatcher holds an outer runtime-admission reservation while
-	 * invoking this callback. Acquiring now pins the published connection even
-	 * if shutdown closes admission before the queue is consumed.
-	 */
-	result = ck_net_connection_registry_acquire_admitted(consumer->registry, handle,
-			&lease);
-	if (result != 0)
-	{
-		return result;
-	}
 	if (!TryEnterCriticalSection(&consumer->lock))
 	{
-		(void)ck_net_connection_registry_release(&lease);
 		return -ERROR_BUSY;
 	}
 	if (consumer->count == consumer->capacity
 			|| consumer->entries[handle->slot_index].active)
 	{
 		LeaveCriticalSection(&consumer->lock);
-		(void)ck_net_connection_registry_release(&lease);
 		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+
+	/*
+	 * The accept dispatcher holds runtime admission around this callback.
+	 * This try-acquire avoids the shutdown race without blocking the bounded
+	 * notifier: begin_shutdown may have closed new admission but must wait for
+	 * the dispatcher reservation that authorizes this acquisition.
+	 */
+	result = ck_net_connection_registry_try_acquire_admitted(
+			consumer->registry, handle, &lease);
+	if (result != 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return result;
 	}
 
 	queue_index = (consumer->head + consumer->count) % consumer->capacity;
 	consumer->items[queue_index].handle = *handle;
 	consumer->items[queue_index].lease = lease;
-	memset(&lease, 0, sizeof(lease));
 	consumer->count++;
-	if (!SetEvent(consumer->queued_event))
-	{
-		DWORD error = GetLastError();
-		consumer->count--;
-		lease = consumer->items[queue_index].lease;
-		memset(&consumer->items[queue_index], 0,
-				sizeof(consumer->items[queue_index]));
-		if (consumer->count == 0)
-		{
-			(void)ResetEvent(consumer->queued_event);
-		}
-		LeaveCriticalSection(&consumer->lock);
-		(void)ck_net_connection_registry_release(&lease);
-		return ck_net_consumer_win32_error(error);
-	}
+	/*
+	 * Keep the accepted lease even if event signalling fails. A timed poll
+	 * checks the authoritative ring count, so notification failure cannot
+	 * make the registry entry ownerless or cause duplicate rejection cleanup.
+	 */
+	(void)SetEvent(consumer->queued_event);
 	LeaveCriticalSection(&consumer->lock);
 	return 0;
 }
@@ -223,7 +213,10 @@ int ck_net_iocp_connection_consumer_wait_queued(
 	}
 	if (wait_result == WAIT_TIMEOUT)
 	{
-		return 0;
+		EnterCriticalSection(&consumer->lock);
+		wait_result = consumer->count != 0 ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+		LeaveCriticalSection(&consumer->lock);
+		return wait_result == WAIT_OBJECT_0 ? 1 : 0;
 	}
 	return ck_net_consumer_win32_error(error);
 }

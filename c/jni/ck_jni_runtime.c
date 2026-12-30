@@ -26,6 +26,41 @@ struct ck_worker_args
 static SRWLOCK native_completion_lock = SRWLOCK_INIT;
 static ck_completion_queue_t *native_completion_queue;
 
+enum ck_runtime_wait_site
+{
+	CK_RUNTIME_WAIT_SITE_BOOTSTRAP_INIT = 1,
+	CK_RUNTIME_WAIT_SITE_DISPATCH_WORKER = 2,
+	CK_RUNTIME_WAIT_SITE_SHUTDOWN = 3
+};
+
+#ifdef CKARTA_TEST_BUILD
+static volatile LONG ck_runtime_test_wait_failure_site;
+static DWORD ck_runtime_test_wait_failure_error;
+
+void ck_runtime_test_fail_next_wait(enum ck_runtime_test_wait_site site,
+		DWORD error)
+{
+	ck_runtime_test_wait_failure_error = error;
+	InterlockedExchange(&ck_runtime_test_wait_failure_site, (LONG)site);
+}
+#endif
+
+static DWORD ck_runtime_wait_for_single_object(HANDLE thread,
+		DWORD timeout, enum ck_runtime_wait_site site)
+{
+#ifdef CKARTA_TEST_BUILD
+	if (InterlockedCompareExchange(&ck_runtime_test_wait_failure_site,
+			0, (LONG)site) == (LONG)site)
+	{
+		SetLastError(ck_runtime_test_wait_failure_error);
+		return WAIT_FAILED;
+	}
+#else
+	(void)site;
+#endif
+	return WaitForSingleObject(thread, timeout);
+}
+
 static int ck_native_completion_queue_bind(ck_completion_queue_t *queue)
 {
 	int result = 0;
@@ -616,7 +651,8 @@ int ck_runtime_dispatch_async_smoke(ck_runtime_t *runtime,
 		return -error;
 	}
 	thread = (HANDLE)thread_value;
-	wait_result = WaitForSingleObject(thread, INFINITE);
+	wait_result = ck_runtime_wait_for_single_object(thread, INFINITE,
+			CK_RUNTIME_WAIT_SITE_DISPATCH_WORKER);
 	if (wait_result != WAIT_OBJECT_0)
 	{
 		wait_error = GetLastError();
@@ -805,7 +841,8 @@ int ck_runtime_init(ck_runtime_t *runtime, const char *class_path)
 
 	if (!runtime->bootstrap_done || status != 0)
 	{
-		wait_result = WaitForSingleObject(runtime->bootstrap_thread, INFINITE);
+		wait_result = ck_runtime_wait_for_single_object(runtime->bootstrap_thread,
+			INFINITE, CK_RUNTIME_WAIT_SITE_BOOTSTRAP_INIT);
 		if (wait_result != WAIT_OBJECT_0)
 		{
 			wait_error = GetLastError();
@@ -887,7 +924,8 @@ int ck_runtime_shutdown(ck_runtime_t *runtime)
 	thread = runtime->bootstrap_thread;
 	LeaveCriticalSection(&runtime->lock);
 
-	wait_result = WaitForSingleObject(thread, INFINITE);
+	wait_result = ck_runtime_wait_for_single_object(thread, INFINITE,
+			CK_RUNTIME_WAIT_SITE_SHUTDOWN);
 	if (wait_result != WAIT_OBJECT_0)
 	{
 		wait_error = GetLastError();

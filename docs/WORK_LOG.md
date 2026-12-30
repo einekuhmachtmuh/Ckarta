@@ -290,3 +290,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - A final input-lifecycle review found that ck_http_input_next_request previously reset parser/decoder state unconditionally. That could let a caller resume parsing on the same connection after a framing error, despite the message boundary being unknown.
 - Changed next-request advancement to be effective only after message_complete; incomplete or rejected input remains terminal. Added a regression that feeds malformed chunked framing, calls next_request, and proves a following request is still rejected.
 - Updated the HTTP framing policy, security baseline, input header contract, and work-state handoff. Fresh Windows UCRT64 CI for this newest guard is pending.
+
+
+## 2026-12-30 — Validate HTTP request-target form and method association
+
+- Compared the request-line parser against RFC 9112 Section 3.2. The existing ASCII character allowlist did not distinguish the four request-target forms or enforce their method association.
+- Added basic form validation: origin-form requires a leading slash; absolute-form requires a URI scheme; authority-form is accepted only for CONNECT and requires a valid host plus non-empty decimal port; asterisk-form is accepted only for OPTIONS. Raw square brackets are rejected in origin-form.
+- Added regression cases for valid OPTIONS asterisk-form, absolute-form, and CONNECT authority-form, plus invalid relative target, GET asterisk-form, CONNECT origin-form, empty CONNECT port, origin-form square brackets, and obs-text.
+- Updated the canonical HTTP framing policy and work-state handoff. Full absolute-URI authority parsing, Host/target-authority replacement or equivalence, proxy forwarding, and filesystem path canonicalization remain explicit limitations.
+- Windows UCRT64 CI run 1011 passed the input reset guard on its exact commit. The request-target changes plus current documentation are pending exact-HEAD Windows UCRT64 workflow run 1013; no pass is claimed before that run completes.

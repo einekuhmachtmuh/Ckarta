@@ -2,13 +2,28 @@
 
 #include <assert.h>
 #include <string.h>
+#include <wchar.h>
 
 static jint mock_destroy_result = JNI_ERR;
+static volatile LONG mock_attach_seen;
+static volatile LONG mock_vm_destroy_stage;
 
 static jint JNICALL mock_destroy_java_vm(JavaVM *vm)
 {
 	(void)vm;
+	InterlockedExchange(&mock_vm_destroy_stage,
+			mock_destroy_result == JNI_ERR ? 1 : 2);
 	return mock_destroy_result;
+}
+
+static jint JNICALL mock_attach_current_thread(JavaVM *vm,
+		void **penv, void *arguments)
+{
+	(void)vm;
+	(void)penv;
+	(void)arguments;
+	InterlockedExchange(&mock_attach_seen, 1);
+	return JNI_ERR;
 }
 
 static struct JNIInvokeInterface_ mock_jni_invoke;
@@ -32,14 +47,23 @@ int main(void)
 	ck_runtime_t runtime;
 	ck_runtime_t teardown_runtime;
 	ck_runtime_t join_runtime;
+	ck_runtime_t bootstrap_join_runtime;
+	ck_runtime_t dispatch_join_runtime;
 	ck_completion_queue_t other_queue;
 	JavaVM mock_vm = &mock_jni_invoke;
 	ck_request_t requests[3];
 	ck_completion_record_t completion;
 	int shutdown_result;
+	int bootstrap_result;
+	DWORD java_home_length;
+	wchar_t java_home[32768];
+	wchar_t failing_java_home[32768];
+	int path_length;
+	unsigned int i;
 
 	memset(&mock_jni_invoke, 0, sizeof(mock_jni_invoke));
 	mock_jni_invoke.DestroyJavaVM = mock_destroy_java_vm;
+	mock_jni_invoke.AttachCurrentThread = mock_attach_current_thread;
 	memset(&runtime, 0, sizeof(runtime));
 	InitializeCriticalSection(&runtime.lock);
 	InitializeConditionVariable(&runtime.condition);
@@ -121,12 +145,14 @@ int main(void)
 			&teardown_runtime.completion_queue) == 0);
 	mock_destroy_result = JNI_ERR;
 	assert(ck_runtime_test_destroy_jvm(&teardown_runtime) == JNI_ERR);
+	assert(mock_vm_destroy_stage == 1);
 	assert(teardown_runtime.vm == &mock_vm);
 	assert(teardown_runtime.shutdown_status == JNI_ERR);
 	assert(teardown_runtime.completion_queue.initialized == 1);
 	assert(ck_runtime_test_bind_completion_queue(&other_queue) != 0);
 	mock_destroy_result = JNI_OK;
 	assert(ck_runtime_test_destroy_jvm(&teardown_runtime) == JNI_OK);
+	assert(mock_vm_destroy_stage == 2);
 	assert(teardown_runtime.vm == NULL);
 	assert(teardown_runtime.completion_queue.initialized == 1);
 	assert(ck_runtime_test_bind_completion_queue(&other_queue) == 0);
@@ -161,5 +187,69 @@ int main(void)
 	join_runtime.shutdown_complete = 1;
 	ck_runtime_destroy(&join_runtime);
 	assert(join_runtime.sync_initialized == 0);
+
+	/*
+	 * Force bootstrap startup to fail before JVM loading, then inject a
+	 * failure at ck_runtime_init's distinct bootstrap-thread join site.
+	 */
+	java_home_length = GetEnvironmentVariableW(L"JAVA_HOME", java_home,
+			(DWORD)(sizeof(java_home) / sizeof(java_home[0])));
+	assert(java_home_length > 0);
+	assert(java_home_length < (DWORD)(sizeof(java_home) / sizeof(java_home[0])));
+	path_length = swprintf(failing_java_home,
+			sizeof(failing_java_home) / sizeof(failing_java_home[0]),
+			L"%ls\\include", java_home);
+	assert(path_length > 0);
+	assert((size_t)path_length
+			< sizeof(failing_java_home) / sizeof(failing_java_home[0]));
+	assert(SetEnvironmentVariableW(L"JAVA_HOME", failing_java_home));
+	memset(&bootstrap_join_runtime, 0, sizeof(bootstrap_join_runtime));
+	ck_runtime_test_fail_next_wait(CK_RUNTIME_TEST_WAIT_BOOTSTRAP_INIT,
+			ERROR_INVALID_HANDLE);
+	bootstrap_result = ck_runtime_init(&bootstrap_join_runtime,
+			"bootstrap-join-failure-test");
+	assert(bootstrap_result != 0);
+	assert(bootstrap_join_runtime.bootstrap_done == 1);
+	assert(bootstrap_join_runtime.bootstrap_status != 0);
+	assert(bootstrap_join_runtime.shutdown_requested == 1);
+	assert(bootstrap_join_runtime.shutdown_status != 0);
+	assert(bootstrap_join_runtime.bootstrap_thread_started == 1);
+	assert(bootstrap_join_runtime.bootstrap_thread != NULL);
+	assert(bootstrap_join_runtime.completion_queue.initialized == 1);
+	assert(WaitForSingleObject(bootstrap_join_runtime.bootstrap_thread,
+			INFINITE) == WAIT_OBJECT_0);
+	assert(CloseHandle(bootstrap_join_runtime.bootstrap_thread));
+	bootstrap_join_runtime.bootstrap_thread = NULL;
+	bootstrap_join_runtime.bootstrap_thread_started = 0;
+	bootstrap_join_runtime.shutdown_complete = 1;
+	ck_runtime_destroy(&bootstrap_join_runtime);
+	assert(bootstrap_join_runtime.sync_initialized == 0);
+	assert(SetEnvironmentVariableW(L"JAVA_HOME", java_home));
+
+	/*
+	 * The dispatch worker's AttachCurrentThread failure is immediate and
+	 * does not touch the request array. Inject the distinct worker-join
+	 * failure and prove admission is stopped while the worker record stays
+	 * on the intentionally retained process-lifetime path.
+	 */
+	memset(&dispatch_join_runtime, 0, sizeof(dispatch_join_runtime));
+	InitializeCriticalSection(&dispatch_join_runtime.lock);
+	InitializeConditionVariable(&dispatch_join_runtime.condition);
+	dispatch_join_runtime.sync_initialized = 1;
+	dispatch_join_runtime.vm = &mock_vm;
+	InterlockedExchange(&mock_attach_seen, 0);
+	ck_runtime_test_fail_next_wait(CK_RUNTIME_TEST_WAIT_DISPATCH_WORKER,
+			ERROR_INVALID_HANDLE);
+	assert(ck_runtime_dispatch_async_smoke(&dispatch_join_runtime,
+			&requests[0], 1) == -ERROR_INVALID_HANDLE);
+	assert(dispatch_join_runtime.shutdown_requested == 1);
+	assert(dispatch_join_runtime.shutdown_status == -ERROR_INVALID_HANDLE);
+	for (i = 0; i < 5000U
+			&& InterlockedCompareExchange(&mock_attach_seen, 0, 0) == 0; i++)
+	{
+		Sleep(1);
+	}
+	assert(InterlockedCompareExchange(&mock_attach_seen, 0, 0) == 1);
+	/* Retain the runtime storage until this test process exits. */
 	return 0;
 }

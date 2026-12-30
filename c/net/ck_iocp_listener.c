@@ -50,7 +50,71 @@ int ck_net_runtime_init(ck_net_runtime_t *runtime)
 		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
 
+	InitializeCriticalSection(&runtime->admission_lock);
+	InitializeConditionVariable(&runtime->admission_condition);
+	runtime->admission_initialized = 1;
 	runtime->initialized = 1;
+	return 0;
+}
+
+int ck_net_runtime_submission_enter(ck_net_runtime_t *runtime)
+{
+	if (runtime == NULL || !runtime->initialized
+			|| !runtime->admission_initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&runtime->admission_lock);
+	if (InterlockedCompareExchange(&runtime->shutting_down, 0, 0) != 0)
+	{
+		LeaveCriticalSection(&runtime->admission_lock);
+		return -WSAESHUTDOWN;
+	}
+	InterlockedIncrement(&runtime->active_submitters);
+	LeaveCriticalSection(&runtime->admission_lock);
+	return 0;
+}
+
+void ck_net_runtime_submission_leave(ck_net_runtime_t *runtime)
+{
+	if (runtime == NULL || !runtime->admission_initialized)
+	{
+		return;
+	}
+
+	EnterCriticalSection(&runtime->admission_lock);
+	if (InterlockedDecrement(&runtime->active_submitters) == 0
+			&& InterlockedCompareExchange(&runtime->shutting_down, 0, 0) != 0)
+	{
+		WakeAllConditionVariable(&runtime->admission_condition);
+	}
+	LeaveCriticalSection(&runtime->admission_lock);
+}
+
+int ck_net_runtime_begin_shutdown(ck_net_runtime_t *runtime)
+{
+	DWORD error;
+
+	if (runtime == NULL || !runtime->initialized
+			|| !runtime->admission_initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&runtime->admission_lock);
+	InterlockedExchange(&runtime->shutting_down, 1);
+	while (InterlockedCompareExchange(&runtime->active_submitters, 0, 0) != 0)
+	{
+		if (!SleepConditionVariableCS(&runtime->admission_condition,
+				&runtime->admission_lock, INFINITE))
+		{
+			error = GetLastError();
+			LeaveCriticalSection(&runtime->admission_lock);
+			return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+		}
+	}
+	LeaveCriticalSection(&runtime->admission_lock);
 	return 0;
 }
 
@@ -62,7 +126,10 @@ int ck_net_runtime_destroy(ck_net_runtime_t *runtime)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
-	if (InterlockedCompareExchange(&runtime->outstanding_operations, 0, 0) != 0
+	if (InterlockedCompareExchange(&runtime->shutting_down, 0, 0) == 0
+			|| InterlockedCompareExchange(&runtime->active_submitters, 0, 0) != 0
+			|| InterlockedCompareExchange(&runtime->active_workers, 0, 0) != 0
+			|| InterlockedCompareExchange(&runtime->outstanding_operations, 0, 0) != 0
 			|| InterlockedCompareExchange(&runtime->open_sockets, 0, 0) != 0
 			|| InterlockedCompareExchange(&runtime->active_listeners, 0, 0) != 0
 			|| InterlockedCompareExchange(&runtime->active_connections, 0, 0) != 0)
@@ -88,6 +155,8 @@ int ck_net_runtime_destroy(ck_net_runtime_t *runtime)
 		}
 		runtime->winsock_initialized = 0;
 	}
+	DeleteCriticalSection(&runtime->admission_lock);
+	runtime->admission_initialized = 0;
 	runtime->initialized = 0;
 	return 0;
 }
@@ -109,7 +178,7 @@ static int ck_net_listener_release_socket(ck_net_listener_t *listener)
 	return 0;
 }
 
-int ck_net_listener_open(ck_net_runtime_t *runtime,
+static int ck_net_listener_open_admitted(ck_net_runtime_t *runtime,
 	ck_net_listener_t *listener, const SOCKADDR_IN *address, int backlog)
 {
 	DWORD bytes_returned = 0;
@@ -188,6 +257,20 @@ fail:
 	return result;
 }
 
+int ck_net_listener_open(ck_net_runtime_t *runtime,
+	ck_net_listener_t *listener, const SOCKADDR_IN *address, int backlog)
+{
+	int result = ck_net_runtime_submission_enter(runtime);
+
+	if (result != 0)
+	{
+		return result;
+	}
+	result = ck_net_listener_open_admitted(runtime, listener, address, backlog);
+	ck_net_runtime_submission_leave(runtime);
+	return result;
+}
+
 int ck_net_listener_get_local_address(ck_net_listener_t *listener,
 	SOCKADDR_IN *address)
 {
@@ -215,7 +298,7 @@ int ck_net_listener_get_local_address(ck_net_listener_t *listener,
 	return result;
 }
 
-int ck_net_listener_post_accept(ck_net_listener_t *listener,
+static int ck_net_listener_post_accept_admitted(ck_net_listener_t *listener,
 	SOCKET *unclosed_accept_socket)
 {
 	ck_net_accept_operation_t *operation;
@@ -287,6 +370,31 @@ int ck_net_listener_post_accept(ck_net_listener_t *listener,
 
 	LeaveCriticalSection(&listener->lock);
 	return 0;
+}
+
+int ck_net_listener_post_accept(ck_net_listener_t *listener,
+	SOCKET *unclosed_accept_socket)
+{
+	int result;
+
+	if (unclosed_accept_socket == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	*unclosed_accept_socket = INVALID_SOCKET;
+	if (listener == NULL || !listener->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	result = ck_net_runtime_submission_enter(listener->runtime);
+	if (result != 0)
+	{
+		return result;
+	}
+	result = ck_net_listener_post_accept_admitted(listener,
+			unclosed_accept_socket);
+	ck_net_runtime_submission_leave(listener->runtime);
+	return result;
 }
 
 int ck_net_iocp_wait(ck_net_runtime_t *runtime, DWORD timeout_ms,
@@ -364,7 +472,9 @@ int ck_net_accept_retire(ck_net_accept_operation_t *operation,
 
 	EnterCriticalSection(&listener->lock);
 	if (completion_error == ERROR_SUCCESS && !listener->closing
-			&& listener->socket != INVALID_SOCKET)
+			&& listener->socket != INVALID_SOCKET
+			&& InterlockedCompareExchange(
+					&listener->runtime->shutting_down, 0, 0) == 0)
 	{
 		if (setsockopt(socket_value, SOL_SOCKET, SO_UPDATE_ACCEPT_CONTEXT,
 				(const char *)&listener->socket,

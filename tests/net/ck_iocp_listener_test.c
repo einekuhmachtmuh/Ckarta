@@ -926,6 +926,10 @@ int main(void)
 
 	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket) == 0);
 	assert(unclosed_accept_socket == INVALID_SOCKET);
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
+	assert(ck_net_listener_post_accept(&listener, &unclosed_accept_socket)
+			== -WSAESHUTDOWN);
+	assert(unclosed_accept_socket == INVALID_SOCKET);
 	assert(ck_net_listener_close(&listener) == 0);
 	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
 	assert(completion.completion_key == (ULONG_PTR)&runtime);

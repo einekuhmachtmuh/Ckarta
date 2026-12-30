@@ -161,6 +161,7 @@ PRODUCT_SOURCES=(
   c/completion/ck_completion_queue.c
   c/net/ck_iocp_listener.c
   c/net/ck_iocp_connection.c
+  c/net/ck_iocp_worker.c
   c/net/ck_iocp_http_input.c
   c/net/ck_iocp_http_output.c
   c/http/ck_http_parser.c
@@ -253,6 +254,8 @@ if [[ "$MODE" == "debug" ]]; then
     c/jni/ck_request.c c/error/ck_error.c
   compile_test completion-queue tests/completion/ck_completion_queue_test.c \
     c/completion/ck_completion_queue.c
+  compile_test iocp-worker tests/net/ck_iocp_worker_test.c \
+    c/net/ck_iocp_listener.c c/net/ck_iocp_worker.c
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_http_input.c c/net/ck_iocp_http_output.c \
@@ -292,6 +295,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/request-terminal-race.exe"
   "$TEST_DIR/completion-queue.exe"
   "$TEST_DIR/iocp-listener.exe"
+  "$TEST_DIR/iocp-worker.exe"
   "$TEST_DIR/http-parser.exe"
   "$TEST_DIR/http-chunked.exe"
   "$TEST_DIR/http-input.exe"
@@ -312,4 +316,4 @@ if [[ "$MODE" == "debug" ]]; then
 fi
 
 printf 'CKARTA_BUILD_OK mode=%s target=x86_64-w64-mingw32 jdk=21\n' "$MODE"
-printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection loopback tests; production worker/runtime integration pending\n'
+printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection/worker loopback tests; production HTTP dispatch/Servlet integration pending\n'

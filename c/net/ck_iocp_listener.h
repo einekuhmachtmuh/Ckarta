@@ -14,7 +14,13 @@ typedef struct ck_net_runtime
 	volatile LONG open_sockets;
 	volatile LONG active_listeners;
 	volatile LONG active_connections;
+	volatile LONG active_submitters;
+	volatile LONG active_workers;
+	volatile LONG shutting_down;
+	CRITICAL_SECTION admission_lock;
+	CONDITION_VARIABLE admission_condition;
 	volatile LONG64 next_connection_generation;
+	int admission_initialized;
 	int initialized;
 	int winsock_initialized;
 } ck_net_runtime_t;
@@ -65,10 +71,15 @@ typedef struct ck_net_iocp_completion
  * Winsock calls return WSAGetLastError() values; Win32 calls return
  * GetLastError() values. The caller must preserve that error domain.
  */
-/* Runtime init/destroy must be externally serialized against every other
- * runtime/listener/connection call. Destroy requires all operation results
- * released and all listener/connection objects destroyed. */
+/* Runtime admission is closed by begin_shutdown. The call waits for all
+ * submissions already inside the gate; later listener/connection creation
+ * and AcceptEx/WSARecv/WSASend submissions are rejected. Close/retire/release
+ * APIs remain available so admitted work can drain. Destroy requires the gate
+ * closed, zero submitters/workers/operations/sockets, and destroyed objects. */
 int ck_net_runtime_init(ck_net_runtime_t *runtime);
+int ck_net_runtime_begin_shutdown(ck_net_runtime_t *runtime);
+int ck_net_runtime_submission_enter(ck_net_runtime_t *runtime);
+void ck_net_runtime_submission_leave(ck_net_runtime_t *runtime);
 int ck_net_runtime_destroy(ck_net_runtime_t *runtime);
 
 /* If cleanup of a failed open cannot close its SOCKET, listener remains

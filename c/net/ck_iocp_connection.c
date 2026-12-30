@@ -72,7 +72,7 @@ static int ck_net_io_submit_send_locked(ck_net_io_operation_t *operation)
 	}
 }
 
-int ck_net_connection_init(ck_net_runtime_t *runtime,
+static int ck_net_connection_init_admitted(ck_net_runtime_t *runtime,
 	ck_net_connection_t *connection, SOCKET accepted_socket)
 {
 	if (runtime == NULL || !runtime->initialized || connection == NULL
@@ -92,7 +92,22 @@ int ck_net_connection_init(ck_net_runtime_t *runtime,
 	return 0;
 }
 
-int ck_net_connection_post_receive(ck_net_connection_t *connection)
+int ck_net_connection_init(ck_net_runtime_t *runtime,
+	ck_net_connection_t *connection, SOCKET accepted_socket)
+{
+	int result = ck_net_runtime_submission_enter(runtime);
+
+	if (result != 0)
+	{
+		return result;
+	}
+	result = ck_net_connection_init_admitted(runtime, connection, accepted_socket);
+	ck_net_runtime_submission_leave(runtime);
+	return result;
+}
+
+static int ck_net_connection_post_receive_admitted(
+	ck_net_connection_t *connection)
 {
 	ck_net_io_operation_t *operation;
 	int result;
@@ -151,7 +166,25 @@ int ck_net_connection_post_receive(ck_net_connection_t *connection)
 	return result;
 }
 
-int ck_net_connection_post_send(ck_net_connection_t *connection,
+int ck_net_connection_post_receive(ck_net_connection_t *connection)
+{
+	int result;
+
+	if (connection == NULL || !connection->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	result = ck_net_runtime_submission_enter(connection->runtime);
+	if (result != 0)
+	{
+		return result;
+	}
+	result = ck_net_connection_post_receive_admitted(connection);
+	ck_net_runtime_submission_leave(connection->runtime);
+	return result;
+}
+
+static int ck_net_connection_post_send_admitted(ck_net_connection_t *connection,
 	const void *data, size_t length)
 {
 	ck_net_io_operation_t *operation;
@@ -210,6 +243,25 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
 	{
 		ck_net_io_operation_free(operation);
 	}
+	return result;
+}
+
+int ck_net_connection_post_send(ck_net_connection_t *connection,
+	const void *data, size_t length)
+{
+	int result;
+
+	if (connection == NULL || !connection->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	result = ck_net_runtime_submission_enter(connection->runtime);
+	if (result != 0)
+	{
+		return result;
+	}
+	result = ck_net_connection_post_send_admitted(connection, data, length);
+	ck_net_runtime_submission_leave(connection->runtime);
 	return result;
 }
 

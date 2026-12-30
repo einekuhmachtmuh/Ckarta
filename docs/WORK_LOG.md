@@ -887,3 +887,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Bounded upstream review: Nginx 1.30.4 `ngx_master_process_cycle()` graceful shutdown notifies workers before closing listening sockets; Tomcat 11.0.25 `NioEndpoint.stopInternal()` stops acceptor/poller and awaits its stop latch before executor shutdown, while `unbind()` closes the server socket and releases endpoint resources. Only staged shutdown/quiescence principles were retained; no POSIX or selector mechanism was ported.
 - Run #1296 / ID `52791687718` for source/test commit `bbcc076edc1cdcf2597630f99b145f247a5c27b1` failed in Debug tests at `closesocket(client) == 0` because the test closed its client socket after the runtime helper called `WSACleanup()`. The client close has been moved before runtime destruction in both newly added drain schedules; the failed run remains recorded as a failure.
 - Exact source/test commit Windows UCRT64 Actions for the corrected current HEAD: PENDING. No local UCRT64 build/test was executed in this environment.
+
+
+## 2026-12-31 — Correct consumer-drain test teardown and verify the exact source/test commit
+
+- Run #1297 / ID `52792067301` on commit `bec9ca23ca63150ecfdfa7d7de20135356d8b1e8` repeated run #1296's failure at `closesocket(client) == 0`: both new schedules closed the test client after the teardown helper had called `WSACleanup()`.
+- Commit `096c829786a6f02ccf2bb1122b25db411e744d88` closes each test client before `ck_net_consumer_stop_runtime()` destroys the runtime. No product lifecycle implementation was changed in this correction.
+- Exact source/test commit `096c829786a6f02ccf2bb1122b25db411e744d88` passed Windows UCRT64 Actions run #1298 / ID `52792536324` with matching workflow `head_sha`. UCRT64/JDK environment verification, Debug Build and test, Release build, Clean and all post-job cleanup steps passed.
+- Both new drain markers (`CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK`, `CKARTA_IOCP_CONNECTION_CONSUMER_DRAIN_BODY_ACK_OK`) and existing consumer HTTP ingress/cancel and admitted-lease markers each appeared once. Debug/Release build markers, PE import-closure and mitigation audits passed.
+- This remains a per-consumer drain slice only; global process coordination, `main()` startup, worker-wide completion drain, TLS, Servlet and JVM shutdown are still pending. No local MSYS2 UCRT64 run was performed.

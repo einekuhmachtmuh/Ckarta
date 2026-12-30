@@ -815,3 +815,25 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added a `CKARTA_TEST_BUILD`-only worker start gate and a deterministic regression that pauses the created worker before its first runtime/IOCP read. The test checks the reservation, verifies runtime destruction is rejected, then releases and joins the worker before allowing runtime destruction. The existing two-worker AcceptEx test now checks both reservations immediately after start.
 - Updated THREAD_MODEL, EVENT_BACKEND, WORK_STATE and LAST_WORK_REPORT. No production network dispatch or main-entry integration was added.
 - Source/build/test verification: PENDING on exact commit until Windows UCRT64 Actions completes. This editing environment cannot execute Windows Winsock/IOCP or MSYS2 UCRT64 tests.
+
+
+## 2026-12-30 — Verify the IOCP worker lifetime reservation on Windows UCRT64
+
+- Exact source/test commit `5abf2925ace954f2b09a417b86fe736885305af2` passed Windows UCRT64 Actions run #1263 / ID `52762478279`; the workflow head SHA matched the tested commit.
+- Environment verification, Debug Build and test, Release build, Clean and all post-job cleanup steps passed. The `CKARTA_IOCP_WORKER_LIFETIME_RESERVATION_OK` marker appeared once.
+- This establishes the creator-side active-worker reservation regression on that exact commit. It does not establish production `main()` network startup or global shutdown drain. No local MSYS2 UCRT64 execution is claimed.
+
+## 2026-12-30 — Require upstream implementation and HotSpot source gap review
+
+- Added a bounded upstream-reference gap review to `WORKING_RULES`, `docs/WORK_PROMPT.txt`, and `docs/rules/PROJECT_CONTRACTS.md`. Relevant Nginx/Tomcat paths are to be inspected outside the first planned function boundary for security, resource limits, state transitions, error/cancellation, reclamation and shutdown.
+- Java/JNI/JVM work must trace the exact selected OpenJDK/HotSpot source call path, including references, exceptions, thread affinity/attachment, direct-buffer ownership, GC interactions and teardown. Normative JLS/JVMS/JNI/Servlet behavior, upstream implementation observation, shipped vendor-binary behavior, and Ckarta's own contract/tests must remain separate claims.
+- Fixed an unsigned OpenJDK `jdk-21.0.13-ga` source baseline and documented its relation/limits versus the CI Temurin JDK 21.0.13 build. Nginx 1.30.4 and Tomcat 11.0.25 revisions remain fixed in `docs/REFERENCE_SOURCES.md`. This records source review provenance; it does not claim source-signature verification or vendor-binary identity.
+
+## 2026-12-30 — Add standalone AcceptEx-to-registry worker dispatch
+
+- Added `ck_net_iocp_accept_dispatch.[ch]`: one pending AcceptEx per listener dispatcher; dequeue/retire through the listener owner; initialize a heap-duration connection owner; publish through the generation-protected registry; notify downstream with a value-only handle. It borrows, and does not destroy, runtime/listener/registry.
+- Notification failure triggers registry retirement and connection close/destroy. Cleanup failure retains one typed resource for retry rather than silently discarding a socket, connection or handle. Foreign-listener completions require a fallback router when a shared IOCP serves multiple listeners.
+- Added `iocp-accept-dispatch` loopback tests for two accepted handles and registry lease use, notifier rejection cleanup, and a Win32-event-controlled shutdown-vs-notifier schedule. The latest test holds the notifier, starts runtime shutdown on another thread, proves shutdown cannot return while the admitted notifier is blocked, releases it, then confirms the handle is available for drain.
+- The notifier is protected by a runtime admission reservation. If shutdown already closed admission before notification begins, the dispatcher retires the new registry entry and cleans the connection. A successful accept observed after shutdown is closed instead of published.
+- Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, THREAD_MODEL, BUILD_SYSTEM, WORKING_TREE, WORK_STATE and LAST_WORK_REPORT. This adapter is not started by `main()` and does not submit WSARecv, parse HTTP, create request tokens, call JNI/Servlet, or implement global network drain.
+- Exact-commit Windows UCRT64 Actions verification for the latest source/test commit is pending. This editing environment cannot execute Windows MinGW/Winsock/IOCP tests. The user's local log contains the earlier worker-lifetime marker but does not identify a tested source SHA, so it is not evidence for this new dispatcher.

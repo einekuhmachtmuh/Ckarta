@@ -18,7 +18,7 @@ bash scripts/build.sh clean
 
 `make test`、`make debug`、`make release`、`make clean` 是 thin compatibility aliases；root Makefile 只呼叫 `scripts/build.sh`，不得自行維護 compiler flags 或 source list。
 
-- `debug`：編譯 smoke executable、standalone Winsock listener/connection、bounded connection registry、IOCP worker、HTTP ingress/egress adapters、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以 OpenSSL probe 驗證 app-local direct-import resolution。
+- `debug`：編譯 smoke executable、standalone Winsock listener/connection、bounded connection registry、IOCP worker、AcceptEx-to-registry dispatch、HTTP ingress/egress adapters、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以 OpenSSL probe 驗證 app-local direct-import resolution.
 - `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並檢查 product EXE 的 static PE import closure.
 - `clean`：只刪除 repository-local `build/`；不要求 JDK、GCC 或 network。
 
@@ -96,7 +96,8 @@ UCRT64 smoke executable 編譯：
 - `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle)
 - `c/net/ck_iocp_connection.c` (standalone tracked WSARecv/WSASend connection owner; not yet connected to main server flow)
 - `c/net/ck_iocp_connection_registry.c` (bounded generation-protected connection lookup/lease registry; not yet wired into production dispatch)
-- `c/net/ck_iocp_worker.c` (low-level IOCP worker-pool implementation; compiled into the product source set but not started or wired by `main()`)
+- `c/net/ck_iocp_worker.c` (low-level IOCP worker-pool implementation; compiled into the product source set but not started by `main()`)
+- `c/net/ck_iocp_accept_dispatch.c` (standalone AcceptEx → connection owner → generation registry → value-only handle notifier; not started by `main()`)
 - `c/net/ck_iocp_http_input.c` (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
 - `c/net/ck_iocp_http_output.c` (standalone response serialization/final SEND bridge; carries and validates request ID/owner/lifetime tuple with connection generation; not yet called by production dispatch)
 - `c/http/ck_http_parser.c`
@@ -106,13 +107,14 @@ UCRT64 smoke executable 編譯：
 
 Java product source set 由 `java/` 編譯。
 
-**這仍不是 production network server。** Product source set compiles standalone IPv4 listener, connection-owner, low-level IOCP worker-pool implementation, and HTTP input/output adapters; debug tests exercise these through separate loopback tests. `main()` does not start the listener or worker pool. Production dispatch, HTTP request/response facade mapping, JVM/process shutdown integration, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input。
+**這仍不是 production network server。** Product source set compiles the standalone IPv4 listener, connection-owner, low-level IOCP worker-pool implementation, AcceptEx-to-registry dispatcher, and HTTP input/output adapters; debug tests exercise these through separate loopback tests. The accept dispatcher publishes only value handles and its notifier is protected by runtime admission, but `main()` does not start the listener, worker pool or dispatcher. Production WSARecv/HTTP/request/Servlet dispatch, response facade mapping, global network completion drain, JVM/process shutdown integration, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input.
 
 ## 7. Debug native/Java test inventory
 
 Native tests：
 - bounded IOCP connection-registry lifecycle test (`iocp-connection-registry`): fixed capacity, duplicate publish rejection, lease pinning, retirement/release, stale-handle rejection after slot reuse, and runtime shutdown admission.
 - IOCP worker-pool loopback (`iocp-worker`): two workers dispatch AcceptEx completions, accepted sockets become connection owners, shutdown rejects new receive/send submissions, and owners are closed/destroyed before worker stop. This tests the low-level worker primitive, not production runtime integration.
+- Accept-to-registry dispatch loopback (`iocp-accept-dispatch`): publishes accepted connection owners as value-only generation handles; covers successful lease acquisition, notifier rejection cleanup, and a Win32-event-controlled shutdown-vs-notifier schedule proving `begin_shutdown()` waits for admitted publication.
 
 - config load（valid/invalid config）。
 - error record。
@@ -137,7 +139,7 @@ Java tests：
 - `CkartaRuntimeTest`（executor saturation rejection、partial `start()` rollback、JNI public-static method descriptors/modifiers，以及 task AssertionError 的 fatal completion／原始 Error rethrow regression）。
 - `CkartaRuntimeTestSupport`（test-only executor saturation/release controls used by the native JNI integration harness）。
 
-最後執行 JNI executor-rejection integration executable，以 Windows JDK 21 啟動 JVM、確定性填滿 Java executor，透過 native JNI worker 提交 request 並檢查 FAILED/RESOURCE/503 與零 completion publication；接著執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；這不代表 main executable 已啟動 production network listener。
+最後執行 JNI executor-rejection integration executable，以 Windows JDK 21 啟動 JVM、確定性填滿 Java executor，透過 native JNI worker 提交 request 並檢查 FAILED/RESOURCE/503 與零 completion publication；接著執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；獨立的 iocp-accept-dispatch test 另行啟動 network worker pool、AcceptEx dispatcher 與 registry；這些測試不代表 main executable 已啟動 production network listener.
 
 這是 script 設定的 test inventory。GitHub Actions run 980（commit `1ba415f0e34b208f5f877f25902ae8dda5093d54`）已在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成 environment verification、debug build/tests、release build、clean generated build，全部成功。該 run 的 debug/release PE import audit 均輸出 `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`；debug 與 release 均輸出 `CKARTA_BUILD_OK`。此 run 包含修正後的 cancellation assertion。
 

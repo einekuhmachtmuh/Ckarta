@@ -20,12 +20,12 @@ Product target: Windows x64 / MSYS2 UCRT64 only.
 - `config/`、`error/`：portable configuration/error modules。
 - `jni/`：JNI request descriptor/runtime；runtime 使用 Windows JDK 21 jvm.dll。
 - `completion/`：bounded software completion ring + dedicated IOCP notification。
-- `net/`：standalone Winsock listener/connection owner, bounded generation-protected connection registry, low-level IOCP worker pool, and HTTP ingress/egress adapters; not yet wired into production dispatch.
+- `net/`：standalone Winsock listener/connection owner, bounded generation-protected connection registry, low-level IOCP worker pool, AcceptEx-to-registry dispatcher, and HTTP ingress/egress adapters; not started by production `main()`.
 - `http/`：HTTP parser、chunked framing、input/body FIFO。
 - `output/`：transport-independent response transaction/header serialization。
 - TLS 是核心產品契約且預設啟用，UCRT64 使用外部 OpenSSL shared DLL；TLS listener/handshake 與資料路徑仍屬後續實作階段。Proxy/static/cache/limit/logging 等為其他後續 subsystem。
 
-POSIX socket/event/readiness transport、reader/writer、Linux connection registry glue 已移除。Standalone Winsock modules now exist, but production listener/worker dispatch and global completion drain remain unimplemented.
+POSIX socket/event/readiness transport、reader/writer、Linux connection registry glue 已移除。The standalone accept dispatcher now wires the listener, worker pool, connection owner and registry in loopback tests; production startup, HTTP request dispatch and global completion drain remain unimplemented.
 
 ## Java
 
@@ -33,6 +33,6 @@ Java source includes bootstrap/runtime、native request facade、bounded async e
 
 ## Tests
 
-Current test set: config/error/request lifecycle; Win32 request races; IOCP software completion queue and connection-registry lifecycle; standalone Winsock listener/connection/worker and HTTP adapter loopbacks; HTTP parser/chunked/input/body/response; Java AsyncContext/Servlet async semantics; JNI/JVM smoke executable. Build verification also performs static PE import closure checks; the release-only isolated-PATH PowerShell probe is manual.
+Current test set: config/error/request lifecycle; Win32 request races; IOCP software completion queue and connection-registry lifecycle; standalone Winsock listener/connection/worker, AcceptEx-to-registry dispatch and HTTP adapter loopbacks; HTTP parser/chunked/input/body/response; Java AsyncContext/Servlet async semantics; JNI/JVM smoke executable. Build verification also performs static PE import closure checks; the release-only isolated-PATH PowerShell probe is manual.
 
 The user reports that the preceding baseline's UCRT64 `make test` and `make release` passed. The new PE audit and isolated-PATH runtime probe have not yet run on Windows; do not extend the preceding result to the new HEAD.

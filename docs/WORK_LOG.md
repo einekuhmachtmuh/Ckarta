@@ -509,3 +509,19 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Windows UCRT64 Actions run #1216 (ID 52686730069), exact source/test HEAD cbf1cabe1f555c68a5c2e285320375938e908668, completed successfully. Environment verification, Debug Build and test, Release build, Clean and all post-job cleanup steps passed.
 - The workflow log contains CKARTA_SERVLET_ASYNC_API_OK, CKARTA_SMOKE_OK, and CKARTA_BUILD_OK for both debug and release. The Java test includes the multi-thread callback-serialization test and concurrent-close exact-once assertion; both execute before the Servlet async API success marker.
 - This verifies the tested Java adapter scenarios on Windows OpenJDK 21. It does not establish Servlet 6.1 TCK compatibility or production native body-source integration.
+
+
+## 2026-12-30 — BodySource lifetime and async diagnostic failures
+
+- Added the BodySource source-side storage-lifetime contract: close rejects new calls, cancels blocking reads, waits for all in-flight source methods (including readiness and interest calls), then reclaims backing storage. A deterministic model-source test verifies that storage remains live until a blocked read has returned. Exact source/test HEAD `2448ec85b7a4e72195a3338e8523c3c4a0bb859b` passed Windows UCRT64 run #1220 (ID `52687582155`), including Debug Build/test, Release build, Clean and post-job cleanup.
+- Removed silent exception handling from AsyncContext terminal sink/listeners, Servlet AsyncListener IOException handling and Servlet ReadListener callback handling. Logs retain Throwable/cause/stack and four-part request identity where available. ReadListener supports an injected diagnostic reporter; until the production BodySource is integrated, its default constructor explicitly records identity as unbound.
+- Added regression tests asserting that the same Throwable is retained by AsyncContext logging, Servlet AsyncListener logging includes request_id/owner_token/lifetime_token/cycle_id, and ReadListener callback failures reach the diagnostic reporter.
+- Failure record: run #1221 (ID `52687913287`), exact HEAD `cc0853482c42d57634c3d5c7a3de82b2359c514f`, failed in `make test` (`Makefile:10` invokes `bash scripts/build.sh debug`). javac emitted:
+  - `CkartaAsyncContextTest.java:34: error: cannot find symbol` — `correlatedDiagnostic`.
+  - `CkartaAsyncContextTest.java:38: error: cannot find symbol` — `sinkDiagnostic`.
+  - `2 errors`; `make: *** [Makefile:10: test] Error 1`; Actions process exit code 2. Native PE import audit had completed; Release and Clean were skipped because Build and test failed. The correction moved both AtomicReference declarations before the anonymous Handler.
+- Failure record: run #1222 (ID `52687986142`), exact HEAD `296f88ccb7f2ef42cdb52726bb84eb18b3b2c30d`, failed at the same `make test` target. javac emitted:
+  - `CkartaAsyncContextTest.java:30: error: cannot find symbol` — `records`.
+  - `1 error`; `make: *** [Makefile:10: test] Error 1`; Actions process exit code 2. Correction commit `fdce87f8de60cf89cb9499d5ebddee07ff1c54ec` removed the obsolete counter increment.
+- Verification: exact corrected HEAD `fdce87f8de60cf89cb9499d5ebddee07ff1c54ec` passed run #1223 (ID `52688263883`) with all steps successful: UCRT64 environment verification, Debug Build and test, Release build, Clean generated build, JDK and checkout post-job cleanup.
+- Scope limit: BodySource storage behavior is verified only with a deterministic Java model source. No production JNI/native BodySource, real HTTP-to-Servlet request lifecycle, production network worker dispatch, or global network shutdown drain exists yet.

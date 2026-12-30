@@ -262,3 +262,17 @@ https://doi.org/10.1109/MC.2004.219
 跨層 terminal arbitration 的 negative registry/JNI result 不得與正常 terminal race 混同。Java bridge 對 native return 0/1/2 分別視為 claimed/same/different；negative value 則視為 bridge error。application-facing `complete()` 在 bridge error 情況只產生 generic `IllegalStateException`，而 container diagnostic 應另外記錄 stable bridge category/code；不把 registry pointer、native address、內部字串或 Java Throwable 變成 ABI。
 
 因此本輪沒有新增 error category；existing JNI/INTERNAL categories 足以涵蓋 bridge failure，且 no-retry policy 仍適用。late same-event 與 conflicting-event 都不是 exception 本身，而是 terminal arbitration result。
+
+
+## 24. Callback and terminal failure diagnostics
+
+Catching a failure to preserve an already-linearized terminal result does not permit discarding that failure. Any boundary that catches a Throwable/IOException and continues must retain it in the server-side diagnostic channel before suppressing it or translating it to a stable application result:
+
+- Record the failure phase and operation (for example, async-start task, terminal sink, AsyncListener, ReadListener callback, BodySource read, executor rejection).
+- Pass the original Throwable to the logger/reporter so exception class, message, cause chain and stack trace remain available. Do not log only `toString()` or a client-safe summary.
+- When a request-cycle binding exists, include `request_id`, `owner_token`, `lifetime_token` and `cycle_id`. Do not log native pointers or expose internal diagnostics to the application/client response. If the adapter has no identity binding yet, mark it explicitly as unbound and require production integration to inject an identity-aware reporter.
+- Listener failures must not change an already-claimed terminal outcome, but they must remain observable. The same applies to a terminal sink failure on a timeout/disconnect path that cannot be returned to the initiating caller.
+- A failing diagnostic reporter must not replace the original failure; record both reporter failure and original failure through the fallback logger.
+- Regression tests must prove that the same Throwable (including its cause/stack-bearing object) reaches the diagnostic handler and that the expected request identity is present. Tests must also ensure the terminal state remains exactly-once after callback failure.
+
+The current Java implementation now applies this policy to CkartaAsyncContext terminal sink/listener failures and async start tasks, CkartaServletAsyncContext AsyncListener IOExceptions, and CkartaServletInputStream source/ReadListener failures. The input stream exposes an injected reporter for production correlation; its legacy constructor intentionally logs that request identity is unbound until the network-to-Servlet BodySource integration exists. See `docs/WORK_STATE.md` and `docs/LAST_WORK_REPORT.md` for exact code commits and Windows UCRT64 run evidence.

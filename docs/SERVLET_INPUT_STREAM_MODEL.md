@@ -81,3 +81,12 @@ The stream's closed flag prevents new application reads after close begins, but 
 - The stream calls BodySource.close at most once. A source implementation must still enforce its own atomic check/use and in-flight-call lifetime rules; the stream's close flag is not a substitute.
 
 A deterministic Java regression now blocks inside BodySource.read, starts close on another thread, verifies that cancellation is requested while backing storage remains live, then releases the read and verifies storage reclamation completes afterward. This validates the adapter/source contract with a model source, not a production JNI/native source, which remains unimplemented.
+
+
+## 10. Callback failure diagnostics
+
+- Do not silently swallow a Throwable from `onDataAvailable`, `onAllDataRead` or `onError`. Preserve the original Throwable, cause chain and stack in a server-side diagnostic reporter.
+- Tag diagnostics with the callback/source phase. When the production request binding exists, include `request_id`, `owner_token`, `lifetime_token` and `cycle_id`; never expose internal identity or exception details to the client.
+- The input stream's four-argument constructor accepts an identity-aware reporter. Its legacy three-argument constructor marks identity as unbound in the server log; the production network/Servlet integration must supply the correlated reporter.
+- A reporter failure must not erase the original callback failure: log both through the fallback logger.
+- Regression tests verify that a ReadListener `onError` exception reaches the injected reporter unchanged. The same server-side observability rule applies to `onDataAvailable`, `onAllDataRead` and BodySource failures.

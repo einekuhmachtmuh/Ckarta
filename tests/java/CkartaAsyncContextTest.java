@@ -4,6 +4,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 public final class CkartaAsyncContextTest
 {
@@ -13,6 +16,73 @@ public final class CkartaAsyncContextTest
 
 	public static void main(String[] args) throws Exception
 	{
+
+		Logger coreLogger = Logger.getLogger(CkartaAsyncContext.class.getName());
+		Handler capture = new Handler()
+		{
+			private final AtomicInteger records = new AtomicInteger();
+
+			@Override
+			public void publish(LogRecord record)
+			{
+				if (record.getThrown() != null)
+				{
+					records.incrementAndGet();
+					if (record.getMessage().contains("request_id=91")
+							&& record.getMessage().contains("cycle_id="))
+					{
+						correlatedDiagnostic.set(record.getThrown());
+					}
+					if (record.getMessage().contains("phase=terminal-sink"))
+					{
+						sinkDiagnostic.set(record.getThrown());
+					}
+				}
+			}
+
+			@Override
+			public void flush()
+			{
+			}
+
+			@Override
+			public void close()
+			{
+			}
+		};
+		AtomicReference<Throwable> correlatedDiagnostic = new AtomicReference<>();
+		AtomicReference<Throwable> sinkDiagnostic = new AtomicReference<>();
+		coreLogger.addHandler(capture);
+		try
+		{
+			CkartaAsyncCycleBinding binding =
+					new CkartaAsyncCycleBinding(91L, 92L, 93L);
+			RuntimeException sinkFailure =
+					new IllegalStateException("terminal sink diagnostic test");
+			IllegalArgumentException listenerFailure =
+					new IllegalArgumentException("terminal listener diagnostic test");
+			CkartaAsyncContext diagnosticContext = new CkartaAsyncContext(
+					Runnable::run,
+					(terminalEvent, error) ->
+					{
+						throw sinkFailure;
+					},
+					binding);
+			diagnosticContext.addListener((terminalEvent, error) ->
+			{
+				throw listenerFailure;
+			});
+			diagnosticContext.timeout();
+			assert diagnosticContext.state() == CkartaAsyncContext.State.COMPLETED;
+			assert sinkDiagnostic.get() == sinkFailure;
+			assert correlatedDiagnostic.get() == listenerFailure;
+		}
+		finally
+		{
+			coreLogger.removeHandler(capture);
+			capture.close();
+		}
+
 		ExecutorService executor = Executors.newSingleThreadExecutor();
 		try
 		{

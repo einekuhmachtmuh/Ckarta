@@ -14,6 +14,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 
 import jakarta.servlet.AsyncListener;
 import jakarta.servlet.ReadListener;
@@ -336,13 +339,42 @@ public final class CkartaServletAsyncContextTest
 		AtomicInteger completeCount = new AtomicInteger();
 		AtomicReference<Throwable> error = new AtomicReference<>();
 
+		Logger servletLogger = Logger.getLogger(
+				CkartaServletAsyncContext.class.getName());
+		AtomicReference<Throwable> listenerDiagnostic = new AtomicReference<>();
+		Handler listenerHandler = new Handler()
+		{
+			@Override
+			public void publish(LogRecord record)
+			{
+				if (record.getThrown() != null
+						&& record.getMessage().contains("request_id=101"))
+				{
+					listenerDiagnostic.set(record.getThrown());
+				}
+			}
+
+			@Override
+			public void flush()
+			{
+			}
+
+			@Override
+			public void close()
+			{
+			}
+		};
+		servletLogger.addHandler(listenerHandler);
+		CkartaAsyncCycleBinding asyncBinding =
+				new CkartaAsyncCycleBinding(101L, 102L, 103L);
 		CkartaAsyncContext core = new CkartaAsyncContext(
 				executor,
 				(event, throwable) ->
 				{
 					completeCount.incrementAndGet();
 					error.set(throwable);
-				});
+				},
+				asyncBinding);
 		CkartaServletAsyncContext context = new CkartaServletAsyncContext(
 				core, request, response, true);
 
@@ -359,8 +391,10 @@ public final class CkartaServletAsyncContextTest
 		{
 			@Override
 			public void onComplete(jakarta.servlet.AsyncEvent event)
+					throws IOException
 			{
 				listenerCount.incrementAndGet();
+				throw new IOException("async listener diagnostic test");
 			}
 
 			@Override
@@ -385,6 +419,11 @@ public final class CkartaServletAsyncContextTest
 		assert completeCount.get() == 1;
 		assert listenerCount.get() == 1;
 		assert error.get() == null;
+		assert listenerDiagnostic.get() instanceof IOException;
+		assert listenerDiagnostic.get().getMessage().equals(
+				"async listener diagnostic test");
+		servletLogger.removeHandler(listenerHandler);
+		listenerHandler.close();
 
 		boolean timeoutRejected = false;
 		try
@@ -538,6 +577,41 @@ public final class CkartaServletAsyncContextTest
 		errorSource.fail(new IOException("later"));
 		assertTrue("boom".equals(errorCallback.get().getMessage()), "terminal error must be stable");
 
+
+
+		BodySource callbackFailureSource = new BodySource(new byte[0]);
+		AtomicReference<Throwable> readListenerDiagnostic = new AtomicReference<>();
+		CkartaServletInputStream callbackFailureStream =
+				new CkartaServletInputStream(callbackFailureSource, executor, true,
+						(phase, failure) ->
+						{
+							if ("ReadListener.onError".equals(phase))
+							{
+								readListenerDiagnostic.set(failure);
+							}
+						});
+		RuntimeException readListenerFailure =
+				new IllegalStateException("read listener diagnostic test");
+		callbackFailureStream.setReadListener(new ReadListener()
+		{
+			@Override
+			public void onDataAvailable()
+			{
+			}
+
+			@Override
+			public void onAllDataRead()
+			{
+			}
+
+			@Override
+			public void onError(Throwable throwable)
+			{
+				throw readListenerFailure;
+			}
+		});
+		callbackFailureStream.notifyBodyError(new IOException("source failure"));
+		assert readListenerDiagnostic.get() == readListenerFailure;
 
 		/*
 		 * A multi-thread executor must not overlap ReadListener callbacks,

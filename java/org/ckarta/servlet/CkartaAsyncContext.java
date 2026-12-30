@@ -5,6 +5,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Internal Servlet async lifecycle core.
@@ -16,6 +18,9 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public final class CkartaAsyncContext
 {
+	private static final Logger LOGGER =
+			Logger.getLogger(CkartaAsyncContext.class.getName());
+
 	public enum TerminalEvent
 	{
 		COMPLETE,
@@ -220,6 +225,7 @@ public final class CkartaAsyncContext
 		catch (RuntimeException failure)
 		{
 			sinkFailure = failure;
+			reportFailure("terminal-sink", event, "TerminalSink", failure);
 		}
 		finally
 		{
@@ -252,14 +258,29 @@ public final class CkartaAsyncContext
 			{
 				listener.onEvent(event, error);
 			}
-			catch (Throwable ignored)
+			catch (Throwable failure)
 			{
 				/*
 				 * Listener failure must not alter the already-linearized
-				 * terminal outcome at this semantic-core layer.
+				 * terminal outcome, but must remain visible to operators.
 				 */
+				reportFailure("terminal-listener", event,
+						listener.getClass().getName(), failure);
 			}
 		}
+	}
+
+	private void reportFailure(String phase, TerminalEvent event,
+			String subject, Throwable failure)
+	{
+		String identity = cycleBinding == null
+				? "request_id=unbound owner_token=unbound lifetime_token=unbound cycle_id=unbound"
+				: "request_id=" + cycleBinding.requestId()
+						+ " owner_token=" + cycleBinding.ownerToken()
+						+ " lifetime_token=" + cycleBinding.lifetimeToken()
+						+ " cycle_id=" + cycleBinding.cycleId();
+		LOGGER.log(Level.SEVERE, "phase=" + phase + " event=" + event
+				+ " subject=" + subject + " " + identity, failure);
 	}
 
 	private void checkActive()

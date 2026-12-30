@@ -8,7 +8,10 @@ import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import jakarta.servlet.ReadListener;
 import jakarta.servlet.ServletInputStream;
@@ -23,6 +26,9 @@ import jakarta.servlet.ServletInputStream;
  */
 public final class CkartaServletInputStream extends ServletInputStream
 {
+	private static final Logger LOGGER =
+			Logger.getLogger(CkartaServletInputStream.class.getName());
+
 	interface BodySource extends AutoCloseable
 	{
 		int DATA = 0;
@@ -69,6 +75,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 	private final BodySource source;
 	private final Executor callbackExecutor;
 	private final boolean asyncStarted;
+	private final BiConsumer<String, Throwable> diagnosticReporter;
 	private final AtomicBoolean closeStarted = new AtomicBoolean();
 	private final AtomicBoolean callbackScheduled = new AtomicBoolean();
 	private final AtomicBoolean allDataReadNotified = new AtomicBoolean();
@@ -90,9 +97,22 @@ public final class CkartaServletInputStream extends ServletInputStream
 			Executor callbackExecutor,
 			boolean asyncStarted)
 	{
+		this(source, callbackExecutor, asyncStarted,
+				(phase, failure) -> LOGGER.log(Level.SEVERE,
+						"phase=" + phase + " request_identity=unbound", failure));
+	}
+
+	public CkartaServletInputStream(
+			BodySource source,
+			Executor callbackExecutor,
+			boolean asyncStarted,
+			BiConsumer<String, Throwable> diagnosticReporter)
+	{
 		this.source = Objects.requireNonNull(source, "source");
 		this.callbackExecutor = Objects.requireNonNull(callbackExecutor, "callbackExecutor");
 		this.asyncStarted = asyncStarted;
+		this.diagnosticReporter = Objects.requireNonNull(
+				diagnosticReporter, "diagnosticReporter");
 	}
 
 	@Override
@@ -296,6 +316,11 @@ public final class CkartaServletInputStream extends ServletInputStream
 
 	void notifyBodyError(Throwable error)
 	{
+		notifyBodyError(error, "BodySource");
+	}
+
+	private void notifyBodyError(Throwable error, String phase)
+	{
 		IOException converted;
 		if (error == null)
 		{
@@ -309,8 +334,28 @@ public final class CkartaServletInputStream extends ServletInputStream
 		{
 			converted = new IOException("request body error", error);
 		}
-		terminalError.compareAndSet(null, converted);
-		scheduleError();
+		if (terminalError.compareAndSet(null, converted))
+		{
+			reportDiagnostic(phase, converted);
+			scheduleError();
+		}
+	}
+
+	private void reportDiagnostic(String phase, Throwable failure)
+	{
+		try
+		{
+			diagnosticReporter.accept(phase, failure);
+		}
+		catch (Throwable reporterFailure)
+		{
+			LOGGER.log(Level.SEVERE,
+					"phase=diagnostic-reporter-failure reporter-phase=" + phase,
+					reporterFailure);
+			LOGGER.log(Level.SEVERE,
+					"phase=original-failure-after-reporter-error reporter-phase=" + phase,
+					failure);
+		}
 	}
 
 	private void checkBlockingOnly()
@@ -433,7 +478,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 		}
 		catch (Throwable error)
 		{
-			notifyBodyError(error);
+			notifyBodyError(error, "ReadListener.onDataAvailable");
 		}
 		finally
 		{
@@ -476,7 +521,7 @@ public final class CkartaServletInputStream extends ServletInputStream
 			}
 			catch (Throwable error)
 			{
-				notifyBodyError(error);
+				notifyBodyError(error, "ReadListener.onAllDataRead");
 			}
 		});
 	}
@@ -504,9 +549,10 @@ public final class CkartaServletInputStream extends ServletInputStream
 			{
 				currentListener.onError(error);
 			}
-			catch (Throwable ignored)
+			catch (Throwable callbackFailure)
 			{
-				/* Terminal error remains authoritative. */
+				/* Terminal error remains authoritative; retain callback diagnostics. */
+				reportDiagnostic("ReadListener.onError", callbackFailure);
 			}
 		});
 	}

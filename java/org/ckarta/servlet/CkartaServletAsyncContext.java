@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
@@ -22,6 +24,8 @@ import jakarta.servlet.ServletResponse;
  */
 public final class CkartaServletAsyncContext implements AsyncContext
 {
+	private static final Logger LOGGER =
+			Logger.getLogger(CkartaServletAsyncContext.class.getName());
 	private static final long DEFAULT_TIMEOUT_MILLIS = 30_000L;
 	private final CkartaAsyncContext core;
 	private final ServletRequest request;
@@ -209,11 +213,15 @@ public final class CkartaServletAsyncContext implements AsyncContext
 		}
 		catch (IOException exception)
 		{
-			/*
-			 * Listener I/O failure must not replace the already-linearized
-			 * async terminal outcome. A future container logging bridge should
-			 * record this exception through the diagnostic channel.
-			 */
+			String identity = cycleBinding == null
+					? "request_id=unbound owner_token=unbound lifetime_token=unbound cycle_id=unbound"
+					: "request_id=" + cycleBinding.requestId()
+							+ " owner_token=" + cycleBinding.ownerToken()
+							+ " lifetime_token=" + cycleBinding.lifetimeToken()
+							+ " cycle_id=" + cycleBinding.cycleId();
+			LOGGER.log(Level.SEVERE, "phase=async-listener event=" + event
+					+ " listener=" + listener.getClass().getName()
+					+ " " + identity, exception);
 		}
 	}
 }

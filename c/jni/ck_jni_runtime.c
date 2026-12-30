@@ -376,7 +376,6 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 	{
 		runtime->shutdown_status = stop_status;
 	}
-	ck_native_completion_queue_unbind(&runtime->completion_queue);
 
 	create_result = (*vm)->DestroyJavaVM(vm);
 	if (create_result != JNI_OK)
@@ -385,11 +384,15 @@ static unsigned __stdcall ck_bootstrap_main(void *argument)
 		{
 			runtime->shutdown_status = (int)create_result;
 		}
-		/* Keep jvm.dll loaded if JVM destruction did not complete. */
+		/*
+		 * Keep the closed queue bound and all referenced storage alive if
+		 * the JVM may still have native publishers attached.
+		 */
 	}
 	else
 	{
 		runtime->vm = NULL;
+		ck_native_completion_queue_unbind(&runtime->completion_queue);
 		ck_runtime_unload_jvm(runtime);
 	}
 	return 0;
@@ -784,7 +787,7 @@ int ck_runtime_shutdown(ck_runtime_t *runtime)
 void ck_runtime_destroy(ck_runtime_t *runtime)
 {
 	if (runtime == NULL || !runtime->sync_initialized
-			|| !runtime->shutdown_complete)
+			|| !runtime->shutdown_complete || runtime->vm != NULL)
 		return;
 	if (runtime->completion_queue_initialized)
 	{

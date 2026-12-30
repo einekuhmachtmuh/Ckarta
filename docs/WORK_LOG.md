@@ -907,3 +907,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Corrected existing router, consumer, accept-dispatch and worker tests to retain listener objects until all borrowing dispatchers/workers have joined and been destroyed. Added a two-listener global network-shutdown loopback regression with two queued registry leases.
 - Bounded Nginx 1.30.4 and Tomcat 11.0.25 source review retained staged stop, quiescence and delayed resource reclamation principles; POSIX signals, selectors and Java executor internals were not ported.
 - Exact-commit Windows UCRT64 Actions verification is pending; no local UCRT64 build/test result is claimed.
+
+## 2026-12-31 — Extend process-level IOCP shutdown with active-owner drain coverage
+
+- Reconciled coordinator verification from pending to passed: source/test commit `3c15128dfe8d864ef65f266935fbb546f7a4ad83` passed exact-commit Windows UCRT64 Actions run #1300 / ID `52800469454`; workflow `head_sha` matched, and environment verification, Debug Build/test, Release build, Clean and all post-job cleanup succeeded.
+- Extended `tests/net/ck_iocp_network_shutdown_test.c` only. The new schedule keeps a POST body span borrowed on one connection, a first WSARecv pending on a second, and a third accepted registry lease queued while the two-listener/two-worker coordinator begins global drain.
+- The test requires coordinator retries to remain `-ERROR_BUSY` while consumer owners are live, verifies the worker pool remains initialized with both worker reservations, acknowledges the pre-existing body span after drain starts, then closes external clients and retries until cancellation completion and all owner teardown finish. Added `CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK`.
+- Source/test commit: `dbe5fec354024eca0a00adbef770cf80f0135bc3`. Exact-commit Windows UCRT64 Actions run #1301 / ID `52862322927` was in progress at documentation update: environment verification passed; Build and test had not yet reported completion. Its result remains PENDING pending final workflow/job readback.
+- No local MSYS2 UCRT64/Windows test, sanitizer or fuzz was run. No production source, `main()`, TLS, configuration or Servlet/JVM integration changed.

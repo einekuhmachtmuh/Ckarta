@@ -27,7 +27,6 @@ public final class CkartaAsyncContextTest
 			{
 				if (record.getThrown() != null)
 				{
-					records.incrementAndGet();
 					if (record.getMessage().contains("request_id=91")
 							&& record.getMessage().contains("cycle_id="))
 					{

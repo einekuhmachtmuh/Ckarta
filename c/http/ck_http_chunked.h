@@ -31,6 +31,7 @@ typedef enum ck_http_chunked_state
 
 typedef struct ck_http_chunked_decoder
 {
+/* A framing error is terminal until ck_http_chunked_init is called. */
 	ck_http_chunked_state_t state;
 	ck_http_chunked_result_t failure_result;
 	uint64_t chunk_remaining;
@@ -42,6 +43,7 @@ typedef struct ck_http_chunked_decoder
 } ck_http_chunked_decoder_t;
 
 void ck_http_chunked_init(ck_http_chunked_decoder_t *decoder);
+/* Malformed or over-limit input poisons the decoder and preserves its error. */
 ck_http_chunked_result_t ck_http_chunked_feed(
 	ck_http_chunked_decoder_t *decoder,
 	const void *data,

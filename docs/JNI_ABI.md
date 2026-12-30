@@ -163,7 +163,7 @@ Data and close-control packets use separate completion keys. The wait API return
 
 Java TerminalEvent ordinals are explicitly translated to native terminal-event enum values in ck_async_bridge.c; do not cast Java ordinals directly or rely on declaration order.
 
-This IOCP is not associated with a Winsock SOCKET. There is no listener, AcceptEx, WSARecv, WSASend or overlapped network completion path in the current source. Do not describe this queue as a completed network backend.
+This software/JNI completion IOCP is not associated with a Winsock SOCKET and must not be described as the network backend. A separate socket-associated IOCP, IPv4 listener and tracked AcceptEx/WSARecv/WSASend connection owner now exist under `c/net`; they remain standalone and have no production IOCP worker pool, HTTP byte-stream integration, or process/JVM shutdown drain.
 
 ## 19. 多請求 completion ownership
 

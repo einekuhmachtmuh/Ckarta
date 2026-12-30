@@ -21,8 +21,8 @@ NEW → COMMITTED → FINISHED
 
 ## Future output transport
 
-A future Winsock/IOCP owner will serialize headers, maintain an output cursor and submit WSASend operations. Partial sends advance the cursor only by the reported transferred byte count. The operation/buffer remains alive until final completion is consumed. Cancellation and shutdown drain are separate from response FINISHED.
+`c/net/ck_iocp_http_output.[ch]` is the standalone response-to-IOCP bridge. It accepts only a FINISHED response, serializes headers plus staged body into bounded adapter storage, and calls `ck_net_connection_post_send()`. The connection owner copies bytes into its operation-owned send buffer and performs completion-driven partial-send continuation. The adapter consumes/releases the final SEND result once, preserves raw completion error and partial-completion count, and transitions through Interlocked/CAS states. It records `Connection: close` intent but leaves actual closesocket to its caller after successful SENT.
 
 ## Current limits
 
-Response status/header serialization is a native component, not full HTTP response semantics. Header collection/validation, response transfer coding, interim 1xx responses, TLS output and Servlet response facade remain pending.
+The output adapter is a standalone/tested slice, not called by a production listener or IOCP worker. It does not implement response header collection/validation, transfer coding, interim 1xx responses, TLS output or the Servlet response facade. The loopback egress test verifies a small serialized response and final SEND result retirement; it does not force partial-send completion or backpressure. Production status mapping, close policy, error handling and global drain remain pending.

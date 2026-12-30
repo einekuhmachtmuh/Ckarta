@@ -18,7 +18,7 @@
 - root Makefile 僅提供 `make test/debug/release/clean` thin aliases。
 - Windows JDK JNI include path 使用 `include` + `include/win32`；不得使用 `include/linux`。
 - Windows Actions workflow 使用 Windows 2022、MSYS2 UCRT64、Windows JDK 21，僅觸發 UCRT64-dev。
-- Build target 是 JNI/software-completion smoke + transport-independent HTTP core，不是完整 Web server。
+- Build target 是 JNI/software-completion smoke、transport-independent HTTP core，以及 standalone Winsock listener/connection、HTTP ingress/egress adapters 的 product compile + loopback tests；不是完整 Web server。
 - `scripts/build.sh` 已有條件式 OpenSSL PE import 檢查與 app-local DLL staging：當 executable 匯入 OpenSSL 時，複製 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 至其旁；若選入 `c/tls/*.c` 卻未匯入 `libssl-4-x64.dll` 則 build fail；兩個 DLL 仍會一併部署。另有 `tests/build/openssl_import_probe.c` 以動態 `libssl` import 觸發該 staging 分支，並在 `PATH=System32` 下執行；此 probe 驗證部署，不代表產品 TLS 已實作。
 - Windows UCRT64 workflow 安裝 `mingw-w64-ucrt-x86_64-openssl`；目前 no-TLS smoke build 不會因此宣稱使用 OpenSSL。
 - Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags。Debug/release PE audit 均驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）；run 1059/1061/1076/1077/1078 通過。Release 另有 isolated-PATH PowerShell runtime probe。
@@ -28,10 +28,10 @@
 - JNI runtime 使用 `_beginthreadex`、Win32 thread handles、CRITICAL_SECTION/CONDITION_VARIABLE。Java completion callback 不再接收 native queue pointer；C 端以 process-singleton SRWLOCK binding 解析 bounded queue，且只有 DestroyJavaVM 成功後才 unbind。若 DestroyJavaVM 或 bootstrap-thread join 失敗，closed queue/JVM module/runtime lock/borrowed class-path storage 都保留；main 的 config/runtime/request storage 改為 static duration，不能再透過 stack return 或 config cleanup 失效。
 - JVM 從 `JAVA_HOME\bin\server\jvm.dll` 透過 `LoadLibraryExW`／`GetProcAddress` 動態載入；`ck_runtime_t` 保存符合 JNI `JNICALL` signature 的 `ck_jni_create_java_vm_fn_t`，並在 module unload 前清空。避免 Linux JNI linker/rpath。
 - Completion queue 是 64-record bounded ring；ring 用 CRITICAL_SECTION 保護，producer backpressure 使用 CONDITION_VARIABLE；獨立 IOCP 以不同 completion key 發布 data/close packets。
-- 新增 standalone IPv4 Winsock listener、connection-owner 與 HTTP ingress adapter：listener/connection 負責 WSAStartup/WSACleanup、socket-associated IOCP、AcceptEx、tracked WSARecv、serialized WSASend、generation、close cancellation 與 destruction guards；`c/net/ck_iocp_http_input.[ch]` 將 retired RECEIVE result 複製到 bounded per-reader buffer 後立即 release result，body span 維持至 ack，pipeline tail 留待 next_request，並保留分段 chunked CR。這些仍是 standalone slices，未接到 production runtime/worker pool。
+- 新增 standalone IPv4 Winsock listener、connection-owner、HTTP ingress 與 egress adapters：listener/connection 負責 WSAStartup/WSACleanup、socket-associated IOCP、AcceptEx、tracked WSARecv、serialized WSASend、generation、close cancellation 與 destruction guards；`ck_iocp_http_input` copy-and-releases retired RECEIVE results into bounded per-reader storage；`ck_iocp_http_output` serializes a finished response and submits it through the connection owner's copied-send chain. Both adapters have loopback tests, but neither is wired to production runtime/worker dispatch.
 - Queue close packet 不會被計為 data record；wait API 只回報 data packet count。
 - JNI `dispatchAsync` descriptor 與 Java method 的三個 long + 兩個 ByteBuffer 參數一致。
-- HTTP parser、chunked framing、input/body FIFO、response transaction/header serialization 保留為 transport-independent components；另有 standalone `ck_iocp_http_input` adapter 把 connection-owned receive results 接入 `ck_http_input`，但 production listener/worker dispatch 與 response output path 尚未接通。
+- HTTP parser、chunked framing、input/body FIFO、response transaction/header serialization 保留為 transport-independent components；standalone `ck_iocp_http_input` 與 `ck_iocp_http_output` 分別有 receive-input 與 response-send loopback bridge tests。Production listener/worker dispatch、HTTP response status/close policy與 Servlet response facade 尚未接通。
 - HTTP parser security hardening 包含 field-value control/octet gate、exact-SP request-line parsing、ASCII URI-target validation、唯一 Host 與 IP-literal validation、嚴格 Content-Length/Transfer-Encoding list、CL+TE 拒絕、chunk-extension grammar、嚴格 chunk CRLF/trailer checks；input layer 保留 414/501 結果。Follow-up tests cover target form/method association, CONNECT port range, terminal chunked failure, `(NULL, 0)` body feeds, rejected-message reuse, and explicit HTTP/0.9 GET/HEAD request-line rejection (passed Windows UCRT64 runs 1059 and 1061).
 
 ## 4. Removed/retired Linux transport
@@ -49,6 +49,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - 新增 HTTP parser security regressions：NUL/CTL/bare CR/LF/DEL、Host 缺失/重複/格式、request-line SP/HTAB/backslash/%-escape、CL 空值/逗號/overflow、TE list/duplicate chunked/non-final chunked/CL+TE、414/501 propagation、chunk extension 與 data/trailer CRLF。Follow-up tests cover request-target form/method association, terminal chunked failure reuse, `(NULL, 0)` body feeds for both Content-Length and chunked framing, and rejection of next-request reuse after malformed chunked framing.
 - Winsock IOCP listener/connection loopback test：AcceptEx、accepted socket context/association、tracked WSARecv data、256 KiB WSASend transfer、graceful peer EOF、remote abortive peer reset、submit disposition (PENDING vs immediate success)、pending WSARecv cancellation、raw Win32 completion status and cancelled_by_close classification、operation/result busy guards、listener close with pending accept；same-connection receive+send completion and close retirement passed run 1061；peer reset/EOF/local cancellation passed run 1076；live-owner stale-generation rejection passed run 1166；two simultaneous connections with pending receives and peer resets passed run 1171；sequential receive-slot reuse passed run 1184；16 loopback iterations racing receive submit, send submit and two concurrent closes passed run 1189. The connection-owner tests do not establish exhaustive schedule coverage or production IOCP integration.
 - IOCP HTTP ingress bridge loopback：retired RECEIVE result copy-and-release、body span ack lifetime、Content-Length fragmentation、pipelined request retention、fragmented headers、chunked CRLF split carry、incomplete-request EOF；Windows UCRT64 run 1197 passed.
+- IOCP HTTP egress bridge loopback：finished response header/body serialization、owned WSASend submission、final SEND result consumption/release、Interlocked prepare/submit/complete states、caller-controlled close-after-send；Windows UCRT64 run 1204 passed. The test verifies exact small-response wire bytes; it does not force partial-send or backpressure conditions.
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
 - Java `NativeRequest` metadata layout/range validation and read-only buffer views。
 - JNI/JVM smoke：Windows JDK 21 dynamic JVM load、兩筆 async dispatch、IOCP software completion、orderly stop。
@@ -62,7 +63,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Standalone network connection owner validates completion key and connection generation, but request/owner/lifetime tokens are not yet integrated into network completions; production dispatch must validate cross-layer identities.
 - Protocol upgrade and TLS are not implemented; their state/identity rules are recorded as preconditions in cancellation/security documents.
 - IPv6/dual-stack listener policy; the current standalone AcceptEx slice is IPv4-only.
-- Standalone IOCP-to-HTTP-input adapter 已有 loopback tests，但 production listener/worker dispatch、HTTP response status/close mapping 與 output cursor/send integration 仍 pending。
+- Standalone IOCP HTTP ingress/egress adapters 已有 loopback tests，但 production listener/worker dispatch、HTTP response status mapping、response facade integration 與 close/drain policy 仍 pending。
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
 - PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；static PE import-closure 與 DllCharacteristics mitigation audits 在 run 1059/1061/1076/1077/1078 的 debug/release builds 均成功。
 - Fuzz/sanitizer、reproducible Windows benchmarks。
@@ -80,6 +81,8 @@ Windows UCRT64 run 1184（ID 52671063623，source/test commit afce6bc2297159dde3
 Windows UCRT64 run 1189（ID 52675728496，source/test commit e894d4f4cc593f661e4f52dbc74606c131168b85）完成所有 workflow steps：environment verification、Debug Build and test、Release build、Clean、JDK/checkout post-job cleanup 均成功。新增的 16 輪 loopback concurrency regression 在 Debug Build and test 中實際執行並通過。
 
 Windows UCRT64 run 1197（ID 52677104166，tested HEAD `04155aa275531e6f0f0b4c7479e5e7450e24a577`）完整成功：UCRT64 environment verification、Debug Build and test、Release build、Clean、JDK/checkout post-job cleanup 全部通過。Debug log 包含 PE mitigation flags `00000160`、PE import closure `roots=2`、`CKARTA_SMOKE_OK` 與 `CKARTA_BUILD_OK`；此 HEAD 含 standalone IOCP HTTP input adapter 及 loopback regression。
+
+Windows UCRT64 run 1204（ID `52678482812`，tested HEAD `0d87fdcd9d38b3b7471a74b796aff42fc23fe4d8`）完整成功：environment verification、Debug Build and test、Release build、Clean、JDK/checkout post-job cleanup 全部通過。該 HEAD 含 `ck_iocp_http_output`，其 loopback regression 驗證 response headers/body wire bytes、owned SEND completion result consumption/release 與 Interlocked state transitions。
 
 Pre-fix runs 1193/1194 的 Debug build 在 PE mitigation audit 遇到 `make Error 141`。已確認 `set -o pipefail` 下 awk 讀到 DllCharacteristics 後提前 exit，令上游 printf 收到 SIGPIPE；audit 現改為讀完 objdump output 再結束。修正後 exact HEAD run 1197 全部 steps 成功。
 
@@ -108,7 +111,7 @@ GitHub Actions run 1076 (ID `52661807794`) passed the peer-reset regression. Run
 ## 9. Next gates
 
 1. Continue expanding standalone connection-owner tests for additional repeated/multiple-operation and closesocket-vs-success schedules, with exact-once retirement under concurrency. The targeted 16-iteration concurrent receive/send-submit versus duplicate-close regression passed run 1189; it is not exhaustive schedule coverage. Live-owner stale-generation rejection and two simultaneous peer-reset connections are verified by runs 1166 and 1171.
-2. 將已測試的 standalone HTTP ingress adapter 接入 production listener/IOCP worker dispatch；另實作 response output cursor/send chain，並驗證 partial send、backpressure、status 與 close semantics。
+2. 將已測試的 standalone HTTP ingress/egress adapters 接入 production listener/IOCP worker dispatch 與 connection registry；驗證 production partial-send/backpressure、status/close mapping、response facade 與 request identity publication。
 3. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
 4. Carry the existing request identity tuple (`request_id`, `owner_token`, `lifetime_token`, `cycle_id`) through the production HTTP-to-Servlet async path, with explicit token issuance/reuse and owner pin/lifetime rules. The JNI smoke path already publishes and matches this tuple; it is not yet connected to a production network request/Servlet lifecycle registry.
 5. Implement the TLS listener/handshake/data path using the selected OpenSSL shared DLLs, default-on configuration, certificate/key loading, SNI/Host/client-certificate binding and TLS regression suite. The debug import probe verifies app-local DLL deployment; no production TLS engine is implemented.

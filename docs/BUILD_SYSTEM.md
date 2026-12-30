@@ -89,13 +89,15 @@ UCRT64 smoke executable 編譯：
 - `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle)
 - `c/net/ck_iocp_connection.c` (standalone tracked WSARecv/WSASend connection owner; not yet connected to main server flow)
 - `c/net/ck_iocp_http_input.c` (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
+- `c/net/ck_iocp_http_output.c` (standalone response serialization/final SEND result bridge; not yet called by production dispatch)
 - `c/http/ck_http_parser.c`
 - `c/http/ck_http_chunked.c`
 - `c/http/ck_http_input.c`
+- `c/output/ck_http_response.c`
 
 Java product source set 由 `java/` 編譯。
 
-**這仍不是 production network server。** Product source set compiles standalone IPv4 listener and connection-owner modules, while debug tests exercise the Winsock path through a separate loopback test. The main executable does not start the listener or create IOCP workers. Production dispatch, HTTP network I/O, JVM/process shutdown integration, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input。
+**這仍不是 production network server。** Product source set compiles standalone IPv4 listener, connection-owner, HTTP input and HTTP output adapters; debug tests exercise the Winsock path through a separate loopback test. The main executable does not start the listener or create IOCP workers. Production dispatch, HTTP request/response facade mapping, JVM/process shutdown integration, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input。
 
 ## 7. Debug native/Java test inventory
 
@@ -107,7 +109,7 @@ Native tests：
 - request lifecycle。
 - request error race、terminal race（Win32 threads）。
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
-- Winsock IOCP listener/connection loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；另測 Content-Length body 跨 receive、fragmented header、同一 receive 中的 pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF。
+- Winsock IOCP listener/connection plus HTTP ingress/egress loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；ingress 測 Content-Length body 跨 receive、fragmented header、pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF；egress 測 finished response header/body wire bytes、copied WSASend submission、final SEND result release、Interlocked state transition、duplicate submit rejection 與 close-after-send intent。Egress loopback 未強迫 partial-send/backpressure。
 - HTTP parser、chunked、input、request-body FIFO、response transaction/header serialization。
 
 Java tests：

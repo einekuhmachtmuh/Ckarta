@@ -172,3 +172,7 @@ Next gates：
 5. 整合 HTTP network pipeline、production IOCP workers、全域 network drain、TLS、Servlet routing/TCK 與 final deployment audit。
 
 The `iocp-worker` test target links `tests/net/ck_iocp_worker_test.c` with `c/net/ck_iocp_listener.c`, `c/net/ck_iocp_connection.c`, and `c/net/ck_iocp_worker.c`. The connection-owner translation unit is required because the test constructs, submits through, closes, and destroys `ck_net_connection_t` instances. The canonical source list is `scripts/build.sh`.
+
+## Latest request-state regression verification
+
+The `request-failing-state` regression passed on exact commit `fcbb48e7da6c88ddce76232e50a9d70cbbc2d943` in Windows UCRT64 Actions [run #1240 / ID 52732589191](https://github.com/einekuhmachtmuh/Ckarta). The Debug log contains `CKARTA_REQUEST_FAILING_PUBLICATION_OK`; Debug tests, Release build, Clean and post-job cleanup all passed. This verifies the controlled FAILING publication window on the Windows runner, not every possible scheduler interleaving.

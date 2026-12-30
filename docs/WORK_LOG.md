@@ -664,3 +664,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 
 - Read-back caught a missing standard I/O declaration for the test's success marker. Added the explicit stdio header before relying on Windows compiler output.
 - The earlier run for the pre-correction commit is not treated as verification; the corrected exact commit has its own workflow.
+
+## 2026-12-30 — Verify CK_REQUEST_FAILING publication regression (RT-6)
+
+- The corrected exact source/test commit `fcbb48e7da6c88ddce76232e50a9d70cbbc2d943` passed Windows UCRT64 GitHub Actions [run #1240 / ID 52732589191](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52732589191); `head_sha` matched and conclusion was `success`.
+- Debug log contains `CKARTA_REQUEST_FAILING_PUBLICATION_OK` once. Environment verification, Debug `make test`, Release build, Clean and every post-job cleanup step passed.
+- Earlier run #1239 for the first RT-6 commit failed during compilation because the regression test omitted `<stdio.h>` for `printf`. The declaration was added in the corrected commit; #1239 is recorded as a failed attempt, not as test evidence.
+- The passing regression pauses the real error publisher after the CAS to FAILING, verifies unreadable error state and losing terminal competitors, then checks the original error after FAILED publication. The hook remains test-build-only.
+- This CI does not prove exhaustive scheduler interleavings or production network/HTTP dispatch integration. No local MSYS2 UCRT64 run is claimed.

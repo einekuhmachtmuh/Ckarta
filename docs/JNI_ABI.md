@@ -136,7 +136,7 @@ Clarke、Potter、Noble 的 *Ownership Types for Flexible Alias Protection* 將 
 
 ## 15. Error record boundary
 
-`c/error/ck_error.[ch]` 已提供 process-local structured error record 與 layout/validation test。`ck_request_t` 目前已內含此 record；failure publication 使用 `RUNNING → FAILING` CAS，由唯一勝出者寫入 error，再以 release-store 發布 `FAILED`；讀者在 acquire-load 看到 `FAILED` 後才可取得 error record。它不是 Java Throwable ABI，也不是 runtime-loadable module ABI。
+`c/error/ck_error.[ch]` 已提供 process-local structured error record 與 layout/validation test。`ck_request_t` 目前已內含此 record；failure publication 使用 `RUNNING → FAILING` CAS，由唯一勝出者寫入 error，再以 release-store 發布 `FAILED`；讀者在 acquire-load 看到 `FAILED` 後才可取得 error record。`ck_request_error()` 回傳的指標是 borrowed view：request owner 必須在 writer 完成及 reader 使用期間維持 object lifetime；state atomic 不提供 memory pinning。`FAILING` 與其他非 FAILED 狀態一樣回傳 NULL。這個 transient window 有 test-only barrier regression；它不是 Java Throwable ABI，也不是 runtime-loadable module ABI。
 
 完整 state matrix 見 `docs/ERROR_STATE_MATRIX.md`；Ckarta 實際函式流程見 `docs/CKARTA_FUNCTION_FLOW.md`。
 

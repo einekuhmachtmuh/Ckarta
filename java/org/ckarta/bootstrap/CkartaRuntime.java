@@ -34,24 +34,17 @@ public final class CkartaRuntime
 	}
 
 	private static ThreadPoolExecutor executor;
-	private static long nativeQueueHandle;
 
 	private CkartaRuntime()
 	{
 	}
 
-	public static void start(long queueHandle)
+	public static void start()
 	{
-		if (queueHandle <= 0)
-		{
-			throw new IllegalArgumentException("invalid native completion queue");
-		}
-
 		synchronized (EXECUTOR_LOCK)
 		{
 			if (executor == null)
 			{
-				nativeQueueHandle = queueHandle;
 				executor = new ThreadPoolExecutor(
 						1,
 						1,
@@ -90,10 +83,6 @@ public final class CkartaRuntime
 			}
 		}
 
-		synchronized (EXECUTOR_LOCK)
-		{
-			nativeQueueHandle = 0;
-		}
 		System.out.println("CKARTA_JAVA_STOP");
 	}
 
@@ -101,14 +90,12 @@ public final class CkartaRuntime
 		long lifetimeToken, ByteBuffer metadata, ByteBuffer data)
 	{
 		ThreadPoolExecutor currentExecutor;
-		long queueHandle;
 		synchronized (EXECUTOR_LOCK)
 		{
 			currentExecutor = executor;
-			queueHandle = nativeQueueHandle;
 		}
 
-		if (currentExecutor == null || queueHandle <= 0)
+		if (currentExecutor == null)
 		{
 			throw new IllegalStateException("Ckarta runtime is not running");
 		}
@@ -173,8 +160,8 @@ public final class CkartaRuntime
 					requestHandle,
 					exception.getClass().getName(),
 					String.valueOf(exception.getMessage()));
-			int publishStatus = publishCompletion(queueHandle,
-					requestHandle, ownerToken, lifetimeToken, 1L, 0L, -2);
+			int publishStatus = publishCompletion(
+				requestHandle, ownerToken, lifetimeToken, 1L, 0L, -2);
 			if (publishStatus != 0 && publishStatus != 2)
 			{
 				throw new IllegalStateException(
@@ -183,7 +170,7 @@ public final class CkartaRuntime
 		}
 	}
 
-	private static native int publishCompletion(long queueHandle,
-		long requestHandle, long ownerToken, long lifetimeToken,
+	private static native int publishCompletion(long requestHandle,
+		long ownerToken, long lifetimeToken,
 		long cycleId, long result, int status);
 }

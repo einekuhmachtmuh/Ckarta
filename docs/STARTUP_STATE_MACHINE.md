@@ -50,7 +50,7 @@ Java container 失敗：停止 Java bootstrap → close completion admission →
 
 Network 失敗：close listeners → stop Java container → 等待／取消 JNI-attached work → close completion admission → DestroyJavaVM → native cleanup → EXIT。
 
-若 bootstrap-thread join 失敗，或 DestroyJavaVM 未成功，rollback 不得釋放任何可能仍被該 thread/JVM/callback 引用的 runtime、queue、lock、JVM module、class-path/configuration、request 或 borrowed buffer。這時只能記錄完整 OS/JNI error 並保留相關 storage 至 process termination；`ck_runtime_destroy()` 必須拒絕釋放仍有 live VM 或未確認 join 的 runtime。這是 fail-closed terminal path，不可假報 native cleanup 已完成。
+若 bootstrap-thread join 失敗，或 DestroyJavaVM 未成功，rollback 不得釋放任何可能仍被該 thread/JVM/callback 引用的 runtime、queue、lock、JVM module、class-path/configuration、request 或 borrowed buffer。這時只能記錄完整 OS/JNI error 並保留相關 storage 至 process termination；`ck_runtime_destroy()` 必須拒絕釋放仍有 live VM 或未確認 join 的 runtime。這是 fail-closed terminal path，不可假報 native cleanup 已完成。 被 pin 的 ck_runtime_t 不得再次呼叫 init 或由 caller 覆寫；init 只接受 zero-initialized、尚未使用的 runtime。
 
 rollback（回滾）操作必須可重入並具有 idempotent（冪等）語意；但 idempotency 不授權在 owner lifetime 未結束時重複 free。
 

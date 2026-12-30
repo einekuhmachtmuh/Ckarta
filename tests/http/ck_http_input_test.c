@@ -256,6 +256,31 @@ static void test_zero_length_body_feed_is_safe(void)
 	assert(ck_http_input_complete(&input));
 }
 
+static void test_failed_chunked_message_cannot_be_reused(void)
+{
+	static const char header[] =
+		"POST / HTTP/1.1\\r\\nHost: x\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n";
+	static const char malformed[] = "x\\r\\n";
+	static const char next_request[] = "GET /next HTTP/1.1\\r\\nHost: x\\r\\n\\r\\n";
+	ck_http_input_t input;
+	const unsigned char *body = NULL;
+	size_t body_length = 0;
+	size_t consumed = 0;
+
+	ck_http_input_init(&input);
+	assert(ck_http_input_feed(&input, header, sizeof(header) - 1,
+			&consumed, &body, &body_length) == CK_HTTP_INPUT_INCOMPLETE);
+	assert(ck_http_input_feed(&input, malformed, sizeof(malformed) - 1,
+			&consumed, &body, &body_length) == CK_HTTP_INPUT_BAD_REQUEST);
+	assert(input.chunked.state == CK_HTTP_CHUNKED_FAILED);
+
+	ck_http_input_next_request(&input);
+	assert(ck_http_input_feed(&input, next_request, sizeof(next_request) - 1,
+			&consumed, &body, &body_length) == CK_HTTP_INPUT_BAD_REQUEST);
+	assert(body == NULL && body_length == 0);
+	assert(input.chunked.state == CK_HTTP_CHUNKED_FAILED);
+}
+
 int main(void)
 {
 	test_content_length_body_and_pipeline();
@@ -263,6 +288,7 @@ int main(void)
 	test_chunked_body_and_pipeline();
 	test_zero_body_completes_at_header();
 	test_zero_length_body_feed_is_safe();
+	test_failed_chunked_message_cannot_be_reused();
 	test_parser_statuses_survive_input_layer();
 	return 0;
 }

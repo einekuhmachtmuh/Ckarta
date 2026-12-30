@@ -65,6 +65,10 @@ https://docs.oracle.com/javase/specs/jvms/se21/html/
 JNI Specification 21:
 https://docs.oracle.com/en/java/javase/21/docs/specs/jni/
 
+JNI design overview and functions (local/global reference lifetime, DeleteLocalRef, pending exceptions):
+https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html
+https://docs.oracle.com/en/java/javase/21/docs/specs/jni/functions.html
+
 ## 4. HTTP normative specifications
 
 ### RFC 9112 — HTTP/1.1
@@ -97,6 +101,8 @@ https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.pdf
 
 Javadocs:
 https://jakarta.ee/specifications/servlet/6.1/apidocs/
+
+Servlet 6.1 specification sections 12.1 and 13.8 (URL-pattern selection, security-constraint combination, uncovered HTTP methods and http-method-omission) are normative for the corresponding container behavior.
 
 ## 6. 固定 reference implementations
 
@@ -212,3 +218,53 @@ Research、benchmark 與 compatibility evidence 應記錄至少：
 `third_party/nginx` 與 `third_party/tomcat` 預設唯讀。若日後確實需要 patch upstream source，必須記錄原因、upstream revision、可重現 patch、license/copyright impact 與驗證測試。
 
 Ckarta 不因使用 submodule 而取得修改或重新授權第三方程式碼的額外權利；任何移植、複製或衍生程式碼都必須再次檢查適用 license 與 copyright notices。
+
+## 12. Security and platform evidence
+
+### JNI local-reference lifetime
+
+Oracle, *Java Native Interface Specification*, Java SE 21, Design Overview and JNI Functions:
+https://docs.oracle.com/en/java/javase/21/docs/specs/jni/design.html
+https://docs.oracle.com/en/java/javase/21/docs/specs/jni/functions.html
+
+Use these JDK-versioned specifications for local-reference validity, explicit DeleteLocalRef, local-reference pressure in long-running native calls, and pending exception handling. Android ART implementation limits are not assumed to apply to Windows HotSpot.
+
+### Servlet security-constraint semantics
+
+Jakarta Servlet Team, *Jakarta Servlet Specification*, Version 6.1, especially §§12.1, 13.8.1, 13.8.3 and 13.8.4:
+https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html
+
+This is the authority for URL-pattern selection, combining security constraints, HTTP method omissions and uncovered-method behavior. The deployment configuration semantics must not be inferred from a Tomcat/Jetty implementation bug or simplified in C/JNI.
+
+### Security advisories used as regression-test prompts
+
+Apache Tomcat Project, Tomcat 11 security advisories, CVE-2026-24880 (invalid chunk-extension request smuggling):
+https://tomcat.apache.org/security-11.html
+
+Apache Tomcat Project, Tomcat 9 security advisories, CVE-2026-24733 (HTTP/0.9 method restriction and security-constraint bypass):
+https://tomcat.apache.org/security-9.html
+
+Debian Security Tracker, CVE-2026-18661 (Jetty Servlet security-constraint URL-pattern merging):
+https://security-tracker.debian.org/tracker/CVE-2026-18661
+
+Apache Tomcat Project, Tomcat 10 security advisories, CVE-2025-66614 (SNI/Host virtual-host identity mismatch and client-certificate authentication):
+https://tomcat.apache.org/security-10.html
+
+These advisories identify classes of defects to test for. They are not evidence that Ckarta contains the same defects.
+
+### Windows PE hardening
+
+Microsoft, *PE Format*, Optional Header / DllCharacteristics:
+https://learn.microsoft.com/en-us/windows/win32/debug/pe-format
+
+GNU Binutils Project, *The GNU Linker (LD), Options Specific to PE Targets*:
+https://sourceware.org/binutils/docs/ld/Options.html
+
+Use PE DllCharacteristics and the PE-target linker options for Windows ASLR/high-entropy VA and NX compatibility. ELF terminology such as PIE and Full RELRO is not to be copied into the Windows PE contract.
+
+### Windows sanitizer toolchain limitation
+
+MSYS2 MINGW-packages, Issue #3163, *AddressSanitizer does not appear to be available for mingw-w64-x86_64-gcc*:
+https://github.com/msys2/MINGW-packages/issues/3163
+
+This is issue-tracker evidence, not a normative compiler guarantee. Treat MinGW GCC ASan/UBSan as unsupported unless a current exact UCRT64 toolchain build proves otherwise; Clang/LLVM sanitizer support must be verified in its own build profile.

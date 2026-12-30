@@ -96,7 +96,7 @@ JNI 呼叫返回不等於 request 完成。Servlet AsyncContext 可以讓請求�
 
 ## 11. Forbidden
 
-禁止：expose raw socket fd to Servlet application、expose C pool pointer、Java free native memory、C access private Java object internals、hidden global native state。
+禁止：expose raw socket fd to Servlet application、expose C pool pointer、Java free native memory、C access private Java object internals、undocumented hidden global native state。A process-singleton JNI callback binding is permitted only as an explicit C-owned runtime resource with a documented lock, bind/unbind point and shutdown lifetime; it is not a Java-visible handle or general shared state.
 
 ## 12. JNI crossing 策略
 
@@ -120,6 +120,8 @@ GetPrimitiveArrayCritical：只可作符合 JNI critical region 限制的短操�
 
 NewDirectByteBuffer／GetDirectBufferAddress：優先作大量 native bytes 視圖，但 ownership／lifetime 必須由 Ckarta 明確管理。
 
+Java-origin signed numeric arguments, DirectByteBuffer capacities, lengths and offsets must be validated before conversion or pointer arithmetic. Current request descriptor validation bounds metadata/body lengths to INT32_MAX before NewDirectByteBuffer receives jlong capacities. Local references created inside a loop must be deleted before the next iteration or bounded with PushLocalFrame/PopLocalFrame; native-method return cleanup is not a substitute for loop-scoped release.
+
 ## 14. 學術與 ownership 背景
 
 Clarke、Potter、Noble 的 *Ownership Types for Flexible Alias Protection* 將 ownership 與 alias visibility／representation containment 形式化；Ckarta 只借用其 ownership 設計思想，correctness 仍由 C lifecycle、JNI specification 與測試決定。
@@ -142,7 +144,7 @@ thread model 的 direct-attach 與 JNI bridge 差異見 docs/THREAD_MODEL.md。
 
 ## 17. Executor handoff slice
 
-目前 executable path 使用 runtime-owned bounded native completion queue：Java executor thread 完成 request 後透過 `RegisterNatives` 綁定的 `publishCompletion(long, long, long, long, long, int)` 直接發布 value-only record。Native callback 不保存 `JNIEnv*`、Java Throwable 或 Java object graph，只將固定整數欄位寫入 native queue。
+目前 executable path 使用 runtime-owned bounded native completion queue：Java executor thread 完成 request 後透過 `RegisterNatives` 綁定的 `publishCompletion(long requestId, long ownerToken, long lifetimeToken, long cycleId, long result, int status)` 發布 value-only record。Java 不接收 queue pointer 或其他 raw native address；callback 只接收經驗證的整數值，並由 C 端的 process-singleton runtime binding 解析 queue。Native callback 不保存 `JNIEnv*`、Java Throwable 或 Java object graph。
 
 Java executor 必須使用有界工作佇列；native completion queue 另有獨立有界容量與 close-aware producer backpressure。Java producer 在 queue 滿時可阻塞等待 native consumer 釋放容量，但 C event loop 本身不得因此阻塞。
 
@@ -154,7 +156,7 @@ Java executor 必須使用有界容量；飽和時不得 fallback 到 C event-lo
 
 ## 18. Windows completion notification
 
-The runtime-owned completion queue is a bounded software-completion queue. Its ring is protected by CRITICAL_SECTION; producer backpressure uses CONDITION_VARIABLE. Each successful publication posts one data packet with PostQueuedCompletionStatus to a dedicated IOCP. The single current consumer waits through GetQueuedCompletionStatusEx, then pops matching value-only records.
+The runtime-owned completion queue is a bounded software-completion queue. Its ring is protected by CRITICAL_SECTION; producer backpressure uses CONDITION_VARIABLE. Each successful publication posts one data packet with PostQueuedCompletionStatus to a dedicated IOCP. The single current consumer waits through GetQueuedCompletionStatusEx, then pops matching value-only records. Java receives no completion-queue address. A C-side SRWLOCK protects the singleton queue binding while native publishers enqueue. Shutdown closes the queue first to wake blocked publishers, then unbinds and frees it only after DestroyJavaVM succeeds. If JVM destruction fails, the closed queue and JVM module remain pinned and ck_runtime_destroy refuses to destroy the queue; this intentionally prefers a retained resource over a possible late-callback use-after-free.
 
 Data and close-control packets use separate completion keys. The wait API returns only the data-packet count; close-control is not a record. Closed/drained returns ERROR_OPERATION_ABORTED.
 

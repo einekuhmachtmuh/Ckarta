@@ -15,6 +15,8 @@ public final class CkartaRuntime
 {
 	private static final Object EXECUTOR_LOCK = new Object();
 	private static final int EXECUTOR_QUEUE_CAPACITY = 16;
+	static final int DISPATCH_ACCEPTED = 0;
+	static final int DISPATCH_REJECTED = 1;
 
 	private static boolean matchesAscii(ByteBuffer source, String expected)
 	{
@@ -130,7 +132,13 @@ public final class CkartaRuntime
 		return true;
 	}
 
-	public static void dispatchAsync(long requestHandle, long ownerToken,
+	/**
+	 * @return DISPATCH_ACCEPTED when the executor owns the task, or
+	 *         DISPATCH_REJECTED when the runtime is stopped or the bounded
+	 *         executor refuses the task. Rejection publishes no completion;
+	 *         the native submitter owns the request failure transition.
+	 */
+	public static int dispatchAsync(long requestHandle, long ownerToken,
 		long lifetimeToken, ByteBuffer metadata, ByteBuffer data)
 	{
 		ThreadPoolExecutor currentExecutor;
@@ -141,7 +149,10 @@ public final class CkartaRuntime
 
 		if (currentExecutor == null)
 		{
-			throw new IllegalStateException("Ckarta runtime is not running");
+			System.err.printf(
+					"CKARTA_JAVA_TASK_REJECTED request=%d reason=runtime-not-running%n",
+					requestHandle);
+			return DISPATCH_REJECTED;
 		}
 
 		try
@@ -204,14 +215,9 @@ public final class CkartaRuntime
 					requestHandle,
 					exception.getClass().getName(),
 					String.valueOf(exception.getMessage()));
-			int publishStatus = publishCompletion(
-				requestHandle, ownerToken, lifetimeToken, 1L, 0L, -2);
-			if (publishStatus != 0 && publishStatus != 2)
-			{
-				throw new IllegalStateException(
-						"native rejection publication failed: " + publishStatus);
-			}
+			return DISPATCH_REJECTED;
 		}
+		return DISPATCH_ACCEPTED;
 	}
 
 	private static native int publishCompletion(long requestHandle,

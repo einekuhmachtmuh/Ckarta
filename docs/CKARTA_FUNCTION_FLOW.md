@@ -10,16 +10,15 @@ C main
 → load %JAVA_HOME%\bin\server\jvm.dll
 → JNI_CreateJavaVM
 → RegisterNatives(publishCompletion)
-→ Java CkartaRuntime.start(queueHandle)
+→ Java CkartaRuntime.start()
 → native worker attaches to JVM
-→ dispatchAsync(request, metadata ByteBuffer, body ByteBuffer)
-→ Java bounded executor
-→ native publishCompletion(value-only record)
-→ bounded CRITICAL_SECTION-protected ring
-→ PostQueuedCompletionStatus(data key)
-→ GetQueuedCompletionStatusEx
-→ pop/route completion record
-→ native request terminal publication
+→ dispatchAsync(request, metadata ByteBuffer, body ByteBuffer) returns ACCEPTED/REJECTED
+   ├─ ACCEPTED: Java bounded executor → native publishCompletion(value-only record)
+   │            → bounded CRITICAL_SECTION-protected ring
+   │            → PostQueuedCompletionStatus(data key)
+   │            → GetQueuedCompletionStatusEx → pop/route completion record
+   │            → native request terminal publication
+   └─ REJECTED: native request failure (RESOURCE/503); no completion publication
 → Java stop
 → close completion queue
 → DestroyJavaVM

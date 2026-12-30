@@ -600,3 +600,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Debug log contains `CKARTA_SERVLET_ASYNC_API_OK`, `CKARTA_SERVLET_REQUEST_ASYNC_OK`, `CKARTA_NATIVE_REQUEST_OK`, `CKARTA_RUNTIME_LIFECYCLE_OK`, and `CKARTA_SMOKE_OK`; debug/release PE mitigation flags and import-closure audits passed, as did the OpenSSL app-local load probe.
 - This exact-commit run validates the RT-5 source change through the repository's current test/build workflow. It does not establish production HTTP dispatch/Servlet integration, production network/global completion drain, Servlet TCK compatibility, fuzz/sanitizer coverage, or clean-machine deployment.
 - The local `make test` output supplied in the chat has no exact HEAD and is not treated as evidence for this commit. Local MSYS2 UCRT64 verification after syncing the commit remains user-side work.
+
+## 2026-12-30 — Remove synchronous JNI-submitter completion publication on executor rejection (RT-2 partial)
+
+- Changed internal Java `dispatchAsync` from `void` to an integer result: 0 means the bounded executor accepted the task; 1 means the runtime is stopped or the executor rejected the task.
+- Removed the rejection-path `publishCompletion` call. A rejected task has no Java executor owner and cannot publish an asynchronous completion. This keeps bounded-queue producer backpressure on accepted executor workers rather than the JNI submission caller.
+- Updated JNI method lookup/invocation to consume the integer result. Native dispatch maps rejection to RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 and completes the request through `ck_request_fail`; JNI exceptions and unknown results retain the JNI failure path.
+- Added a deterministic Java test that blocks the only executor worker, fills the bounded queue, then verifies `dispatchAsync` returns the rejection code without invoking an unregistered native publisher.
+- Updated `JNI_ABI.md`, `CKARTA_FUNCTION_FLOW.md`, `ERROR_STATE_MATRIX.md`, `SECURITY_BASELINE.md`, and `WORK_STATE.md`.
+- The separate `ck_call_start` failure cleanup ordering remains open; this is a partial RT-2 correction only.
+- Verification before commit: transformation assertions and source/test read-back. Exact-commit Windows UCRT64 workflow remains pending; no local UCRT64 execution is claimed.

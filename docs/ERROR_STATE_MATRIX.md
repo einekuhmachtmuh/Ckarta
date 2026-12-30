@@ -16,7 +16,7 @@
 |---|---|---|---|---|---|---|
 | PENDING | begin accepted | request owner | RUNNING | NONE | none | owner retains request |
 | PENDING | cancel wins | request owner | CANCELLING | CANCELLATION | no response / close as phase permits | suppress future terminal overwrite |
-| PENDING | dispatch rejected | request owner / admission boundary | FAILED | RESOURCE | 503 or local rejection | no Java task was started |
+| RUNNING | bounded executor rejects dispatch | native dispatch owner | FAILING → FAILED | RESOURCE | 503 | request owner publishes failure; no Java task/completion publisher was started |
 | RUNNING | Java completes normally | request owner via completion | COMPLETED | NONE | application response | release after response ownership ends |
 | RUNNING | Java application throws | Java/container then request owner | FAILING → FAILED | APPLICATION | 500 or Servlet-defined error dispatch | only the failure winner writes error record before publishing FAILED |
 | RUNNING | JNI operation fails | JNI/native owner | FAILING → FAILED | JNI | 500 / close depending on phase | pending exception must be handled before further unsafe JNI use |
@@ -108,6 +108,7 @@ The detailed diagnostic context remains in the owning layer and is correlated wi
 8. client-disclosure sanitization.
 9. retry suppression for non-idempotent operations.
 10. serialization/layout test for the process-local error record.
+11. saturated Java executor rejection returns to native request ownership without completion publication or submitter blocking.
 
 ## 8. Implementation decision
 

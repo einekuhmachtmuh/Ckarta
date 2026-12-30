@@ -68,6 +68,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Standalone IOCP HTTP ingress/egress adapters 已有 loopback tests，但 production listener/worker dispatch、HTTP response status mapping、response facade integration 與 close/drain policy 仍 pending。
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
 - PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；current static PE audit scope is the Ckarta executable closure plus debug-only direct OpenSSL probe resolution, with no JDK JVM or OpenSSL internal closure traversal. DllCharacteristics mitigation checks remain enabled.
+- JNI `ck_call_start` startup-failure exception path still unbinds the completion publisher binding before the bootstrap owner closes the queue; this RT-2 teardown-order subfinding remains open.
 - Fuzz/sanitizer、reproducible Windows benchmarks。
 
 ## 7. Verification status
@@ -253,3 +254,11 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - The historical RT-5 finding is addressed for this JNI smoke runtime only. Production network-runtime publication remains outside this implementation slice.
 - **Verification:** exact source commit `443ac5d1d10e2fd6067a2920d3cea3f00ae9803a` passed Windows UCRT64 Actions [run #1232 / ID 52723491314](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52723491314). Environment verification, Debug `make test`, Release build, Clean, and all post-job cleanup completed successfully. Debug log contains Servlet async API/request, native request, runtime lifecycle and smoke success markers; debug/release PE mitigation and import-closure audits passed, as did the OpenSSL app-local load probe. This validates the existing smoke and standalone IPv4 IOCP loopback test scope only; production HTTP dispatch/Servlet integration remains pending.
 - **User-side verification:** the `make test` output supplied at session start is recorded as user-reported evidence but has no exact tested HEAD. No local UCRT64 execution of commit `443ac5d` is claimed; rerun `make test` after syncing this commit.
+
+## 23. JNI executor rejection backpressure — RT-2 (partial)
+
+- `CkartaRuntime.dispatchAsync` now returns an internal status: accepted (0) or rejected (1). A stopped/saturated executor returns rejection without calling `publishCompletion` on the JNI submission caller.
+- The JNI bridge consumes the integer result. The native dispatch worker converts rejection into `CK_ERROR_CATEGORY_RESOURCE` / `CK_ERROR_CODE_RESOURCE_EXHAUSTED` / HTTP 503 and publishes the error through the native request state transition. Only accepted Java tasks publish asynchronous completion records.
+- Added deterministic Java regression coverage: hold the only executor worker, fill every queue slot, then dispatch and assert immediate rejection without a native publisher link.
+- The separate `ck_call_start` failure branch still unbinds the completion queue before the bootstrap path closes it; this remains an open teardown-order review item. This change does not close all of historical RT-2.
+- Exact-commit Windows UCRT64 CI and post-change source/test read-back: PENDING. No local UCRT64 execution is claimed for this change.

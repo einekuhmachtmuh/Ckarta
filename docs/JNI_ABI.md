@@ -152,9 +152,9 @@ thread model 的 direct-attach 與 JNI bridge 差異見 docs/THREAD_MODEL.md。
 
 目前 executable path 使用 runtime-owned bounded native completion queue：Java executor thread 完成 request 後透過 `RegisterNatives` 綁定的 `publishCompletion(long requestId, long ownerToken, long lifetimeToken, long cycleId, long result, int status)` 發布 value-only record。Java 不接收 queue pointer 或其他 raw native address；callback 只接收經驗證的整數值，並由 C 端的 process-singleton runtime binding 解析 queue。Native callback 不保存 `JNIEnv*`、Java Throwable 或 Java object graph。
 
-Java executor 必須使用有界工作佇列；native completion queue 另有獨立有界容量與 close-aware producer backpressure。Java producer 在 queue 滿時可阻塞等待 native consumer 釋放容量，但 C event loop 本身不得因此阻塞。
+Java executor 必須使用有界工作佇列；native completion queue 另有獨立有界容量與 close-aware producer backpressure。只有已被 executor 接受的 task，其 executor worker 才可呼叫 `publishCompletion` 並在 queue 滿時等待 native consumer 釋放容量。若 executor 已停止或飽和而拒絕 submission，`dispatchAsync` 必須回傳 `DISPATCH_REJECTED`，不得在 JNI submission caller 同步呼叫 completion publisher；該 caller 由 native worker 將 request 轉成 RESOURCE/503。C event loop 本身不得因 queue backpressure 阻塞。
 
-目前 executable slice 使用 Java ThreadPoolExecutor 的有界工作佇列。C worker 僅負責 submission 後 detach；Java executor thread 建立 NativeRequest 並執行 smoke workload；完成後由 JNI publisher 將 value-only completion record 寫入 native bounded completion queue。
+目前 executable slice 使用 Java ThreadPoolExecutor 的有界工作佇列。JNI `dispatchAsync` 內部回傳值為 0（task 已被 executor 接受）或 1（executor 停止／飽和而拒絕，且沒有 completion record）；未知結果與 pending JNI exception 由 native bridge 視為 bridge failure。C worker 將 rejection 以 `CK_ERROR_CATEGORY_RESOURCE`、`CK_ERROR_CODE_RESOURCE_EXHAUSTED`、HTTP 503 寫入 request error record。只有被接受的 task 由 Java executor thread 建立 NativeRequest 並執行 smoke workload，完成後才由 JNI publisher 將 value-only completion record 寫入 native bounded completion queue。
 
 Java executor 必須使用有界容量；飽和時不得 fallback 到 C event-loop thread 執行 Servlet application。
 

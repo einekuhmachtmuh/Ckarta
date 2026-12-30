@@ -42,6 +42,12 @@ enum ck_runtime_wait_site
 	CK_RUNTIME_WAIT_SITE_SHUTDOWN = 3
 };
 
+enum ck_runtime_dispatch_status
+{
+	CK_RUNTIME_DISPATCH_ACCEPTED = 0,
+	CK_RUNTIME_DISPATCH_REJECTED = 1
+};
+
 #ifdef CKARTA_TEST_BUILD
 static volatile LONG ck_runtime_test_wait_failure_site;
 static DWORD ck_runtime_test_wait_failure_error;
@@ -620,6 +626,7 @@ static int ck_call_dispatch_async(JNIEnv *env,
 	jmethodID method;
 	jobject metadata_buffer = NULL;
 	jobject body_buffer = NULL;
+	jint dispatch_status;
 
 	runtime_class = (*env)->FindClass(env, "org/ckarta/bootstrap/CkartaRuntime");
 	if (ck_check_java_exception(env, "FindClass(dispatchAsync)") != 0
@@ -629,7 +636,7 @@ static int ck_call_dispatch_async(JNIEnv *env,
 	}
 
 	method = (*env)->GetStaticMethodID(env, runtime_class, "dispatchAsync",
-			"(JJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)V");
+			"(JJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I");
 	if (ck_check_java_exception(env, "GetStaticMethodID(dispatchAsync)") != 0
 			|| method == NULL)
 	{
@@ -666,13 +673,13 @@ static int ck_call_dispatch_async(JNIEnv *env,
 		}
 	}
 
-	(*env)->CallStaticVoidMethod(env, runtime_class, method,
+	dispatch_status = (*env)->CallStaticIntMethod(env, runtime_class, method,
 			(jlong)descriptor->request_id,
 			(jlong)descriptor->owner_token,
 			(jlong)descriptor->lifetime_token,
 			metadata_buffer,
 			body_buffer);
-	if (ck_check_java_exception(env, "CallStaticVoidMethod(dispatchAsync)") != 0)
+	if (ck_check_java_exception(env, "CallStaticIntMethod(dispatchAsync)") != 0)
 	{
 		if (body_buffer != NULL)
 		{
@@ -695,7 +702,12 @@ static int ck_call_dispatch_async(JNIEnv *env,
 		(*env)->DeleteLocalRef(env, metadata_buffer);
 	}
 	(*env)->DeleteLocalRef(env, runtime_class);
-	return 0;
+	if (dispatch_status == CK_RUNTIME_DISPATCH_ACCEPTED)
+	{
+		return 0;
+	}
+	return dispatch_status == CK_RUNTIME_DISPATCH_REJECTED
+			? CK_RUNTIME_DISPATCH_REJECTED : -1;
 }
 
 static void ck_runtime_dispatch_worker_leave(ck_runtime_t *runtime)
@@ -736,19 +748,30 @@ static unsigned __stdcall ck_worker_main(void *argument)
 	worker->result = 0;
 	for (i = 0; i < worker->request_count; i++)
 	{
+		int dispatch_status;
+
 		if (ck_request_begin(&worker->requests[i]) != 0)
 		{
 			worker->result = -1;
 			continue;
 		}
 
-		if (ck_call_dispatch_async(env,
-				&worker->requests[i].descriptor) != 0)
+		dispatch_status = ck_call_dispatch_async(env,
+				&worker->requests[i].descriptor);
+		if (dispatch_status != CK_RUNTIME_DISPATCH_ACCEPTED)
 		{
 			ck_error_t error;
+			ck_error_category_t category =
+				dispatch_status == CK_RUNTIME_DISPATCH_REJECTED
+						? CK_ERROR_CATEGORY_RESOURCE : CK_ERROR_CATEGORY_JNI;
+			ck_error_code_t code =
+				dispatch_status == CK_RUNTIME_DISPATCH_REJECTED
+						? CK_ERROR_CODE_RESOURCE_EXHAUSTED : CK_ERROR_CODE_JNI_FAILURE;
+			int http_status =
+				dispatch_status == CK_RUNTIME_DISPATCH_REJECTED ? 503 : 500;
+
 			ck_error_init(&error);
-			if (ck_error_set(&error, CK_ERROR_CATEGORY_JNI,
-					CK_ERROR_CODE_JNI_FAILURE, 500,
+			if (ck_error_set(&error, category, code, http_status,
 					CK_ERROR_FLAG_CLIENT_VISIBLE, 1,
 					worker->requests[i].descriptor.request_id) != 0
 					|| ck_request_fail(&worker->requests[i], &error) != 0)

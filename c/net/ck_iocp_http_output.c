@@ -9,7 +9,7 @@ void ck_net_http_output_init(ck_net_http_output_t *output)
 		return;
 	}
 	memset(output, 0, sizeof(*output));
-	output->state = CK_NET_HTTP_OUTPUT_IDLE;
+	InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_IDLE);
 }
 
 int ck_net_http_output_prepare(ck_net_http_output_t *output,
@@ -19,7 +19,8 @@ int ck_net_http_output_prepare(ck_net_http_output_t *output,
 	size_t body_length;
 
 	if (output == NULL || response == NULL
-			|| output->state != CK_NET_HTTP_OUTPUT_IDLE
+			|| InterlockedCompareExchange(&output->state, 0, 0)
+					!= CK_NET_HTTP_OUTPUT_IDLE
 			|| ck_http_response_state(response) != CK_HTTP_RESPONSE_FINISHED)
 	{
 		return -ERROR_INVALID_PARAMETER;
@@ -27,8 +28,8 @@ int ck_net_http_output_prepare(ck_net_http_output_t *output,
 	if (ck_http_response_serialize_headers(response, output->buffer,
 			CK_HTTP_RESPONSE_HEADER_BUFFER_BYTES, &header_length) != 0)
 	{
-		output->error = ERROR_INVALID_DATA;
-		output->state = CK_NET_HTTP_OUTPUT_FAILED;
+		InterlockedExchange(&output->error, ERROR_INVALID_DATA);
+		InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_FAILED);
 		return -ERROR_INVALID_DATA;
 	}
 
@@ -37,8 +38,8 @@ int ck_net_http_output_prepare(ck_net_http_output_t *output,
 			|| body_length > sizeof(output->buffer) - header_length
 			|| header_length + body_length > CK_NET_MAX_SEND_SIZE)
 	{
-		output->error = ERROR_BUFFER_OVERFLOW;
-		output->state = CK_NET_HTTP_OUTPUT_FAILED;
+		InterlockedExchange(&output->error, ERROR_BUFFER_OVERFLOW);
+		InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_FAILED);
 		return -ERROR_BUFFER_OVERFLOW;
 	}
 	if (body_length != 0)
@@ -47,8 +48,9 @@ int ck_net_http_output_prepare(ck_net_http_output_t *output,
 				ck_http_response_body(response), body_length);
 	}
 	output->buffer_length = header_length + body_length;
-	output->close_after_send = response->connection_close;
-	output->state = CK_NET_HTTP_OUTPUT_PREPARED;
+	InterlockedExchange(&output->close_after_send,
+			response->connection_close);
+	InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_PREPARED);
 	return 0;
 }
 
@@ -57,9 +59,10 @@ int ck_net_http_output_submit(ck_net_http_output_t *output,
 {
 	int result;
 
-	if (output == NULL || connection == NULL
-			|| output->state != CK_NET_HTTP_OUTPUT_PREPARED
-			|| output->buffer_length == 0)
+	if (output == NULL || connection == NULL || output->buffer_length == 0
+			|| InterlockedCompareExchange(&output->state,
+				CK_NET_HTTP_OUTPUT_SUBMITTED,
+				CK_NET_HTTP_OUTPUT_PREPARED) != CK_NET_HTTP_OUTPUT_PREPARED)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
@@ -67,40 +70,40 @@ int ck_net_http_output_submit(ck_net_http_output_t *output,
 			output->buffer_length);
 	if (result < 0)
 	{
-		output->error = (DWORD)(-result);
-		output->state = CK_NET_HTTP_OUTPUT_FAILED;
-		return result;
+		InterlockedExchange(&output->error, (LONG)(-result));
+		InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_FAILED);
 	}
-	output->state = CK_NET_HTTP_OUTPUT_SUBMITTED;
 	return result;
 }
 
 int ck_net_http_output_accept_result(ck_net_http_output_t *output,
 	ck_net_io_result_t *result)
 {
-	if (output == NULL || result == NULL
-			|| output->state != CK_NET_HTTP_OUTPUT_SUBMITTED
-			|| result->operation == NULL
-			|| result->kind != CK_NET_OPERATION_SEND)
+	if (output == NULL || result == NULL || result->operation == NULL
+			|| result->kind != CK_NET_OPERATION_SEND
+			|| InterlockedCompareExchange(&output->state,
+				CK_NET_HTTP_OUTPUT_COMPLETING,
+				CK_NET_HTTP_OUTPUT_SUBMITTED) != CK_NET_HTTP_OUTPUT_SUBMITTED)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
 
-	output->partial_completions = result->partial_completions;
+	InterlockedExchange(&output->partial_completions,
+			(LONG)result->partial_completions);
 	if (result->error != ERROR_SUCCESS)
 	{
-		output->error = result->error;
-		output->state = CK_NET_HTTP_OUTPUT_FAILED;
+		InterlockedExchange(&output->error, (LONG)result->error);
+		InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_FAILED);
 	}
 	else if (result->bytes_transferred != output->buffer_length)
 	{
-		output->error = ERROR_INVALID_DATA;
-		output->state = CK_NET_HTTP_OUTPUT_FAILED;
+		InterlockedExchange(&output->error, ERROR_INVALID_DATA);
+		InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_FAILED);
 	}
 	else
 	{
-		output->error = ERROR_SUCCESS;
-		output->state = CK_NET_HTTP_OUTPUT_SENT;
+		InterlockedExchange(&output->error, ERROR_SUCCESS);
+		InterlockedExchange(&output->state, CK_NET_HTTP_OUTPUT_SENT);
 	}
 	ck_net_io_result_release(result);
 	return 0;
@@ -109,23 +112,29 @@ int ck_net_http_output_accept_result(ck_net_http_output_t *output,
 ck_net_http_output_state_t ck_net_http_output_state(
 	const ck_net_http_output_t *output)
 {
-	return output == NULL ? CK_NET_HTTP_OUTPUT_FAILED : output->state;
+	return output == NULL ? CK_NET_HTTP_OUTPUT_FAILED
+			: (ck_net_http_output_state_t)InterlockedCompareExchange(
+					(volatile LONG *)&output->state, 0, 0);
 }
 
 DWORD ck_net_http_output_error(const ck_net_http_output_t *output)
 {
-	return output == NULL ? ERROR_INVALID_PARAMETER : output->error;
+	return output == NULL ? ERROR_INVALID_PARAMETER
+			: (DWORD)InterlockedCompareExchange(
+					(volatile LONG *)&output->error, 0, 0);
 }
 
 DWORD ck_net_http_output_partial_completions(
 	const ck_net_http_output_t *output)
 {
-	return output == NULL ? 0 : output->partial_completions;
+	return output == NULL ? 0 : (DWORD)InterlockedCompareExchange(
+				(volatile LONG *)&output->partial_completions, 0, 0);
 }
 
 int ck_net_http_output_close_after_send(const ck_net_http_output_t *output)
 {
-	return output == NULL ? 0 : output->close_after_send;
+	return output == NULL ? 0 : (int)InterlockedCompareExchange(
+				(volatile LONG *)&output->close_after_send, 0, 0);
 }
 
 const unsigned char *ck_net_http_output_bytes(

@@ -19,10 +19,6 @@ The remaining C request object (`ck_request_t`) is a process-local request descr
 
 SOCKET is not a generic HANDLE or POSIX fd. Use Winsock APIs and WSAGetLastError for socket failures; use closesocket for socket close.
 
-## Future registry identity
-
-If a bounded registry is reintroduced, handles must be opaque generation-protected values. Completion handlers must validate connection generation and request/owner/lifetime tokens before publishing state. Registry identity validation does not replace operation refcounting or OVERLAPPED/buffer lifetime.
-
 ## Bounded connection registry
 
 `ck_net_connection_registry_t` is a fixed-capacity lookup and lease owner, separate from the socket connection owner. Publication accepts only an initialized `ck_net_connection_t` bound to the registry's runtime and participates in runtime admission. Each handle contains a slot index and a process-wide monotonic 64-bit generation; the counter is never reset when a registry is destroyed. A stale handle therefore cannot resolve to a later connection that reuses the same slot. Generation exhaustion fails closed before signed wrap.

@@ -186,7 +186,7 @@ All source/test/build changes in the peer-reset, runtime-storage-lifetime and fa
 - Added concurrency-security rules to `docs/rules/RUNTIME_ENGINEERING.md` and `docs/THREAD_MODEL.md`, with evidence and exact URLs in `docs/REFERENCE_SOURCES.md` and a security cross-reference in this file.
 - Reviewed Apache httpd CVE-2019-0217 (threaded `mod_auth_digest` identity race), Tomcat CVE-2024-50379/56337 (same-resource concurrent access and incomplete mitigation), and Tomcat CVE-2024-52317 (HTTP/2 request/response recycling mix-up). The repository's Tomcat 11.0.25 reference is newer than affected releases; Ckarta does not yet implement HTTP/2. No Ckarta exposure is inferred.
 - Supporting peer-reviewed studies: Lu et al. (ASPLOS 2008), Qiu et al. (MSR 2022), and Llorente-Vazquez et al. (IEEE Access 2023). Their findings are not generalized beyond their study scopes.
-- Production listener/HTTP/Servlet integration, connection registry, global network drain, and process/JVM shutdown ordering remain pending.
+- Production listener/worker/HTTP/Servlet integration, global network completion drain, and process/JVM shutdown ordering remain pending; the bounded connection registry exists but is not wired into production dispatch.
 
 ## 15. IOCP worker link correction verification
 

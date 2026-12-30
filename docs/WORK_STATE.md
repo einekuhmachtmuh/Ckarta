@@ -29,7 +29,7 @@
 - Queue close packet 不會被計為 data record；wait API 只回報 data packet count。
 - JNI `dispatchAsync` descriptor 與 Java method 的三個 long + 兩個 ByteBuffer 參數一致。
 - HTTP parser、chunked framing、input/body FIFO、response transaction/header serialization 保留為 transport-independent components。HTTP/0.9 無版本 request line 明確不支援，已加 GET/HEAD 拒絕 regression。
-- HTTP parser security hardening 包含 field-value control/octet gate、exact-SP request-line parsing、ASCII URI-target validation、唯一 Host 與 IP-literal validation、嚴格 Content-Length/Transfer-Encoding list、CL+TE 拒絕、chunk-extension grammar、嚴格 chunk CRLF/trailer checks；input layer 保留 414/501 結果。Follow-up tests cover target form/method association, CONNECT port range, terminal chunked failure, `(NULL, 0)` body feeds, rejected-message reuse, and explicit HTTP/0.9 GET/HEAD request-line rejection (latest follow-up tests pending CI).
+- HTTP parser security hardening 包含 field-value control/octet gate、exact-SP request-line parsing、ASCII URI-target validation、唯一 Host 與 IP-literal validation、嚴格 Content-Length/Transfer-Encoding list、CL+TE 拒絕、chunk-extension grammar、嚴格 chunk CRLF/trailer checks；input layer 保留 414/501 結果。Follow-up tests cover target form/method association, CONNECT port range, terminal chunked failure, `(NULL, 0)` body feeds, rejected-message reuse, and explicit HTTP/0.9 GET/HEAD request-line rejection (passed Windows UCRT64 runs 1059 and 1061).
 
 ## 4. Removed/retired Linux transport
 
@@ -87,7 +87,7 @@ GitHub Actions run 1059（ID `52657364472`，commit `1a1360875d18ffc39f495518e4f
 
 ## 9. Next gates
 
-1. Expand standalone owner coverage for close-vs-success races across more schedules, peer reset, multiple pending operations, stale-generation rejection, multi-connection peer disconnect, and exact-once retirement under concurrency; one same-connection receive/send simultaneous-cancellation case now has a regression test.
+1. Expand standalone owner coverage for close-vs-success races across more schedules, repeated/multiple pending operations, stale-generation rejection, multi-connection peer disconnect, and exact-once retirement under concurrency; one same-connection receive/send simultaneous-cancellation case and one abortive peer-reset case now have passing regressions.
 2. Integrate completed receive spans with the existing HTTP parser/input state and response output cursor; add framing/pipelining/backpressure transport tests.
 3. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
 4. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.

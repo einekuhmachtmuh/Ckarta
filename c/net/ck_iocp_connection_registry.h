@@ -61,6 +61,11 @@ int ck_net_connection_registry_acquire(
 		ck_net_connection_registry_t *registry,
 		const ck_net_connection_handle_t *handle,
 		ck_net_connection_lease_t *lease);
+/* Caller must already hold a submission reservation for registry->runtime. */
+int ck_net_connection_registry_acquire_admitted(
+		ck_net_connection_registry_t *registry,
+		const ck_net_connection_handle_t *handle,
+		ck_net_connection_lease_t *lease);
 int ck_net_connection_registry_release(ck_net_connection_lease_t *lease);
 
 /*

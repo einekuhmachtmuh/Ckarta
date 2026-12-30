@@ -89,7 +89,7 @@ Nginx 有 connection_pool_size、client_body_buffer_size、client_body_temp_path
 
 Ckarta 應優先讓「硬上限」可驗證，而不是提供大量微調參數。
 
-## 6. P1：TLS
+## 6. TLS core configuration
 
 候選：
 

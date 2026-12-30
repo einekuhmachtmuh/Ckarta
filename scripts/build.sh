@@ -116,6 +116,42 @@ COMMON_FLAGS=(
 )
 LINK_FLAGS=(-static-libgcc -Wl,--dynamicbase -Wl,--high-entropy-va -Wl,--nxcompat -lmswsock -lws2_32)
 
+# OpenSSL is a shared-DLL runtime dependency. Keep its import closure app-local
+# rather than allowing the executable to depend on the developer's UCRT64 PATH.
+stage_openssl_runtime() {
+  local image="$1"
+  local require_tls="${2:-0}"
+  local imports
+  local has_crypto=0
+  local has_ssl=0
+  local dll source destination
+
+  imports="$("$OBJDUMP" -p "$image" 2>&1)" ||
+    fail "objdump failed while checking OpenSSL imports in $image"
+  grep -Eiq 'DLL Name:[[:space:]]*libcrypto-4-x64\\.dll' <<<"$imports" && has_crypto=1
+  grep -Eiq 'DLL Name:[[:space:]]*libssl-4-x64\\.dll' <<<"$imports" && has_ssl=1
+
+  if [[ "$require_tls" == "1" && ( "$has_crypto" != "1" || "$has_ssl" != "1" ) ]]; then
+    fail "TLS sources were selected but both OpenSSL shared-DLL imports were not found in $image"
+  fi
+  if [[ "$has_crypto" != "$has_ssl" ]]; then
+    fail "incomplete OpenSSL PE imports in $image; libcrypto and libssl must be deployed together"
+  fi
+  [[ "$has_crypto" == "1" ]] || return 0
+
+  for dll in libcrypto-4-x64.dll libssl-4-x64.dll; do
+    source="$MINGW_PREFIX/bin/$dll"
+    destination="$(dirname "$image")/$dll"
+    [[ -f "$source" ]] || fail "required OpenSSL runtime DLL is missing: $source"
+    cp -f -- "$source" "$destination" ||
+      fail "could not stage OpenSSL runtime DLL: $destination"
+    cmp -s -- "$source" "$destination" ||
+      fail "staged OpenSSL runtime DLL differs from UCRT64 package: $dll"
+    printf 'CKARTA_OPENSSL_DLL_STAGED image=%s dll=%s source=%s\n' \
+      "$image" "$dll" "$source"
+  done
+}
+
 PRODUCT_SOURCES=(
   c/core/main.c
   c/config/ck_config.c
@@ -128,9 +164,21 @@ PRODUCT_SOURCES=(
   c/http/ck_http_parser.c
   c/http/ck_http_chunked.c
 )
+PRODUCT_HAS_TLS=0
+for source in "${PRODUCT_SOURCES[@]}"; do
+  case "$source" in
+    c/tls/*.c) PRODUCT_HAS_TLS=1 ;;
+  esac
+done
+PRODUCT_LINK_FLAGS=("${LINK_FLAGS[@]}")
+if [[ "$PRODUCT_HAS_TLS" == "1" ]]; then
+  PRODUCT_LINK_FLAGS+=(-Wl,-Bdynamic -lssl -lcrypto)
+fi
+
 PRODUCT_EXE="$BIN_DIR/ckarta.exe"
 "$GCC" "${COMMON_FLAGS[@]}" "${PRODUCT_SOURCES[@]}" \
-  "${LINK_FLAGS[@]}" -o "$PRODUCT_EXE"
+  "${PRODUCT_LINK_FLAGS[@]}" -o "$PRODUCT_EXE"
+stage_openssl_runtime "$PRODUCT_EXE" "$PRODUCT_HAS_TLS"
 
 JAVA_SOURCES_WIN=()
 while IFS= read -r -d '' source; do
@@ -155,9 +203,22 @@ if [[ "$MODE" == "debug" ]]; then
 
   compile_test() {
     local name="$1"
+    local source
+    local test_has_tls=0
+    local -a test_link_flags
     shift
+    for source in "$@"; do
+      case "$source" in
+        c/tls/*.c) test_has_tls=1 ;;
+      esac
+    done
+    test_link_flags=("${LINK_FLAGS[@]}")
+    if [[ "$test_has_tls" == "1" ]]; then
+      test_link_flags+=(-Wl,-Bdynamic -lssl -lcrypto)
+    fi
     "$GCC" "${COMMON_FLAGS[@]}" -DCKARTA_TEST_BUILD "$@" \
-      "${LINK_FLAGS[@]}" -o "$TEST_DIR/$name.exe"
+      "${test_link_flags[@]}" -o "$TEST_DIR/$name.exe"
+    stage_openssl_runtime "$TEST_DIR/$name.exe" "$test_has_tls"
   }
 
   compile_test config-load tests/config_load_test.c c/config/ck_config.c

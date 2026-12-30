@@ -1,4 +1,5 @@
 #include <assert.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "../../c/http/ck_http_input.h"
@@ -139,6 +140,23 @@ static void test_chunked_body_and_pipeline(void)
 		if (result == CK_HTTP_INPUT_COMPLETE)
 		{
 			break;
+		}
+		if (result != CK_HTTP_INPUT_INCOMPLETE && result != CK_HTTP_INPUT_BODY)
+		{
+			fprintf(stderr,
+					"CK_HTTP_INPUT_FRAGMENT_FAILURE result=%d offset=%zu feed_length=%zu "
+					"consumed=%zu body_length=%zu chunk_state=%d chunk_remaining=%llu "
+					"total_decoded=%llu line_length=%zu trailer_bytes=%zu "
+					"trailer_count=%zu header_complete=%d message_complete=%d "
+					"parser_failed=%d pending_body_length=%zu\\n",
+					(int)result, offset, feed_length, consumed, body_length,
+					(int)state.chunked.state,
+					(unsigned long long)state.chunked.chunk_remaining,
+					(unsigned long long)state.chunked.total_decoded,
+					state.chunked.line_length, state.chunked.trailer_bytes,
+					state.chunked.trailer_count, state.header_complete,
+					state.message_complete, state.parser.failed,
+					state.pending_body_length);
 		}
 		assert(result == CK_HTTP_INPUT_INCOMPLETE || result == CK_HTTP_INPUT_BODY);
 		assert(consumed != 0 || feed_length == 0);

@@ -174,6 +174,12 @@ master 與 worker 權限應可分離。
 
 例外與錯誤回應本身是 attack surface，必須防止 stack trace/version/path 洩漏、log injection、retry amplification、error-path memory leak、double completion 與 cancellation 後 use-after-free。完整錯誤架構與 disclosure policy 見 `docs/EXCEPTION_HANDLING_RESEARCH.md`。
 
+### Concurrent request isolation and object lifetime
+
+Treat cross-request and cross-stream state confusion as a security issue, not merely a data-corruption defect. Authentication/tenant/session data and request/response/parser state must remain bound to an explicit request or stream identity. Shared-resource checks and use must be serialized under the same normalized resource identity. Pooled request/response objects, callback contexts, operation records, and buffers must not be recycled until all concurrent processing and asynchronous references have retired, and must have one exactly-once retirement owner.
+
+The mandatory concurrency review checklist and version-scoped Apache httpd/Tomcat case studies are maintained in `docs/THREAD_MODEL.md` and `docs/REFERENCE_SOURCES.md`. The cited CVEs are regression-test prompts, not evidence that Ckarta is affected. Current IOCP connection and worker tests are standalone slices; production request/Servlet dispatch and cross-layer identity validation remain pending.
+
 ## 13. Security testing
 
 必須逐步建立：

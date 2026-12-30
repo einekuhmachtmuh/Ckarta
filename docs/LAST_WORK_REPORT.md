@@ -3,50 +3,54 @@
 ## 1. Target and baseline
 
 - Repository: `einekuhmachtmuh/Ckarta`, branch `UCRT64-dev`.
-- Product contract: Windows x64 / MSYS2 UCRT64 / UCRT / Win32 / Winsock, Windows OpenJDK 21. Linux/main build and CI are not acceptance gates.
-- Session starting HEAD: `ddf567f2ae78c1e8750f6c341d52a4a073231cba`.
-- The user supplied a real-machine log reporting PE import-closure checks, app-local OpenSSL DLL loading, Servlet async API/request checks, native request handling, Java startup/stop, `CKARTA_SMOKE_OK` and `CKARTA_BUILD_OK`. Its scope line explicitly says production worker/runtime integration is pending. No exact local command or tested HEAD was supplied, so this remains user-reported evidence, separate from Actions verification.
+- Product target: Windows x64 / MSYS2 UCRT64 / UCRT / Win32 / Winsock / IOCP, Windows OpenJDK 21. Linux/main is not an acceptance gate.
+- Session starting HEAD: `5f90480c2f4ccddda346a221d944a5836966f663`.
+- Build-fix commit: `9846f00b2c16d0bc11d6bd8c4d2e66811628871c`.
 
-## 2. Connection-owner regressions
+## 2. Build error diagnosis and correction
 
-- Sequential receive-slot reuse passed Windows UCRT64 run [#1184](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52671063623): a live connection retired a prior receive result, received a fresh payload on a later WSARecv, and then reported graceful EOF on another WSARecv.
-- Concurrent close/submit regression commit `e894d4f4cc593f661e4f52dbc74606c131168b85` passed full Windows UCRT64 run [#1189](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52675728496). Sixteen loopback iterations race one receive submission, one send submission and two concurrent closes. Accepted operations are each retired once; post-close submits are rejected; operation/result/runtime counters return to zero. This is bounded schedule coverage, not exhaustive proof of all interleavings.
+- Windows UCRT64 Actions run #1208 failed at the `iocp-worker` executable link inside `make test`.
+- `tests/net/ck_iocp_worker_test.c` calls `ck_net_connection_init`, `ck_net_connection_post_receive`, `ck_net_connection_post_send`, `ck_net_connection_close`, and `ck_net_connection_destroy`. These functions are declared in `c/net/ck_iocp_connection.h` and implemented in `c/net/ck_iocp_connection.c`.
+- The `iocp-worker` `compile_test` invocation in `scripts/build.sh` included `ck_iocp_listener.c` and `ck_iocp_worker.c` but omitted `ck_iocp_connection.c`. This missing translation unit explains every reported undefined reference. The listener source already supplies the runtime APIs needed by the connection owner; no additional source dependency was identified.
+- The fix adds `c/net/ck_iocp_connection.c` to that test's link inputs. It changes no function, header, ABI, or product source selection.
+- Run #1208's PE import-closure and OpenSSL app-local load probes passed before the failing test link. Native tests did not execute after the linker failed.
 
-## 3. Standalone IOCP HTTP ingress adapter
+## 3. Concurrency-security research and project rules
 
-- Added `c/net/ck_iocp_http_input.[ch]`. It accepts a retired receive result, validates it, copies transferred bytes into a bounded adapter-owned buffer, then releases the connection I/O result. A BODY span borrows the adapter buffer until acknowledgement; it does not retain the WSARecv allocation or connection result.
-- Unconsumed pipelined bytes remain staged until `next_request`. A single trailing CR left by the chunked decoder is carried across receive results. Peer EOF, incomplete-request EOF, parser/framing errors and transport errors have distinct adapter outcomes.
-- The loopback test covers a Content-Length body split over two receives, a pipelined GET retained after the first request completes, a fragmented request header, a chunked CRLF split between receive results, body acknowledgement/result release, and EOF in an incomplete request.
-- Exact source/test/build HEAD `04155aa275531e6f0f0b4c7479e5e7450e24a577` passed Windows UCRT64 Actions [run #1197](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52677104166): environment verification, Debug Build and test, Release build, Clean and all post-job cleanup.
+Primary upstream evidence and exact version scopes are recorded in `docs/REFERENCE_SOURCES.md`:
 
-## 4. Standalone IOCP HTTP response output adapter
+- Apache httpd CVE-2019-0217: threaded `mod_auth_digest` race with cross-username authentication impact. The public advisory does not disclose a precise shared-field interleaving, so none is asserted.
+- Tomcat CVE-2024-50379/56337: concurrent same-path reads/writes on a case-insensitive filesystem and an incomplete prior mitigation. The inspected fix uses normalized per-resource read/write locking around resource metadata construction and the write.
+- Tomcat CVE-2024-52317: HTTP/2 request/response reuse occurred before concurrent stream processing had completed. The inspected fix separates stream replacement from request/response recycle, guards duplicate recycling, and defers recycle to StreamProcessor completion.
 
-- Added `c/net/ck_iocp_http_output.[ch]`. It accepts a finished `ck_http_response_t`, serializes headers and the staged body into bounded output storage, then submits them through `ck_net_connection_post_send()`.
-- The connection owner copies send bytes into its operation-owned buffer and handles completion-driven partial-send continuation. The output adapter consumes the final SEND result exactly once, retains raw Win32 error/partial-completion metadata, and publishes SENT or FAILED. It snapshots `Connection: close` intent but never closes the socket itself.
-- State transitions use Interlocked/CAS: IDLE → PREPARING → PREPARED → SUBMITTED → COMPLETING → SENT/FAILED. SUBMITTED is published before calling the connection submit API so an immediate IOCP completion may be consumed by another worker without observing a stale PREPARED state.
-- The loopback test checks exact response bytes for a 201 response with Content-Length 5, `Connection: close`, and body `hello`; it receives the complete response, retires and releases the final SEND result, rejects duplicate submission, and closes the connection only after SENT.
-- Exact final source/test/build HEAD `0d87fdcd9d38b3b7471a74b796aff42fc23fe4d8` passed complete Windows UCRT64 Actions [run #1204](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52678482812): environment verification, Debug Build and test, Release build, Clean and JDK/checkout post-job cleanup.
-- The egress loopback uses a small response; it does not force partial WSASend completion or exercise backpressure. The connection owner implements partial-send continuation, but deterministic partial-send/backpressure coverage remains a separate gate.
+The affected Tomcat releases were 11.0.0 milestone versions through 11.0.1 for CVE-2024-50379/56337 and 11.0.0-M23 through M26 for CVE-2024-52317. The repository's Tomcat reference is 11.0.25, and its Java baseline is 21. Ckarta does not currently implement HTTP/2. These upstream issues are design and regression-test prompts, not evidence of Ckarta exposure.
 
-## 5. PE audit correction
+Peer-reviewed studies included:
+- Lu, Park, Seo and Zhou, ASPLOS 2008: 105 real-world concurrency bugs; sample-specific findings on ordering, multi-variable state and why lock-only changes often did not resolve bugs.
+- Qiu et al., MSR 2022: empirical study of server-side request races.
+- Llorente-Vazquez et al., IEEE Access 2023: concurrency memory-corruption vulnerabilities, exploitation and detection.
 
-- Initial ingress-adapter builds in Actions runs #1193/#1194 stopped during PE mitigation audit with `make Error 141`; native tests had not run. The root cause was an awk early-exit in `scripts/audit_pe_dependencies.sh` under `set -o pipefail`: the upstream `printf` received SIGPIPE while awk had already found `DllCharacteristics`. The awk expression now records the first match while reading all `objdump -p` output.
-- The corrected PE audit and ingress bridge were verified by run #1197. The final output-adapter revision was verified by run #1204.
+Project rules now require explicit multi-field invariants, request identity isolation, atomic check/use boundaries, exactly-once object reclamation, lock/callback boundaries, equivalent error/cancel/shutdown lifetime guarantees, and controlled interleaving tests. `THREAD_MODEL.md` owns the operational checklist; `RUNTIME_ENGINEERING.md` owns mandatory coding invariants; `REFERENCE_SOURCES.md` owns evidence and URLs.
 
-## 6. Remaining boundaries
+## 4. Worker-pool implementation boundary
 
-- Both HTTP adapters are standalone/tested integration slices. The main executable does not start the listener or production IOCP workers; neither adapter is called by a production dispatcher or connection registry.
-- Still pending: production listener/worker dispatch and multi-connection registry; request/owner/lifetime/cycle token propagation; response status mapping and Servlet response facade; deterministic partial-send/backpressure tests; close policy and global network completion drain; process/JVM shutdown integration; TLS handshake/certificate/SNI path; Servlet routing and Servlet 6.1 TCK; IPv6/dual-stack policy; fuzz/sanitizer and clean-machine deployment checks.
-- The input adapter tests fragmented headers, Content-Length body, pipelining, chunked split-CR and incomplete EOF. The output adapter tests small-response wire serialization and final result lifecycle. These do not establish full RFC response semantics, arbitrary parser/error combinations, actual partial-send coverage, backpressure, production dispatch or exhaustive concurrency.
-- This editing environment cannot run local MSYS2 UCRT64/Windows commands. The independent build/test evidence is the Windows Actions runs above.
+The low-level `c/net/ck_iocp_worker.[ch]` implementation already exists. Its `iocp-worker` loopback test exercises two-worker AcceptEx dispatch, accepted connection-owner initialization, shutdown rejection of new receive/send submissions, owner close/destroy and worker stop. This is a standalone test harness, not production process/runtime or HTTP/Servlet integration. Documentation distinguishes the worker primitive from pending production wiring, connection registry, HTTP dispatch, global drain and JVM shutdown integration.
 
-## 7. Next work
+## 5. Verification status
 
-1. Integrate the tested HTTP ingress/egress adapters with a production listener and IOCP worker dispatch, backed by a generation-protected connection registry.
-2. Add deterministic partial-send/backpressure coverage and validate response status, close semantics and error mapping through the production dispatcher.
-3. Add production worker shutdown, global operation drain and process/JVM shutdown ordering.
-4. Carry request/owner/lifetime/cycle identity through the production HTTP-to-Servlet lifecycle.
-5. Implement the OpenSSL TLS listener/handshake/data path, then Servlet routing/security and Servlet 6.1 TCK.
-6. Continue close-vs-success interleaving tests and separate fuzz/sanitizer, clean-Windows-machine and reproducible benchmark gates.
+- Build-fix commit: [`9846f00b2c16d0bc11d6bd8c4d2e66811628871c`](https://github.com/einekuhmachtmuh/Ckarta/commit/9846f00b2c16d0bc11d6bd8c4d2e66811628871c).
+- Failed baseline run: [#1208](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52680561241), failure reproduced in the job log.
+- Corrected run: [#1209](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52682938648), was in progress when this report was written. Do not mark the source fix verified until environment verification, Debug Build and test, Release build, Clean and post-job cleanup all complete.
+- This editing environment cannot execute MSYS2 UCRT64, Windows PE loading or PowerShell. No local Windows build is claimed.
+- Remaining local verification: `make clean && make test && make release && make clean` in the MSYS2 UCRT64 shell, followed by the isolated-PATH PowerShell runtime probe and independent clean-Windows-machine deployment test.
 
-Next session startup: `WORKING_RULES` → `docs/WORK_PROMPT.txt` → `docs/DOCUMENT_MAP.md` → `docs/WORK_STATE.md`, then inspect live Git/CI.
+## 6. Next implementation gates
+
+1. Confirm the corrected UCRT64 Actions run and inspect its build/test log, including execution of the `iocp-worker` test.
+2. Integrate the tested HTTP ingress/egress adapters and existing low-level worker pool with a production listener and generation-protected connection registry. Add production request identity propagation and response status/close mapping.
+3. Add deterministic partial-send/backpressure tests and exercise the production dispatch path.
+4. Implement global network completion drain and integrate worker/listener/connection shutdown with process/JVM shutdown.
+5. Implement OpenSSL TLS listener/handshake/data flow, then Servlet routing/security and Servlet 6.1 TCK.
+6. Keep fuzzing, sanitizer-toolchain verification, clean-machine runtime validation and reproducible Windows benchmarks as separate gates.
+
+Next-session startup: `WORKING_RULES` → `docs/WORK_PROMPT.txt` → `docs/DOCUMENT_MAP.md` → `docs/WORK_STATE.md`, then re-check live Git and CI.

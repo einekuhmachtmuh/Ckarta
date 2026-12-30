@@ -102,6 +102,7 @@ Java product source set 由 `java/` 編譯。
 ## 7. Debug native/Java test inventory
 
 Native tests：
+- IOCP worker-pool loopback (`iocp-worker`): two workers dispatch AcceptEx completions, accepted sockets become connection owners, shutdown rejects new receive/send submissions, and owners are closed/destroyed before worker stop. This tests the low-level worker primitive, not production runtime integration.
 
 - config load（valid/invalid config）。
 - error record。
@@ -163,3 +164,5 @@ Next gates：
 3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package 與 JDK deployment closure。
 4. 擴大 standalone connection-owner 的 close-vs-success、simultaneous receive/send、peer reset、多 operation 與 stale-generation concurrency tests。
 5. 整合 HTTP network pipeline、production IOCP workers、全域 network drain、TLS、Servlet routing/TCK 與 final deployment audit。
+
+The `iocp-worker` test target links `tests/net/ck_iocp_worker_test.c` with `c/net/ck_iocp_listener.c`, `c/net/ck_iocp_connection.c`, and `c/net/ck_iocp_worker.c`. The connection-owner translation unit is required because the test constructs, submits through, closes, and destroys `ck_net_connection_t` instances. The canonical source list is `scripts/build.sh`.

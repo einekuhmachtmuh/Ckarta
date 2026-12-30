@@ -47,6 +47,13 @@ C11 `volatile` 不得被當成 thread synchronization primitive。需要跨 thre
 
 C11 atomic 的 memory ordering 必須有語義上的理由；`relaxed`、`acquire`、`release`、`acq_rel`、`seq_cst` 不得只因「看起來快」而選擇。atomic object lifetime 必須覆蓋所有可能 access。
 
+Shared mutable state that contributes to one authorization, request-identity, protocol, or lifecycle decision MUST be treated as one invariant. Independent atomics on separate fields do not make a multi-field state transition atomic; specify the linearization point and use a lock, a single atomic state encoding, or ownership/serialization that actually protects the invariant.
+
+Mutable request, authentication, tenant, session, response, and error context MUST remain scoped to an explicit request/connection/stream owner. Do not store it in worker-global state. If a thread-local is used, clear it on every success and failure exit before returning the worker to the pool.
+
+For resource check/use sequences, define the normalized resource identity under the target filesystem/platform rules and protect the check and use with one synchronization boundary or an equivalent atomic OS operation. A path/canonicalization check followed by a separately resolved operation is a TOCTOU risk. A per-resource lock registry must safely publish one lock per identity and keep it alive until all users release it.
+
+Adding a lock is not by itself a correctness proof. Review operation ordering, lock ordering, callback reentrancy, publication, cancellation, and reclamation together.
 不得在 shared mutable state 上依賴 data race。任何 synchronization change 都必須重新檢查 publication、reclamation、shutdown 與 error paths。
 
 若採用 lock-free/non-blocking algorithm，除語意正確外，還必須證明 memory reclamation、linearizability（或該演算法適用的 correctness property）、contention profile 與可重現 benchmark benefit。
@@ -95,7 +102,7 @@ C event worker 只推進 native state machine、platform I/O 與 connection owne
 
 HTTP/1.1 framing 必須只有一套 canonical parsing semantics。不同 parser、proxy parser、upstream parser 不得採互相衝突的 message-length rules。
 
-每個 connection 必須有顯式 state machine，以及 bounded timeout 與 resource limit。`FINISHED`、`DRAINED`、keep-alive recycle、terminal close 等不同 lifecycle boundary 不得混為一談。
+每個 connection 必須有顯式 state machine，以及 bounded timeout 與 resource limit。`FINISHED`、`DRAINED`、keep-alive recycle、terminal close 等不同 lifecycle boundary 不得混為一談。request/response/stream pooling MUST NOT recycle an object until all concurrent processors, callbacks, asynchronous completions, and borrowed references have quiesced; one owner must perform exactly-once retirement.
 
 request body producer/consumer 若使用 bounded queue，必須定義 queue capacity、full behavior、partial-write behavior、ownership、backpressure、EOF、error、cancel 與 shutdown semantics。需要 transactional acknowledgement 時，必須避免 rejected input 被重新 feed 而重播 parser state。
 
@@ -135,7 +142,7 @@ C main/control plane 擁有 process lifecycle、native configuration、native re
 
 第一階段禁止啟動 JVM 後 fork 並讓子程序繼承已建立 JVM。
 
-shutdown 必須是有序 state transition，而非「各 thread 自行退出」。必須明確定義停止新工作、停止 dispatch、排空／取消 queue、完成或取消 Java task、connection close、worker stop、JNI detach、JVM termination 與 native cleanup 的順序及 ownership。
+shutdown 必須是有序 state transition，而非「各 thread 自行退出」。必須明確定義停止新工作、停止 dispatch、排空／取消 queue、完成或取消 Java task、connection close、worker stop、JNI detach、JVM termination 與 native cleanup 的順序及 ownership。Concurrency regressions SHOULD use Win32 events/barriers or test hooks to force relevant orderings around state validation, publication, close/cancel, completion, release, and reuse; describe exactly which schedules ran and never call finite coverage exhaustive.
 
 ## 17. Memory、zero-copy、static/proxy/session/security baseline
 

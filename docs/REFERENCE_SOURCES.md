@@ -311,3 +311,31 @@ MSYS2 MINGW-packages, Issue #3163, *AddressSanitizer does not appear to be avail
 https://github.com/msys2/MINGW-packages/issues/3163
 
 This is issue-tracker evidence, not a normative compiler guarantee. Treat MinGW GCC ASan/UBSan as unsupported unless a current exact UCRT64 toolchain build proves otherwise; Clang/LLVM sanitizer support must be verified in its own build profile.
+
+### Threaded-server concurrency and request-lifetime evidence
+
+**Vendor security advisories and inspected fixes**
+
+- Apache HTTP Server Project, *Apache HTTP Server 2.4 vulnerabilities*, CVE-2019-0217. The advisory describes a race in `mod_auth_digest` in threaded-server configurations that could let a user with valid credentials authenticate as another username and bypass configured access control. It lists affected 2.4.38 and earlier releases and identifies 2.4.39 as the fixing release. The advisory does not disclose enough implementation detail to identify a particular shared field or exact interleaving; do not infer one. Discovered by Simon Kappel. https://httpd.apache.org/security/vulnerabilities_24.html
+
+- Apache Tomcat Project, *Apache Tomcat 11 vulnerabilities*, CVE-2024-50379. On a case-insensitive file system with the Default Servlet write-enabled, concurrent reads and uploads of the same path could bypass case-sensitivity checks and cause an uploaded file to be treated as JSP. Affects Tomcat 11.0.0-M1 through 11.0.1; fixed in 11.0.2. https://tomcat.apache.org/security-11.html
+
+- Mark Thomas, Apache Tomcat commit `cc7a98b57c6dc1df21979fcff94a36e068f4456c`, *Fix inconsistent resource metadata with current GET and PUT/DELETE* (1 November 2024). The inspected fix adds per-resource read/write locks keyed by normalized resource path; resource metadata construction and the write operation are protected for the relevant path. https://github.com/apache/tomcat/commit/cc7a98b57c6dc1df21979fcff94a36e068f4456c
+
+- Apache Tomcat Project, *Apache Tomcat 11 vulnerabilities*, CVE-2024-56337. The advisory states that the previous CVE-2024-50379 mitigation was incomplete for the affected Tomcat releases and explains the Java-version-specific canonical-path-cache condition. It lists Tomcat 11.0.0-M1 through 11.0.1; Java 21 and later do not require the additional property because the problematic cache was removed. https://tomcat.apache.org/security-11.html
+
+- Apache Tomcat Project, *Apache Tomcat 11 vulnerabilities*, CVE-2024-52317. Incorrect recycling of HTTP/2 request/response objects could cause requests or responses to be mixed between users. The advisory lists 11.0.0-M23 through M26 as affected and the fix in 11.0.0. https://tomcat.apache.org/security-11.html
+
+- Mark Thomas, Apache Tomcat commit `9e840ccacb40881c03a03b1e0746bfba7369b3bd`, *Split Stream.recycle() into replace() and recycle()* (1 October 2024). The inspected fix separates stream replacement from request/response recycling, guards recycling against duplicate calls, and defers recycling until the StreamProcessor has completed the stream. https://github.com/apache/tomcat/commit/9e840ccacb40881c03a03b1e0746bfba7369b3bd
+
+**Peer-reviewed research**
+
+- Shan Lu, Soyeon Park, Eunsoo Seo, and Yuanyuan Zhou, “Learning from Mistakes — A Comprehensive Study on Real World Concurrency Bug Characteristics,” ASPLOS 2008, ACM. The study examined 105 real-world concurrency bugs from MySQL, Apache, Mozilla, and OpenOffice. In that sample, about one third of the non-deadlock bugs violated intended operation ordering; 34% involved multiple variables; about 92% could be triggered by controlling the order of no more than four memory accesses; and about 73% were not fixed simply by adding or changing locks. These are findings about that study's sample, not universal prevalence estimates. https://www.microsoft.com/en-us/research/publication/learning-from-mistakes-a-comprehensive-study-on-real-world-concurrency-bug-characteristics/
+
+- Zhengyi Qiu, Shudi Shao, Qi Zhao, Hassan Ali Khan, Xinning Hui, and Guoliang Jin, “A Deep Study of the Effects and Fixes of Server-Side Request Races in Web Applications,” MSR 2022 Technical Papers, ACM, DOI 10.1145/3524842.3528463. The peer-reviewed study examines races between concurrent requests in server-side web applications. https://conf.researchr.org/details/msr-2022/msr-2022-technical-papers/39/A-Deep-Study-of-the-Effects-and-Fixes-of-Server-Side-Request-Race-in-Web-Application
+
+- Oscar Llorente-Vazquez, Igor Santos-Grueiro, and Pablo Garcia Bringas, “When Memory Corruption Met Concurrency: Vulnerabilities in Concurrent Programs,” *IEEE Access*, vol. 11, pp. 44725–44740, published 3 May 2023, DOI 10.1109/ACCESS.2023.3272833. This peer-reviewed survey examines concurrency memory-corruption vulnerabilities, their exploitation, and detection. https://doi.org/10.1109/ACCESS.2023.3272833
+
+**Applicability boundary**
+
+These advisories concern specific server products and affected versions; they are not evidence that Ckarta has the same defects. The project's Tomcat reference is 11.0.25 and its Java baseline is 21, both beyond the cited Tomcat affected versions. Ckarta does not currently implement HTTP/2. Their value here is as threat models and regression-test prompts: request identity isolation, atomic check/use of shared resources, and deferred exactly-once object reclamation.

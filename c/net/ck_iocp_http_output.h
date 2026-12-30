@@ -1,0 +1,50 @@
+#ifndef CKARTA_NET_IOCP_HTTP_OUTPUT_H
+#define CKARTA_NET_IOCP_HTTP_OUTPUT_H
+
+#include "ck_iocp_connection.h"
+#include "../output/ck_http_response.h"
+
+#define CK_NET_HTTP_OUTPUT_BUFFER_SIZE \
+	(CK_HTTP_RESPONSE_HEADER_BUFFER_BYTES + CK_HTTP_RESPONSE_BODY_BUFFER_BYTES)
+
+typedef enum ck_net_http_output_state
+{
+	CK_NET_HTTP_OUTPUT_IDLE = 0,
+	CK_NET_HTTP_OUTPUT_PREPARED = 1,
+	CK_NET_HTTP_OUTPUT_SUBMITTED = 2,
+	CK_NET_HTTP_OUTPUT_SENT = 3,
+	CK_NET_HTTP_OUTPUT_FAILED = 4
+} ck_net_http_output_state_t;
+
+typedef struct ck_net_http_output
+{
+	unsigned char buffer[CK_NET_HTTP_OUTPUT_BUFFER_SIZE];
+	size_t buffer_length;
+	DWORD error;
+	DWORD partial_completions;
+	ck_net_http_output_state_t state;
+	int close_after_send;
+} ck_net_http_output_t;
+
+void ck_net_http_output_init(ck_net_http_output_t *output);
+int ck_net_http_output_prepare(ck_net_http_output_t *output,
+		const ck_http_response_t *response);
+/* Returns the connection owner's PENDING/COMPLETED_IMMEDIATELY result. */
+int ck_net_http_output_submit(ck_net_http_output_t *output,
+		ck_net_connection_t *connection);
+/* A valid SEND result is consumed and released exactly once. State/error
+ * retain the outcome; an invalid argument leaves result ownership unchanged. */
+int ck_net_http_output_accept_result(ck_net_http_output_t *output,
+		ck_net_io_result_t *result);
+ck_net_http_output_state_t ck_net_http_output_state(
+		const ck_net_http_output_t *output);
+DWORD ck_net_http_output_error(const ck_net_http_output_t *output);
+DWORD ck_net_http_output_partial_completions(
+		const ck_net_http_output_t *output);
+int ck_net_http_output_close_after_send(
+		const ck_net_http_output_t *output);
+const unsigned char *ck_net_http_output_bytes(
+		const ck_net_http_output_t *output);
+size_t ck_net_http_output_length(const ck_net_http_output_t *output);
+
+#endif

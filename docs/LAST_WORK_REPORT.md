@@ -1,35 +1,32 @@
 # Ckarta implementation report — 2026-12-30
 
-## Branch and exact verification
+## Branch and implementation slice
 
 - Branch: `UCRT64-dev`.
-- Exact source/test commit: `9bd59bef18436c8fa3640de9dda10288327ffbd3`.
-- Windows UCRT64 Actions run [#1290 / ID 52778467058](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52778467058) tested exactly that `head_sha`.
-- Environment verification, Debug Build and test, Release build, Clean generated build and every post-job cleanup step succeeded.
-- New test markers `CKARTA_IOCP_CONNECTION_CONSUMER_HTTP_INGRESS_CANCEL_OK` and `CKARTA_IOCP_CONNECTION_CONSUMER_ADMITTED_LEASE_SHUTDOWN_OK` each appeared exactly once. Existing registry, worker-lifetime and all three accept-dispatch markers also appeared exactly once. Debug and Release `CKARTA_BUILD_OK`, PE import-closure audits, PE mitigation flags `00000160`, and the debug OpenSSL app-local load probe succeeded.
-- No local MSYS2 UCRT64, MinGW, Winsock or IOCP execution was performed in this editing environment. This is Windows Actions evidence, not a local run.
+- Implemented a standalone shared multi-listener IOCP completion router in `c/net/ck_iocp_completion_router.[ch]`.
+- Added `tests/net/ck_iocp_completion_router_test.c` and integrated it into the Debug test inventory and product source set in `scripts/build.sh`.
+- Updated event backend, ownership, thread/concurrency model, build inventory, working tree, work state and work log documents.
 
-## Implemented slice
+## Router behavior
 
-- Added `c/net/ck_iocp_connection_consumer.[ch]`: a bounded fixed-capacity ring carrying `{ck_net_connection_handle_t, ck_net_connection_lease_t}`, with one per-registry-slot HTTP input context and Win32 event. A successful enqueue transfers the lease with the handle; no raw connection pointer or SOCKET crosses the queue.
-- Added `ck_net_connection_registry_try_acquire_admitted()`. It is a nonblocking registry-lock attempt for a caller that already holds the accept dispatcher's runtime submission reservation. It does not re-enter runtime admission. This is necessary because `begin_shutdown()` may close new admission while waiting for the notifier's existing reservation. Ordinary code must continue to use `ck_net_connection_registry_acquire()`.
-- The consumer dequeues a lease, initializes the per-connection HTTP input adapter, posts the first tracked WSARecv, routes RECEIVE completions through connection retirement and HTTP result copy/release, exposes body acknowledgement and next-request advancement, and supports retryable close/cancellation cleanup plus discard of queued-but-unconsumed connections.
-- Completion matching uses the connection generation captured by the operation and checked against the leased connection. Registry-handle generation is independent and is not substituted for connection generation.
-- Added `tests/net/ck_iocp_connection_consumer_test.c` and the Debug build target. Windows loopback coverage includes POST Content-Length body delivery/acknowledgement, parser advancement, pending RECEIVE cancellation with close retry, and an event-gated notifier race in which runtime admission closes while the already-admitted notifier still obtains and enqueues its lease.
-- Updated the canonical build source/test inventory and network ownership, event backend, thread model, working-tree, work-state and work-log documents.
+- A fixed-capacity route table maps each exact `ck_net_listener_t *` to its `ck_net_iocp_accept_dispatch_t *`. Registration requires all objects to share the same runtime and registry, and each dispatcher to be READY/idle. Duplicate route registration is rejected.
+- Route mutation and sealing occur inside runtime submission admission. Every listener route must be registered and the table sealed before any AcceptEx is posted or the shared worker pool starts.
+- One network worker callback routes ACCEPT using the listener pointer retained by its live AcceptEx operation. RECEIVE/SEND completions go to the shared connection consumer; its configured SEND fallback must retire/release final SEND results. The router does not use the shared runtime completion key as a listener selector and releases its route lock before calling downstream owners.
+- An ACCEPT whose recorded listener is not in the sealed table returns `ERROR_NOT_FOUND`, records the first router error and leaves the operation pinned rather than guessing an owner or freeing a possibly live OVERLAPPED.
+- An unsealed route table can be rolled back only while registered dispatchers remain READY/idle. A sealed router can be destroyed only after every dispatcher is STOPPING/idle, active callbacks are zero and external worker/API callers are quiescent.
 
-## CI failure history and corrections
+## Loopback coverage
 
-- Intermediate per-file commits produced failed Actions runs #1283–#1289; these are not counted as passing evidence.
-- Run #1289 found an unused local in `ck_net_iocp_connection_consumer_discard_next()` under the repository's `-Werror` build. The variable was removed before the tested commit.
-- Run #1290 is the exact-commit successful verification listed above. It is the only pass claimed for this consumer source/test slice.
+The new test creates two distinct IPv4 listeners on one runtime/IOCP, one shared registry and one shared HTTP input consumer. It registers both ACCEPT owners, rejects duplicate routes, tests unsealed rollback and sealed-table immutability, then starts one two-worker pool. One client per listener exercises ACCEPT routing and RECEIVE/HTTP parsing. Both connections submit SEND operations; the shared consumer's SEND fallback retires and releases the results. The test then closes/cancels both receives, drains completions through the router, stops and joins workers, and destroys the route table/dispatchers/consumer/registry/runtime in ownership order. Markers expected from this test are `CKARTA_IOCP_COMPLETION_ROUTER_MULTI_LISTENER_OK` and `CKARTA_IOCP_COMPLETION_ROUTER_SEND_FALLBACK_OK`.
 
-## Upstream-reference review
+## Upstream review
 
-- Nginx 1.30.4 commit `017cf98dcce217946572a896f0992370475e189f`: `src/event/ngx_event_accept.c` and `src/http/ngx_http_request.c`. The inspected accept/request paths reinforce per-connection state ownership and cleanup when initialization or input processing cannot continue.
-- Tomcat 11.0.25 commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`: `NioEndpoint.java`, `SocketProcessorBase.java`, and `Http11Processor.java`. The inspected paths reinforce serialized socket lifecycle processing, closed-state checks, and retaining incomplete HTTP request input.
-- These are implementation references, not normative HTTP/Win32 authority; no upstream code was copied. HTTP framing remains governed by RFC 9112 and the existing Ckarta parser/security policy.
+- Nginx 1.30.4 pinned commit `017cf98dcce217946572a896f0992370475e189f`: `src/event/ngx_event_accept.c` attaches the selected listening configuration to each accepted connection and closes/frees it on per-connection allocation/setup failures; `src/event/ngx_event.c` checks connection capacity against configured listening sockets and initializes every listener; `src/os/unix/ngx_process_cycle.c` manages worker stop/reap and listening-socket closure. POSIX event/worker mechanisms were not ported.
+- Tomcat 11.0.25 pinned commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`: `NioEndpoint.setSocketOptions` creates/registers per-socket wrapper state before poller handoff and closes on setup failure; `startInternal/stopInternal/unbind` own acceptor/poller/server-socket lifecycle; `SocketProcessorBase.run` serializes per-socket event processing and skips closed sockets. The selector architecture is not substituted for IOCP.
+- No upstream implementation code was copied. The concrete ownership and lifecycle findings are recorded in `WORK_STATE.md` and `EVENT_BACKEND.md`.
 
-## Remaining implementation boundary
+## Verification boundary
 
-This remains a standalone tested IOCP consumer, not a production network server. `main()` does not start the listener, accept dispatcher, worker pool or consumer. Multi-listener routing, listener configuration/control plane, request identity registry, response/SEND integration from this consumer, Servlet execution, global network completion drain, process/JVM shutdown integration, production TLS data path, timeouts, fuzzing/sanitizers, and clean-machine deployment remain pending. The consumer's explicit close/discard APIs are building blocks; they do not constitute an automatic global drain coordinator.
+- This commit's exact source/test SHA and Windows UCRT64 Actions result must be recorded after CI completes; do not treat this router test as passed before that.
+- No local Windows/MSYS2 UCRT64 execution was performed in this editing environment.
+- This is standalone multi-listener routing coverage, not production server startup. `main()` still does not start the router/listeners/workers. Listener configuration/TLS, production request/Servlet dispatch, worker sharding/fairness under load, global network completion drain and process/JVM shutdown coordination remain pending.

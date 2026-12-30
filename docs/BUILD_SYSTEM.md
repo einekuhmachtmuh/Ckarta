@@ -99,7 +99,8 @@ UCRT64 smoke executable 編譯：
 - `c/net/ck_iocp_worker.c` (low-level IOCP worker-pool implementation; compiled into the product source set but not started by `main()`)
 - `c/net/ck_iocp_accept_dispatch.c` (standalone AcceptEx → connection owner → generation registry → value-only handle notifier; not started by `main()`)
 - `c/net/ck_iocp_connection_consumer.c` (bounded handle/lease queue, per-connection HTTP input context, tracked WSARecv and RECEIVE completion routing; not started by `main()`)
-- `c/net/ck_iocp_http_input.c (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
+- `c/net/ck_iocp_completion_router.c` (bounded sealed multi-listener ACCEPT route table and shared RECEIVE/SEND worker callback; not started by `main()`)
+- `c/net/ck_iocp_http_input.c` (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
 - `c/net/ck_iocp_http_output.c` (standalone response serialization/final SEND bridge; carries and validates request ID/owner/lifetime tuple with connection generation; not yet called by production dispatch)
 - `c/http/ck_http_parser.c`
 - `c/http/ck_http_chunked.c`
@@ -108,7 +109,7 @@ UCRT64 smoke executable 編譯：
 
 Java product source set 由 `java/` 編譯。
 
-**這仍不是 production network server。** Product source set compiles the standalone IPv4 listener, connection-owner, low-level IOCP worker pool, AcceptEx-to-registry dispatcher, downstream connection consumer, and HTTP input/output adapters. Debug tests exercise the consumer's AcceptEx → lease queue → WSARecv → HTTP ingress → cancellation path, but `main()` does not start the listener, worker pool, dispatcher or consumer. Production request/Servlet dispatch, response facade mapping, multi-listener routing, global network completion drain, JVM/process shutdown integration, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input.
+**這仍不是 production network server。** Product source set compiles the standalone IPv4 listener, connection-owner, low-level IOCP worker pool, AcceptEx-to-registry dispatcher, downstream connection consumer, shared multi-listener completion router, and HTTP input/output adapters. Debug tests exercise two listeners through one shared IOCP worker pool and common consumer, but `main()` does not start the listener, worker pool, dispatcher, consumer or router. Production listener configuration/TLS, request/Servlet dispatch, response facade mapping, worker sharding, global network completion drain, JVM/process shutdown integration, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input.
 
 ## 7. Debug native/Java test inventory
 
@@ -117,6 +118,7 @@ Native tests：
 - IOCP worker-pool loopback (`iocp-worker`): two workers dispatch AcceptEx completions, accepted sockets become connection owners, shutdown rejects new receive/send submissions, and owners are closed/destroyed before worker stop. This tests the low-level worker primitive, not production runtime integration.
 - Accept-to-registry dispatch loopback (`iocp-accept-dispatch`): publishes accepted connection owners as value-only generation handles; covers successful lease acquisition, notifier rejection cleanup, and a Win32-event-controlled shutdown-vs-notifier schedule proving `begin_shutdown()` waits for admitted publication.
 - Downstream connection-consumer loopback (`iocp-connection-consumer`): bounded `{handle, lease}` queue, per-slot HTTP ingress adapter, first and subsequent tracked WSARecv, RECEIVE retirement/result copy-and-release, Content-Length body acknowledgement, next-request transition, close/cancellation completion retirement, and a gate-controlled case where runtime shutdown closes new admission while the already-admitted notifier still obtains its lease. `try_acquire_admitted` is callable only inside the dispatcher's existing submission reservation. Registry handle generation is not compared with connection generation.
+- Shared multi-listener completion-router loopback (`iocp-completion-router`): two IPv4 listeners and two worker threads share one runtime/IOCP/registry/consumer. Covers immutable route registration/sealing, duplicate-route rejection, unsealed setup rollback, listener-owner ACCEPT routing, shared RECEIVE/HTTP parsing, SEND fallback retirement/result release, cancellation completion routing and destruction only after worker join.
 
 - config load（valid/invalid config）。
 - error record。
@@ -141,7 +143,7 @@ Java tests：
 - `CkartaRuntimeTest`（executor saturation rejection、partial `start()` rollback、JNI public-static method descriptors/modifiers，以及 task AssertionError 的 fatal completion／原始 Error rethrow regression）。
 - `CkartaRuntimeTestSupport`（test-only executor saturation/release controls used by the native JNI integration harness）。
 
-最後執行 JNI executor-rejection integration executable，以 Windows JDK 21 啟動 JVM、確定性填滿 Java executor，透過 native JNI worker 提交 request 並檢查 FAILED/RESOURCE/503 與零 completion publication；接著執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener test 另行執行 Winsock listener/connection loopback；獨立的 iocp-accept-dispatch test 另行啟動 network worker pool、AcceptEx dispatcher 與 registry；這些測試不代表 main executable 已啟動 production network listener.
+最後執行 JNI executor-rejection integration executable，以 Windows JDK 21 啟動 JVM、確定性填滿 Java executor，透過 native JNI worker 提交 request 並檢查 FAILED/RESOURCE/503 與零 completion publication；接著執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener、iocp-accept-dispatch、iocp-connection-consumer 與 iocp-completion-router tests 另行執行 Winsock listener/connection/worker loopback；這些測試不代表 main executable 已啟動 production network listener.
 
 這是 script 設定的 test inventory。GitHub Actions run 980（commit `1ba415f0e34b208f5f877f25902ae8dda5093d54`）已在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成 environment verification、debug build/tests、release build、clean generated build，全部成功。該 run 的 debug/release PE import audit 均輸出 `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`；debug 與 release 均輸出 `CKARTA_BUILD_OK`。此 run 包含修正後的 cancellation assertion。
 

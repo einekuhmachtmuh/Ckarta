@@ -24,4 +24,4 @@ Each AcceptEx/WSARecv/WSASend operation must own stable OVERLAPPED storage and b
 
 ## Verification
 
-Current smoke tests cover queue producers/capacity/blocked wakeup/close and request lifecycle races. Network concurrency, IOCP worker fairness, cancellation-vs-success, stale completion, close-with-I/O-pending and final shutdown drain remain pending.
+Current smoke tests cover queue producers/capacity/blocked wakeup/close and request lifecycle races. Standalone network tests now cover two-listener shared-IOCP ACCEPT routing and shared RECEIVE/SEND dispatch with two workers; this does not establish worker fairness under production load. Cancellation-vs-success, stale completion, close-with-I/O-pending interleavings beyond the existing bounded regressions, and the process-wide final shutdown drain remain pending.

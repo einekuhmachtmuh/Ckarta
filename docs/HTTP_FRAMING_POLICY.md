@@ -25,7 +25,7 @@ These components do not own SOCKET, OVERLAPPED, IOCP or a network reader. Future
 - Request-line separators are exactly one SP. Method and HTTP-version syntax are checked. Request-target bytes are restricted to ASCII URI characters; controls, SP, DEL, obs-text, raw backslash, fragment markers and malformed percent escapes are rejected. Targets over the configured 8192-octet limit receive a distinct URI-too-long parser/input result.
 - HTTP/1.1 requires exactly one Host field. Syntax checks cover reg-name, bracketed IPv6/IPvFuture literals and numeric ports. An empty Host value is not rejected solely for being empty: RFC 9112 requires it when the target URI has no defined authority. Target-authority/Host handling for absolute-form requests remains a separate semantic gate.
 - Field names are tokens. Whitespace before colon and obsolete line folding (obs-fold) are rejected. Field values reject NUL, bare CR/LF, DEL and controls other than HTAB. Field-value obs-text is not treated as a control octet.
-- Parser errors are terminal for that parser instance; reinitialize it before parsing another request.
+- Parser and chunked-decoder errors are terminal for their instances. The input layer may advance to another request only after the current message is complete; incomplete or rejected framing cannot be reset and reused on the same connection.
 
 ## 4. Content-Length
 
@@ -41,7 +41,7 @@ The parser accepts only non-empty ASCII decimal digits and checks uint64 overflo
 
 ## 6. Input and body ownership
 
-`ck_http_input` owns per-request framing progress and reports exactly how many bytes were consumed. Unconsumed bytes remain with the caller. Body spans are borrowed from the caller's input storage and that storage must remain valid until `ck_http_input_ack_body` acknowledges the span. `(NULL, 0)` is a valid empty feed while waiting for more body bytes; it must not advance parser state or produce a body span. `ck_http_request_body` is a bounded FIFO for already-framed body bytes; it is not a socket or completion source.
+`ck_http_input` owns per-request framing progress and reports exactly how many bytes were consumed. `ck_http_input_next_request` advances only after `message_complete`; it is a no-op for incomplete or rejected messages. Unconsumed bytes remain with the caller. Body spans are borrowed from the caller's input storage and that storage must remain valid until `ck_http_input_ack_body` acknowledges the span. `(NULL, 0)` is a valid empty feed while waiting for more body bytes; it must not advance parser state or produce a body span. `ck_http_request_body` is a bounded FIFO for already-framed body bytes; it is not a socket or completion source.
 
 The input layer preserves distinct parser outcomes for Bad Request, header-too-large, URI-too-long (414), and Not Implemented (501). The production HTTP response writer/status mapping and connection-close behavior are not yet integrated because the Winsock connection owner is not connected to the HTTP state machines. Header-too-large is the planned 431 response category, not yet an end-to-end response.
 

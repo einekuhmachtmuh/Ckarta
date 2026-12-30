@@ -1,99 +1,139 @@
 # Last Work Report — 2026-12-30
 
-## Scope and verification baseline
+## 1. 工作基準與本輪驗證
 
-Read the extensionless root WORKING_RULES first, then followed WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, naming/Markdown rules and the owning documents for JNI, startup, thread model, IOCP connection ownership, cancellation and reference sources.
+- Repository: `einekuhmachtmuh/Ckarta`
+- Branch: `UCRT64-dev`
+- 依根目錄 extensionless `WORKING_RULES` 指示，先讀 `docs/WORK_PROMPT.txt`、`DOCUMENT_MAP.md`、`WORK_STATE.md)，再檢查文件權責、JNI/runtime、IOCP、build、security 與 test 實作。
+- 本分支的驗收平台是 Windows x64 / MSYS2 UCRT64 / OpenJDK 21。它目前仍是 JNI/software-completion smoke executable、transport-independent HTTP components，以及 standalone IPv4 Winsock/IOCP test slice；不是已完成的 production HTTP server。
+- 最新完整程式/build/test 驗證是 Windows UCRT64 Actions run [#1158](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668916781)，source/build/test revision `14d81d77ce6f3993a262a7a124ef7e35a24feb0d)。Environment verification、Debug Build and test、Release build、Clean、post-job cleanup 全部成功。
+- run 1158 之後，`README.md`、`docs/REFERENCE_SOURCES.md`、`docs/WORKING_TREE.md`、`docs/WORK_STATE.md` 及本報告的變更都只是文件更新，沒有再修改 source、build script 或 test code。應以 branch 當前 HEAD 核對最新文件。
 
-The product remains a Windows x64 / MSYS2 UCRT64 / OpenJDK 21 smoke executable with transport-independent HTTP components and standalone IPv4 Winsock/IOCP listener/connection slices. It is not yet a production HTTP server: network IOCP workers, connection registry/request identity integration, HTTP byte-stream input/output integration, TLS, Servlet mapping/security enforcement and production network shutdown drain remain unimplemented.
+## 2. 前次工作的覆核結果
 
-The latest source/test commit is `8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0`. Windows UCRT64 Actions run #1115 (ID 52664812578) passed environment verification, Debug Build and test, Release build and Clean. The documentation-only handoff commit `6494185d950b49ace14b6981e012d1cb8c6cb93a` passed Windows UCRT64 Actions run [#1121](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52665537254), including environment verification, Debug Build and test, Release build and Clean. The final documentation HEAD `4187296122e06be0660167b7b9cacd7d8b7956fe` also passed run [#1122](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52666113094), with all workflow steps successful.
+### Peer reset 與 runtime lifetime
 
-## Omissions found in the previous handoff
+前次已完成的幾項修正經重新檢查，沒有發現仍待補做的等價項目：
 
-Two important implementation omissions were found by rereading source rather than relying on the previous report.
+- Peer-reset 測試不再只要求 Winsock error `WSAECONNRESET`。Windows IOCP 實際回報的 Win32 completion status 是 `ERROR_NETNAME_DELETED`（64）；connection owner 保留原始 completion status，不把 64 改寫成 10054。測試仍區分 remote reset、graceful EOF 及 local close cancellation。該回歸測試在 run [#1076](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52661807794) 通過。
+- Runtime storage lifetime、failed JVM destruction 後保留 VM/queue/callback binding、bootstrap shutdown join error 與 worker join admission shutdown 已於前次工作完成；run [#1115](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52664812578) 通過完整 Windows UCRT64 workflow。
 
-1. **JVM/runtime storage was not actually pinned on every failure path.** The previous code made `ck_runtime_destroy()` refuse to free its queue while `runtime->vm != NULL`, but `ck_runtime_init()`'s startup-failure rollback still unconditionally destroyed the completion queue, deleted the runtime lock and cleared the runtime. The main entry point also held runtime/config/request objects on the stack, so a no-op destroy could not keep backing memory alive after main returned. Some shutdown-error branches freed the borrowed `config.class_path` while runtime could remain pinned. The dispatch smoke worker also used a stack `ck_worker_args` record and could return after a failed join while the worker might still reference it.
+### 找到的缺口並已補上
 
-2. **Remote abortive peer reset had not been distinguished from graceful EOF or local cancellation.** The IOCP test covered graceful FIN and local closesocket cancellation but not remote abortive close. The first regression over-constrained the expected status to the Winsock API-level `WSAECONNRESET`; the Windows IOCP completion surfaced a Win32 status instead.
+雖然既有 shutdown join failure 已測試，但它不能代表其他兩個獨立 wait site 也被覆蓋。前次交接仍列出的 startup-failure bootstrap join 與 dispatch-worker join fault injection 確實尚未完成。本輪新增了 site-specific test seam 及對應測試，並在 run 1158 通過。
 
-## Implementations and verification
+原先 fake `DestroyJavaVM` 的測試只驗證 Invocation API 返回 `JNI_ERR` 時 Ckarta 保留 VM/queue，沒有描述 JVM 部分拆解後，native publisher 仍可能存活的狀態。本輪把這項狀態納入 deterministic mock model，並分離成功與失敗 VM 測試；限制仍是 mock 無法重現 HotSpot 內部真正的部分 teardown 或 scheduler race。
 
-### JNI bootstrap and runtime storage lifetime
+## 3. JNI/runtime failure-path changes
 
-- `ck_runtime_init()` now confirms bootstrap-thread termination before cleanup. If the wait fails, it records the error, requests shutdown and preserves the runtime, queue, synchronization objects and thread handle. After a successful join, it only calls `ck_runtime_destroy()` if `runtime->vm == NULL`; a live JVM pins the runtime and queue.
-- `main()` gives configuration, runtime and request objects static duration. All post-runtime failure exits use `cleanup_runtime_if_safe()`: runtime cleanup is attempted first, and the configuration/class-path allocation is freed only after runtime synchronization has actually been destroyed.
-- `ck_runtime_dispatch_async_smoke()` now allocates its worker-argument record on the heap. If join fails, it deliberately retains that record and the caller must retain runtime/request/body storage until process termination. It also sets `shutdown_requested` and `shutdown_status` so later submissions are refused.
-- `ck_runtime_init()` requires a zero-initialized, unused runtime and rejects an object whose `sync_initialized` state remains set. This prevents a later init from `memset`-overwriting storage retained after failed teardown.
-- `ck_runtime_shutdown()` persists a bootstrap WaitForSingleObject failure in `shutdown_status`, emits a diagnostic and returns without releasing the thread handle or runtime storage.
-- JVM destruction is now centralized in `ck_runtime_destroy_jvm()`. On `JNI_ERR`, the helper preserves `runtime->vm`, the queue, the singleton publisher binding and JVM-backed storage. Only `JNI_OK` clears the VM pointer, unbinds the queue and unloads the JVM module.
-- Under `CKARTA_TEST_BUILD` only, the test uses a fake JNI Invocation API vtable whose `DestroyJavaVM` callback first returns `JNI_ERR`, then `JNI_OK`. It verifies the failure case leaves the VM and queue binding intact, a second queue cannot bind while the original remains bound, and the success case unbinds/clears the VM. These hooks are excluded from the product ABI.
-- A second test supplies an invalid Win32 thread HANDLE to the real `ck_runtime_shutdown()` path. `WaitForSingleObject` returns `WAIT_FAILED`, `GetLastError` reports `ERROR_INVALID_HANDLE` (6), and the test confirms the error is persisted while the bootstrap handle, runtime and queue remain pinned.
+- 在 `CKARTA_TEST_BUILD` 下新增 one-shot wait failure injection，分別指向 bootstrap-init join、dispatch-worker join、shutdown join；production ABI 不包含這些 test hooks。
+- Bootstrap-init 測試以無效的 `JAVA_HOME` 子目錄使 JVM bootstrap 失敗，再在 bootstrap thread join site 注入 `WAIT_FAILED`。測試確認 thread、runtime 與 completion queue 保留，並先等待真實 thread 結束再做測試清理。
+- Dispatch-worker 測試使 mock `AttachCurrentThread` 失敗，並在該 worker 的 join site 注入 `WAIT_FAILED`。test hook 複製 thread HANDLE，讓測試可等待實際 worker 結束；production failure path 仍保留 worker/runtime backing storage，不以測試清理方式改變產品策略。
+- fake JVM lifecycle model 分別驗證成功及部分失敗：部分失敗會停止 admission、啟動 executor shutdown、釋放一項 mock resource，但仍留下 active native publisher；Ckarta 必須保留 VM pointer、queue 與 singleton callback binding。另一個獨立 mock VM 驗證 `JNI_OK` 的清理路徑。測試不會在部分拆解的 mock VM 上重試 DestroyJavaVM。
+- 以上新增測試隨 run 1158 通過 Windows UCRT64 Debug Build and test。
 
-**CI:**
-- Run [#1098](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52663138209), commit `f62fcd842b43b152a78131728307805f4484ac61`, passed pinned-runtime reinitialization rejection and worker-join admission shutdown.
-- Run [#1104](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52663459919), commit `2b27cfa35439952d48a9a1bc66d7777f03c0da0a`, passed shutdown join-error persistence.
-- Run [#1105](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52663495993), commit `0b424687d87ec66bf04ab37e1ce5997119133fdd`, passed final diagnostic-format revision.
-- Run #1113 (ID 52664632513, commit `52e0e95ef522e484932d1f26e07921e4f23292d8`) passed both fault-path tests, Debug Build and test, Release build, Clean and PE audits.
-- Run [#1115](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52664812578), commit `8fb5f7791ee1ee21f7859f4138c3ceaa0c38bcd0`, passed the complete workflow. Its log includes the expected `CKARTA_SHUTDOWN_JOIN_ERROR wait=4294967295 os_error=6`, and reports Debug/Release build success, PE mitigation flags `00000160`, and import closure `roots=2`.
+## 4. TLS/OpenSSL 規格覆核與正式化
 
-**Remaining limits of these tests:** the fake JNI vtable injects the Invocation API result at Ckarta's destroy boundary. It does not reproduce HotSpot internally failing after partially dismantling a live JVM. The invalid-handle test exercises the real `WAIT_FAILED` branch, but does not simulate a scheduler-induced or transient kernel wait failure. The separate bootstrap-init and dispatch-worker join-failure branches retain their own code paths and still merit dedicated fault-injection coverage. Do not treat deterministic branch tests as proof of every OS/JVM teardown race.
+### 原文件的缺漏
 
-### Peer reset, EOF and local close cancellation
+重新按 `WORKING_RULES` 指定順序讀取文件，無法從當時的規範可靠推出下列產品要求：TLS 預設啟用、TLS 是核心元件、OpenSSL 以外部 shared DLL 動態載入，以及 build 必須將兩個 DLL 複製至 executable 旁。因此這是文件上的真實缺漏，本輪已補入 canonical documents。
 
-- Added a loopback test where the client sets `SO_LINGER={1,0}` and abortively closes while the server has a pending `WSARecv`.
-- The required result is a failed receive with zero bytes, `cancelled_by_close == false`, and `peer_eof == false`. Graceful FIN remains a successful zero-byte receive with `peer_eof == true`. A local owner-initiated `closesocket` remains separately classified by `cancelled_by_close`.
-- The first strict test expected `WSAECONNRESET` and failed. A diagnostic run observed raw IOCP completion status 64 (`ERROR_NETNAME_DELETED`). The final test accepts either Winsock `WSAECONNRESET` or the observed Win32 `ERROR_NETNAME_DELETED`, without translating or rewriting `ck_net_io_result_t.error`.
-- Microsoft documents `WSAECONNRESET` as the Winsock semantic for a remote stream reset; `GetQueuedCompletionStatus` reports failed-I/O status through `GetLastError`, a Win32 status namespace. Microsoft lists `ERROR_NETNAME_DELETED` (64) with the message “The specified network name is no longer available.”（「指定的網路名稱已無法使用。」）This observed code is not claimed as a universal mapping from `WSAECONNRESET`.
-- The reset/EOF/local-cancellation distinction passed Windows UCRT64 Actions run [#1076](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52661807794), commit `7167ddd5410c6d35f998facffce210fc27bf44c7`.
+### 新的 normative contract
 
-### Previous security follow-up still verified
+- TLS 是 C data plane 核心組件，不是 optional build feature。
+- 產品預設配置必須啟用 TLS listener；預設 listener 缺少或無效的 certificate/key 時，configuration validation 或 startup 必須失敗，不得默默降級成 plaintext HTTP。
+- 若提供 plaintext listener，必須是另外明確配置的 endpoint，不得繼承 TLS connection 的 secure attributes。
+- UCRT64 選用 OpenSSL external shared DLLs，採 PE dynamic imports，不靜態連結 OpenSSL。
+- TLS 的 SNI、有效 HTTP Host/authority、client-certificate authentication result 必須在授權前綁定至同一 request context。沒有實際 TLS negotiation，不得虛構 Servlet secure-transport attributes。
 
-- Pointer-free JNI completion ABI, fatal handling of unknown private completion status, explicit HTTP/0.9 rejection, stack protector and PE mitigation audit passed run [#1059](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52657364472).
-- Same-connection normal concurrent receive/send and close-time double-completion retirement passed run [#1061](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52657987940).
-- Fatal completion test assertions for `shutdown_requested` and `shutdown_status` passed run [#1063](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52658710347).
-- Runs #1076, #1077, #1078, #1098, #1104, #1105, #1113 and #1115 passed their applicable Debug Build and test, Release build and Clean steps. Debug/release PE audits report `DllCharacteristics=0x0160` (HIGH_ENTROPY_VA, DYNAMIC_BASE and NX_COMPAT), and PE import closure reports `roots=2`.
+### build/deployment implementation
 
-The initial peer-reset runs #1065 and #1070 failed because the test assumed only `WSAECONNRESET`; #1070 supplied raw diagnostic status 64. The test was corrected from this observation and official API contracts, then passed in #1076. Those failures are not counted as passes.
+Repository 中沒有 `build.h`。DLL 複製是 build-time operation，應由既有唯一 build authority `scripts/build.sh` 實作，而不是新增或假定有一個 C header。
 
-## Canonical documents updated
+`scripts/build.sh` 現在：
 
-- `docs/CANCELLATION_MODEL.md`, `docs/CONNECTION_OWNERSHIP.md`, `docs/EVENT_BACKEND.md`: record remote abortive reset vs graceful EOF vs local close cancellation, exact-once operation retirement, and the observed Win32 completion status.
-- `docs/REFERENCE_SOURCES.md`: add Microsoft WSARecv, closesocket, GetQueuedCompletionStatus, WaitForSingleObject and system-error references. Winsock semantic errors and raw IOCP/Win32 completion statuses are kept distinct.
-- `docs/JNI_ABI.md`, `docs/THREAD_MODEL.md`, `docs/STARTUP_STATE_MACHINE.md`, `docs/ENTRYPOINT_DESIGN.md`: specify process-lifetime retention of callback binding, closed queue, runtime, locks, JVM module, class-path/configuration, requests and worker args if JVM destruction or worker/bootstrap joining fails. A pinned runtime cannot be reinitialized. Test-only failure injection is documented. The software/JNI completion IOCP is distinguished from the standalone socket-associated network IOCP.
-- `docs/WORK_STATE.md`, `docs/WORK_LOG.md` and this report: record omissions, corrective changes, CI evidence and remaining gates.
+1. 當 product/test source selection 包含 `c/tls/*.c` 時，以 `-Wl,-Bdynamic -lssl -lcrypto` 動態連結，並要求產生的 executable 直接匯入 `libssl-4-x64.dll`。
+2. 檢查 executable 的 PE imports。只要直接匯入其中一個 OpenSSL DLL，或 TLS source 要求 OpenSSL，就必須同時部署以下兩個檔案：
+   - `/ucrt64/bin/libcrypto-4-x64.dll`
+   - `/ucrt64/bin/libssl-4-x64.dll`
+3. 將兩個 DLL 複製至各該 executable 所在目錄，並以 byte comparison 確認 copy 未變更。即使 `libcrypto` 只由 `libssl` 傳遞匯入、未出現在 executable 的直接 import table，也會一起複製。
+4. 在複製後由 recursive PE import audit 驗證 DLL dependency closure；不能以 developer 的 `/ucrt64/bin` PATH 作為產品 runtime fallback。
+5. 同一 staging helper 適用 product 與 test executables。CI workflow 安裝 UCRT64 OpenSSL package。
 
-No duplicate root rule, specialist document or document owner was added; existing document ownership remained authoritative.
+### 真正執行過的部署測試
 
-## Remaining gates
+新增 `tests/build/openssl_import_probe.c`，以 `SSL_CTX_new(TLS_method())` 實際產生 `libssl` shared import。run 1158 log 明確顯示：
 
-1. Add fault injection for the separate startup-failure bootstrap join and dispatch-worker join paths; the current invalid-handle case exercises `ck_runtime_shutdown()`, not those two call sites.
-2. Add a failure test that models a partially dismantled JVM rather than returning `JNI_ERR` directly from a fake Invocation API vtable; retain the existing explicit limitation that a fake result cannot reproduce HotSpot internal state changes.
-3. Expand IOCP close-vs-success coverage across repeated/multiple operations, peer-reset variants, stale-generation reuse, multi-connection peer disconnect and global shutdown drain.
-4. Integrate request/owner/lifetime tokens into production network completion handling. The standalone owner currently validates runtime completion key and connection generation only.
-5. Integrate Winsock receives/sends with HTTP input/parser and response output cursors; test framing, pipelining, backpressure, response status and close behavior.
-6. Add production IOCP worker pool/sharding and process/JVM shutdown drain before claiming a complete network server.
-7. TLS/SNI/Host/client-certificate binding, Servlet routing/security constraints and Servlet 6.1 TCK remain unimplemented.
-8. Clang/LLVM ASan/UBSan profile, fuzzing, PowerShell isolated-PATH runtime probe, independent clean-machine launch and reproducible Windows benchmarks remain unverified.
+- `CKARTA_OPENSSL_DLL_STAGED` 將 `libcrypto-4-x64.dll` 及 `libssl-4-x64.dll` 從 `/ucrt64/bin` 複製到 `build/debug/tests`。
+- PE audit 將 `libssl-4-x64.dll` 解析至 probe EXE 所在目錄；再將 `libcrypto-4-x64.dll` 解析至同一目錄，並檢查後續 imports。
+- audit 最終報告 `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`。
+- child process 的 `PATH` 限定為 Windows `System32` 後，log 出現 `CKARTA_OPENSSL_APP_LOCAL_LOAD_OK ... path_scope=System32`；probe 成功退出。
+- Debug Build and test、Release build、Clean 以及整個 run 1158 均成功。
 
-## Verified external authority
+這項 probe 驗證 dynamic import、DLL pair app-local copy、遞迴 PE closure 和 loader 可在沒有 UCRT64 PATH 時啟動。**它不是 TLS handshake 測試，也不表示產品 executable 已有 TLS。**
 
-Microsoft, *WSARecv function (winsock2.h)*:
-https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsarecv
+### 精確技術區分
 
-Microsoft, *closesocket function (winsock.h)*:
-https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-closesocket
+PE 格式本身沒有規定 DLL 必須放在 EXE 旁。把 DLL 部署在 application directory 是 Ckarta 選擇的 application-local deployment policy，利用 Windows 對 unpackaged application 的 DLL search order：application directory 先於一般 PATH 搜尋。本專案的 PE dependency audit 與 PATH-restricted probe 已驗證這個政策。兩個 DLL 也不等於完整 OpenSSL runtime data：CA bundle、OpenSSL configuration、應用程式 certificate/private key 仍是分開的 runtime resources。
 
-Microsoft, *GetQueuedCompletionStatus function (ioapiset.h)*:
-https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-getqueuedcompletionstatus
+MSYS2 UCRT64 OpenSSL package metadata（本輪檢查版本 4.1.1-3）列出上述兩個 DLL，並聲明依賴 `mingw-w64-ucrt-x86_64-ca-certificates`。
 
-Microsoft, *WaitForSingleObject function (synchapi.h)*:
-https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject
+## 5. 文件變更
 
-Microsoft, *System Error Codes (0-499)*:
-https://learn.microsoft.com/en-us/windows/win32/debug/system-error-codes--0-499-
+本輪更新的 canonical documents：
 
-Oracle, *Java Native Interface Specification*, Java SE 21:
-https://docs.oracle.com/en/java/javase/21/docs/specs/jni/
+- `docs/rules/PROJECT_CONTRACTS.md`：TLS core/default-on/no-silent-downgrade product contract。
+- `docs/ARCHITECTURE.md`：在目標 C data-plane pipeline 中放入 TLS record/channel state machine。
+- `docs/DESIGN_DECISIONS.md`：選定 UCRT64 OpenSSL shared DLL；TLS library 不再列為未決項目。
+- `docs/CORE_CONFIGURATION_CANDIDATES.md`：將 TLS 配置標明為 core configuration，預設 TLS listener enabled。
+- `docs/SECURITY_BASELINE.md`：default-on TLS、certificate/key fail-closed、SNI/Host/client-certificate binding 及不得虛構 secure attributes。
+- `docs/BUILD_SYSTEM.md`：動態連結、DLL pair staging、PE audit 與 OpenSSL import probe 的具體規則。
+- `docs/REFERENCE_SOURCES.md`：核實 MSYS2 package 與 Microsoft DLL search/security 文件及網址。
+- `docs/DOCUMENT_MAP.md`：指定 TLS contract 與 OpenSSL build/deployment 的文件權責。
+- `README.md`、`docs/WORKING_TREE.md`：明確區分「TLS 是核心預設產品契約」與「TLS implementation 尚未完成」。
+- `docs/WORK_STATE.md`、`docs/WORK_LOG.md`、本報告：記錄缺漏、修正、測試與下一步。
 
-Jakarta Servlet Team, *Jakarta Servlet Specification*, Version 6.1:
-https://jakarta.ee/specifications/servlet/6.1/jakarta-servlet-spec-6.1.html
+未新增 `build.h`，也未改變 `WORKING_RULES` 的文件權責架構。
+
+## 6. CI 歷史與目前測試結論
+
+- Runs #1140–#1146 的中間提交曾因 `tests/jni/ck_runtime_completion_test.c` 的 unused variable `i` 違反 `-Werror` 而失敗。移除未使用變數後，run [#1147](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668349733) 成功。
+- Run [#1151](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668444211) 已先驗證 JNI 新 fault-injection tests 與 OpenSSL conditional build helper。
+- Run [#1153](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668813970) 驗證 OpenSSL import probe、app-local staging 與 PE closure。
+- 最嚴格的完整驗證是 run [#1158](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52668916781)，commit `14d81d77ce6f3993a262a7a124ef7e35a24feb0d`；所有 workflow steps 均成功。log 包含 DLL staging、PE resolution、System32-only load、JNI join failure diagnostics、`CKARTA_SMOKE_OK`、Debug `CKARTA_BUILD_OK` 及 Release `CKARTA_BUILD_OK`。
+- run 1158 之後的最終文件修正未更動任何 source/build/test 檔案。若需要完全依當前 branch HEAD 重新驗證文件變更，可檢查最新 Actions run；本輪 source/build/test evidence 的精確基準仍是 run 1158 的 commit。
+
+## 7. 明確尚未完成／不可宣稱的部分
+
+- 沒有 production TLS source、TLS record engine、handshake、certificate/key lifecycle、SNI host selection、client-certificate policy integration 或 TLS-to-HTTP byte-stream integration。default-on 是已正式化的目標產品契約，不是目前 smoke EXE 已提供 HTTPS 的事實。
+- 沒有 production listener worker pool/sharding、multi-connection dispatch、global network completion drain，亦未把 request/owner/lifetime identity tokens 整合到 production completion handling。
+- Winsock receive span 尚未接入 HTTP parser/input state；HTTP output cursor、pipelining、backpressure 與網路 response/close semantics 仍未整合。
+- Servlet routing/security constraint enforcement、完整 Servlet container 與 Servlet 6.1 TCK 尚未完成。
+- JNI fault injection 是 deterministic Win32/JNI boundary testing；不能證明每種 HotSpot partial teardown、hardware failure 或 scheduler race。
+- OpenSSL probe 不是 TLS handshake/certificate validation 測試。CA bundle、OpenSSL config、應用程式 certificate/private key 的正式 deployment/configuration 尚待設計。
+- 獨立 clean Windows machine deployment、完整 production PATH lockdown、fuzz/sanitizer profile 及 reproducible performance benchmark 仍是獨立驗收項目。
+
+## 8. 下一個工作順序
+
+依 `WORK_STATE.md` 的 gates 繼續，不要跳過依賴順序：
+
+1. 擴充 standalone connection-owner regression：repeated/multiple pending operations、更多 close-vs-success schedules、stale-generation rejection、multi-connection peer disconnect、exact-once retirement under concurrency。
+2. 將 request/owner/lifetime identity tokens 整合至 production network completion handling。
+3. 將 Winsock receive/output cursor 與既有 HTTP parser/input/body/response state machines 整合；加入 framing、pipelining、backpressure、status、connection-close 測試。
+4. 實作 production IOCP worker pool/sharding 與 global network drain，整合 process/JVM shutdown。
+5. 按已決定的 OpenSSL shared-DLL contract 實作 TLS listener/handshake/data path、certificate/key loading、SNI/Host/client-certificate binding 與 TLS regression tests；預設配置必須啟用 TLS 且 fail closed。
+6. 完成 Servlet routing/security constraints，再進行 Servlet 6.1 TCK。
+7. 之後處理 fuzzing、sanitizer、clean-machine deployment 與 benchmark gates。
+
+## 9. 已核實的外部參考
+
+MSYS2 Packages, *Package: mingw-w64-ucrt-x86_64-openssl*, UCRT64 repository，版本 4.1.1-3；核對 DLL filenames 與 package dependency metadata：
+https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-openssl?repo=ucrt64
+
+Microsoft, *Dynamic-link library search order*；unpackaged app 的標準 safe search order 把 application directory 放在 PATH 之前：
+https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-search-order
+
+Microsoft, *Dynamic-Link Library Security*；說明 DLL search path poisoning / preloading risk 與安全載入建議：
+https://learn.microsoft.com/en-us/windows/win32/dlls/dynamic-link-library-security
+
+既有 Winsock/IOCP/JNI/Servlet 規格與 source references 持續由 `docs/REFERENCE_SOURCES.md` 維護。

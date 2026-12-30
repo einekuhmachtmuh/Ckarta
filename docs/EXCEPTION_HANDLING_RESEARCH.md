@@ -9,7 +9,7 @@
 3. Java Servlet exception 屬 Java container/application semantics；不能把 Java Throwable 的內部實作細節直接暴露成 C ABI。
 4. HTTP status 是 protocol outcome，不是通用 error taxonomy。400、503、502、504、500 可以各自對應不同 failure source。
 5. cancellation、timeout、client disconnect 是 lifecycle/control events，不應全部包裝成 exception。
-6. invariant violation、memory corruption、不可恢復 JVM/native failure 必須走 fatal/controlled-shutdown path，不得假裝成普通 request failure。
+6. invariant violation、memory corruption、不可恢復 JVM/native failure 必須走 fatal/controlled-shutdown path，不得假裝成普通 request failure。 Private JNI completion ABI 收到未定義 status 也是 runtime protocol invariant violation：必須 fail closed 並觸發 controlled shutdown，不得把它轉譯為 request-level HTTP 500。
 7. 所有 error path 都必須與 success path 一樣證明 ownership、lifetime、cleanup、observability 與 exactly-once terminal transition。
 
 ## 2. Nginx 交叉比對
@@ -249,6 +249,8 @@ https://doi.org/10.1109/MC.2004.219
 11. fuzz/negative tests 及 sanitizer coverage。
 
 ## 17. 目前 `ck_error` 狀態
+
+未知 JNI completion status 現被視為 FATAL private-ABI violation：C 端保留 correlation request id/status 診斷、設定 runtime shutdown request 並回傳 CK_RUNTIME_COMPLETION_FATAL；該 request 不會被偽裝成 APPLICATION/INTERNAL HTTP 500。Java application exception (-1) 與 executor rejection (-2) 仍分別映射至 APPLICATION 與 RESOURCE。此規則僅適用於未定義 completion status，不表示 Ckarta 能偵測或自動恢復任意 memory corruption。
 
 `ck_error_t` 已接入 `ck_request_t`。失敗路徑採 `RUNNING → FAILING → FAILED`：CAS 唯一決定 failure winner，winner 寫入 error record，最後以 release-store 發布 `FAILED`；讀者 acquire-load 看到 `FAILED` 後才可讀取 error。這避免先前的 error payload publication data race。
 

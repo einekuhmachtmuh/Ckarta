@@ -130,7 +130,7 @@ int main(void)
 	assert(runtime.shutdown_requested == 0);
 
 	completion.lifetime_token = requests[0].descriptor.lifetime_token;
-	completion.request_id++;
+	completion.request_id = 999U;
 	assert(ck_completion_queue_push(&runtime.completion_queue,
 			&completion) == 0);
 	assert(ck_runtime_poll_completion(&runtime, requests, 3) == -3);

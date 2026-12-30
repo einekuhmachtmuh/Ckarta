@@ -221,6 +221,16 @@ if [[ "$MODE" == "debug" ]]; then
     stage_openssl_runtime "$TEST_DIR/$name.exe" "$test_has_tls"
   }
 
+  # Exercise dynamic OpenSSL imports even before a production TLS source exists.
+  # The probe's direct libssl import pulls libcrypto transitively; staging must
+  # still place both DLLs beside the probe before the recursive PE audit.
+  OPENSSL_PROBE="$TEST_DIR/openssl-import-probe.exe"
+  "$GCC" "${COMMON_FLAGS[@]}" "$ROOT/tests/build/openssl_import_probe.c" \
+    "${LINK_FLAGS[@]}" -Wl,-Bdynamic -lssl -lcrypto -o "$OPENSSL_PROBE"
+  stage_openssl_runtime "$OPENSSL_PROBE" "0"
+  bash "$ROOT/scripts/audit_pe_dependencies.sh" \
+    "$OPENSSL_PROBE" "$JAVA_HOME_UNIX/bin/server/jvm.dll"
+
   compile_test config-load tests/config_load_test.c c/config/ck_config.c
   compile_test error tests/error/ck_error_test.c c/error/ck_error.c
   compile_test jni-completion-status tests/jni/ck_runtime_completion_test.c \
@@ -258,6 +268,7 @@ if [[ "$MODE" == "debug" ]]; then
   MSYS2_ARG_CONV_EXCL='*' "$JAVAC" --release 21 -cp "$JAVA_TEST_CP" \
     -d "$JAVA_TEST_DIR_WIN" "${JAVA_TEST_SOURCES_WIN[@]}"
 
+  "$OPENSSL_PROBE"
   "$TEST_DIR/config-load.exe" tests/config/valid.conf
   if "$TEST_DIR/config-load.exe" tests/config/invalid.conf; then
     fail "invalid configuration was unexpectedly accepted"

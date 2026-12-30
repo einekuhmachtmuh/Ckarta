@@ -63,7 +63,7 @@ C main
 
 ## 6. C main 責任
 
-C main 負責 process lifecycle（程序生命週期）、native configuration、native runtime、listener／socket、C worker、JVM bootstrap coordination（JVM 啟動協調）與 shutdown coordination（停止協調）。
+C main 負責 process lifecycle（程序生命週期）、native configuration、native runtime、listener／socket、C worker、JVM bootstrap coordination（JVM 啟動協調）與 shutdown coordination（停止協調）。 The owner storage passed to bootstrap/JNI workers must outlive every possible reference: the current smoke entry point uses static-duration configuration, runtime and request objects. If a bootstrap/submission thread cannot be joined or DestroyJavaVM fails, retain these objects and the borrowed class-path/configuration allocation until process termination; do not let a stack frame or ordinary config cleanup invalidate them.
 
 C main 本身不應把所有 JVM 工作直接塞進 primordial thread；應建立並管理 bootstrap thread，等待 JVM/container ready，再決定何時開放 network admission（網路准入）。
 

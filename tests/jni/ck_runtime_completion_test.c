@@ -98,6 +98,7 @@ int main(void)
 	InterlockedExchange(&mock_partial_jvm_state.admission_open, 1);
 	InterlockedExchange(&mock_partial_jvm_state.native_publisher_active, 1);
 	InterlockedExchange(&mock_success_jvm_state.admission_open, 1);
+	InterlockedExchange(&mock_success_jvm_state.native_publisher_active, 1);
 	memset(&runtime, 0, sizeof(runtime));
 	InitializeCriticalSection(&runtime.lock);
 	InitializeConditionVariable(&runtime.condition);
@@ -161,36 +162,8 @@ int main(void)
 	assert(runtime.sync_initialized == 0);
 	assert(runtime.completion_queue_initialized == 0);
 
-	/*
-	 * Exercise both sides of DestroyJavaVM using a fake Invocation API
-	 * vtable. Failed destruction must retain the queue binding and VM;
-	 * successful destruction releases the binding and clears the VM.
-	 */
-	memset(&teardown_runtime, 0, sizeof(teardown_runtime));
-	InitializeCriticalSection(&teardown_runtime.lock);
-	InitializeConditionVariable(&teardown_runtime.condition);
-	teardown_runtime.sync_initialized = 1;
-	teardown_runtime.vm = &partial_mock_vm;
-	assert(ck_completion_queue_init(&teardown_runtime.completion_queue) == 0);
-	teardown_runtime.completion_queue_initialized = 1;
 	memset(&other_queue, 0, sizeof(other_queue));
 	assert(ck_completion_queue_init(&other_queue) == 0);
-	assert(ck_runtime_test_bind_completion_queue(
-			&teardown_runtime.completion_queue) == 0);
-	assert(ck_runtime_test_destroy_jvm(&teardown_runtime) == JNI_ERR);
-	assert(InterlockedCompareExchange(
-			&mock_partial_jvm_state.admission_open, 0, 0) == 0);
-	assert(InterlockedCompareExchange(
-			&mock_partial_jvm_state.executor_shutdown_started, 0, 0) == 1);
-	assert(InterlockedCompareExchange(
-			&mock_partial_jvm_state.partial_resource_released, 0, 0) == 1);
-	assert(InterlockedCompareExchange(
-			&mock_partial_jvm_state.native_publisher_active, 0, 0) == 1);
-	assert(teardown_runtime.vm == &partial_mock_vm);
-	assert(teardown_runtime.shutdown_status == JNI_ERR);
-	assert(teardown_runtime.completion_queue.initialized == 1);
-	assert(ck_runtime_test_bind_completion_queue(&other_queue) != 0);
-	/* Keep this partially dismantled mock runtime pinned until process exit. */
 
 	/*
 	 * A separate, independent mock VM models the successful destruction
@@ -209,7 +182,13 @@ int main(void)
 			&successful_teardown_runtime.completion_queue) == 0);
 	assert(ck_runtime_test_destroy_jvm(&successful_teardown_runtime) == JNI_OK);
 	assert(InterlockedCompareExchange(
+			&mock_success_jvm_state.admission_open, 0, 0) == 0);
+	assert(InterlockedCompareExchange(
+			&mock_success_jvm_state.executor_shutdown_started, 0, 0) == 1);
+	assert(InterlockedCompareExchange(
 			&mock_success_jvm_state.native_publisher_active, 0, 0) == 0);
+	assert(InterlockedCompareExchange(
+			&mock_success_jvm_state.partial_resource_released, 0, 0) == 1);
 	assert(successful_teardown_runtime.vm == NULL);
 	assert(successful_teardown_runtime.completion_queue.initialized == 1);
 	assert(ck_runtime_test_bind_completion_queue(&other_queue) == 0);
@@ -218,6 +197,37 @@ int main(void)
 	ck_runtime_destroy(&successful_teardown_runtime);
 	ck_completion_queue_destroy(&other_queue);
 	assert(successful_teardown_runtime.sync_initialized == 0);
+
+	/*
+	 * Exercise both sides of DestroyJavaVM using a fake Invocation API
+	 * vtable. Failed destruction must retain the queue binding and VM;
+	 * successful destruction releases the binding and clears the VM.
+	 */
+	memset(&teardown_runtime, 0, sizeof(teardown_runtime));
+	InitializeCriticalSection(&teardown_runtime.lock);
+	InitializeConditionVariable(&teardown_runtime.condition);
+	teardown_runtime.sync_initialized = 1;
+	teardown_runtime.vm = &partial_mock_vm;
+	assert(ck_completion_queue_init(&teardown_runtime.completion_queue) == 0);
+	teardown_runtime.completion_queue_initialized = 1;
+	assert(ck_runtime_test_bind_completion_queue(
+			&teardown_runtime.completion_queue) == 0);
+	assert(ck_runtime_test_destroy_jvm(&teardown_runtime) == JNI_ERR);
+	assert(InterlockedCompareExchange(
+			&mock_partial_jvm_state.admission_open, 0, 0) == 0);
+	assert(InterlockedCompareExchange(
+			&mock_partial_jvm_state.executor_shutdown_started, 0, 0) == 1);
+	assert(InterlockedCompareExchange(
+			&mock_partial_jvm_state.partial_resource_released, 0, 0) == 1);
+	assert(InterlockedCompareExchange(
+			&mock_partial_jvm_state.native_publisher_active, 0, 0) == 1);
+	assert(teardown_runtime.vm == &partial_mock_vm);
+	assert(teardown_runtime.shutdown_status == JNI_ERR);
+	assert(teardown_runtime.completion_queue.initialized == 1);
+	assert(ck_runtime_test_bind_completion_queue(&other_queue) != 0);
+	/* Keep this partially dismantled mock runtime pinned until process exit. */
+	ck_completion_queue_destroy(&other_queue);
+
 
 	/*
 	 * A real invalid Win32 thread handle forces the shutdown join-failure

@@ -166,7 +166,6 @@ static void ck_net_accept_test_shutdown_publication_gate(void)
 	SOCKET client = INVALID_SOCKET;
 	uintptr_t thread_value;
 	HANDLE shutdown_thread;
-	DWORD wait_result;
 	DWORD elapsed = 0;
 
 	memset(&runtime, 0, sizeof(runtime));

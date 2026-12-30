@@ -167,7 +167,6 @@ int main(int argc, char **argv)
 	int test_passed = 0;
 	int runtime_initialized = 0;
 	int saturation_attempted = 0;
-	int fatal_test_passed = 0;
 	int expected_shutdown_status = 0;
 	int cleanup_status = 0;
 
@@ -279,7 +278,6 @@ int main(int argc, char **argv)
 		goto cleanup;
 	}
 	expected_shutdown_status = -ERROR_INVALID_DATA;
-	fatal_test_passed = 1;
 	printf("CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK\n");
 
 cleanup:

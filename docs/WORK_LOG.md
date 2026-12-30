@@ -690,3 +690,8 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - This complements the JAVA-9 unit regression (fake publisher) and C classifier regression (synthetic completion) by exercising the real Java-to-native callback handoff end to end.
 - Updated JNI ABI, error matrix, exception research, function flow, build, work state and handoff report.
 - Source/read-back only at commit preparation. Exact-commit Windows UCRT64 workflow is pending; no local Windows execution is claimed.
+
+## 2026-12-30 — Remove unused JAVA-9 integration-test flag before CI
+
+- The post-write source review identified a test-only local that was set but never read. Removed it before accepting any CI evidence, keeping the -Wall/-Wextra/-Werror build clean.
+- The corrected source commit owns the end-to-end verification; the parent commit is not treated as a successful test result.

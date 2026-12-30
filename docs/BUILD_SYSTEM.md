@@ -88,6 +88,7 @@ UCRT64 smoke executable 編譯：
 - `c/completion/ck_completion_queue.c`
 - `c/net/ck_iocp_listener.c` (standalone IPv4 Winsock/AcceptEx lifecycle)
 - `c/net/ck_iocp_connection.c` (standalone tracked WSARecv/WSASend connection owner; not yet connected to main server flow)
+- `c/net/ck_iocp_worker.c` (low-level IOCP worker-pool implementation; compiled into the product source set but not started or wired by `main()`)
 - `c/net/ck_iocp_http_input.c` (standalone copy/release bridge from retired WSARecv results into `ck_http_input`; not yet called by production dispatch)
 - `c/net/ck_iocp_http_output.c` (standalone response serialization/final SEND result bridge; not yet called by production dispatch)
 - `c/http/ck_http_parser.c`
@@ -97,7 +98,7 @@ UCRT64 smoke executable 編譯：
 
 Java product source set 由 `java/` 編譯。
 
-**這仍不是 production network server。** Product source set compiles standalone IPv4 listener, connection-owner, HTTP input and HTTP output adapters; debug tests exercise the Winsock path through a separate loopback test. The main executable does not start the listener or create IOCP workers. Production dispatch, HTTP request/response facade mapping, JVM/process shutdown integration, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input。
+**這仍不是 production network server。** Product source set compiles standalone IPv4 listener, connection-owner, low-level IOCP worker-pool implementation, and HTTP input/output adapters; debug tests exercise these through separate loopback tests. `main()` does not start the listener or worker pool. Production dispatch, HTTP request/response facade mapping, JVM/process shutdown integration, TLS, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input。
 
 ## 7. Debug native/Java test inventory
 

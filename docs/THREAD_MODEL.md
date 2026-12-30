@@ -43,7 +43,7 @@ The completion queue is single-consumer. It uses a bounded fixed-size ring; prod
 
 The standalone listener/connection modules now own Winsock sockets and tracked AcceptEx/WSARecv/WSASend operations, but they do not create IOCP workers. Their loopback tests dequeue completions on the test thread. Socket submission and closesocket are serialized by listener/connection locks; operation storage and unreleased result references prevent premature teardown. The existing JNI smoke worker remains a one-shot submission thread, not the final server worker topology.
 
-Production IOCP worker pool/sharding, worker fairness, multi-connection dispatch, and integration with process/JVM shutdown remain unimplemented.
+The low-level worker implementation in `c/net/ck_iocp_worker.[ch]` exists, is compiled into the product source set, and is exercised by the `iocp-worker` two-worker AcceptEx/shutdown test. `main()` does not start the pool, and the listener/connection modules do not create workers. Production listener/worker dispatch wiring, worker sharding/fairness under production load, multi-connection HTTP dispatch, and process/JVM coordination remain pending.
 
 
 ## Future network worker shutdown contract
@@ -55,7 +55,7 @@ The network worker pool remains alive while listener/connection sockets are clos
 
 ## Standalone listener/connection loopback slice
 
-The standalone listener/connection modules do not start IOCP workers. Their test thread dequeues AcceptEx/WSARecv/WSASend completions and retires them explicitly. Listener and connection locks serialize socket submission against closesocket and context update. Listener/connection objects must remain alive until pending operations and unreleased result references reach zero.
+The standalone listener/connection modules do not start IOCP workers. Their listener/connection loopback test dequeues AcceptEx/WSARecv/WSASend completions on the test thread and retires them explicitly; the separate `iocp-worker` test exercises the worker pool. Listener and connection locks serialize socket submission against closesocket and context update. Listener/connection objects must remain alive until pending operations and unreleased result references reach zero.
 
 ## Concurrency-security review rules
 

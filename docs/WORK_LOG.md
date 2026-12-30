@@ -476,3 +476,9 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Reviewed Apache httpd CVE-2019-0217, Tomcat CVE-2024-50379/56337, and Tomcat CVE-2024-52317, including the upstream Tomcat resource-lock and request/response-recycle fixes. Exact version scope and links are preserved in `docs/REFERENCE_SOURCES.md`; the cases are not treated as evidence of Ckarta exposure.
 - Added mandatory rules for multi-field invariants, request identity isolation, atomic check/use, exactly-once reclamation, lock/callback boundaries, failure-path parity and controlled interleaving tests. Supporting peer-reviewed studies: Lu et al. (ASPLOS 2008), Qiu et al. (MSR 2022), and Llorente-Vazquez et al. (IEEE Access 2023).
 - Updated build, thread, security, reference, runtime-engineering, work-state, work-log and handoff documents. Document ownership did not change, so `DOCUMENT_MAP.md` required no structural update.
+
+## 2026-12-30 — Verify IOCP worker link correction on UCRT64
+
+- Windows UCRT64 Actions run #1209 (ID `52682938648`, exact source/test HEAD `9846f00b2c16d0bc11d6bd8c4d2e66811628871c`) completed successfully. Environment verification, `make test`, Release build, Clean and JDK/checkout post-job cleanup all passed.
+- The workflow log contains the Debug PE mitigation/import audit, OpenSSL app-local load probe, Servlet/native request smoke markers and `CKARTA_BUILD_OK mode=debug`; Release likewise completed its PE audits and `CKARTA_BUILD_OK mode=release`. The canonical build script executes `build/debug/tests/iocp-worker.exe` as part of `make test`, so the repaired test was run, not merely linked.
+- Updated the worker-model documentation to distinguish the compiled low-level IOCP worker pool and two-worker loopback test from production startup/wiring. `main()` currently does not start the pool; production HTTP/Servlet dispatch and global drain remain pending.

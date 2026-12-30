@@ -18,7 +18,7 @@
 - Windows JDK JNI include path 使用 `include` + `include/win32`；不得使用 `include/linux`。
 - Windows Actions workflow 使用 Windows 2022、MSYS2 UCRT64、Windows JDK 21，僅觸發 UCRT64-dev。
 - Build target 是 JNI/software-completion smoke + transport-independent HTTP core，不是完整 Web server。
-- Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；source/build update 已加入 `-fstack-protector-strong`、PE ASLR/NX linker flags 與 DllCharacteristics audit，這些新增 mitigation 的 exact-HEAD CI 尚待驗證；release 另有 isolated-PATH PowerShell runtime probe。
+- Debug/release 會自動遞迴 audit `ckarta.exe` 與 Windows JDK 21 `jvm.dll` 的 static PE imports；build 使用 `-fstack-protector-strong` 並要求 PE ASLR/NX flags。Debug/release PE audit 均驗證 DllCharacteristics=`0x0160`（HIGH_ENTROPY_VA、DYNAMIC_BASE、NX_COMPAT）；run 1059/1061 通過。Release 另有 isolated-PATH PowerShell runtime probe。
 
 ## 3. Implemented source slices
 
@@ -44,7 +44,7 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 - Completion queue concurrent producer/capacity/blocked producer wakeup/close。
 - HTTP parser/chunked/input/request-body/response serialization。
 - 新增 HTTP parser security regressions：NUL/CTL/bare CR/LF/DEL、Host 缺失/重複/格式、request-line SP/HTAB/backslash/%-escape、CL 空值/逗號/overflow、TE list/duplicate chunked/non-final chunked/CL+TE、414/501 propagation、chunk extension 與 data/trailer CRLF。Follow-up tests cover request-target form/method association, terminal chunked failure reuse, `(NULL, 0)` body feeds for both Content-Length and chunked framing, and rejection of next-request reuse after malformed chunked framing.
-- Winsock IOCP listener/connection loopback test：AcceptEx、accepted socket context/association、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、submit disposition (`PENDING` vs immediate success)、pending WSARecv cancellation、raw Win32 completion status + `cancelled_by_close` classification、operation/result busy guards、listener close with pending accept；新增同一 connection 普通 receive+send concurrent completion test（尚待 CI）；GitHub Actions run 980 是舊 cancellation baseline 的通過紀錄。
+- Winsock IOCP listener/connection loopback test：AcceptEx、accepted socket context/association、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、submit disposition (`PENDING` vs immediate success)、pending WSARecv cancellation、raw Win32 completion status + `cancelled_by_close` classification、operation/result busy guards、listener close with pending accept；新增同一 connection receive+send 同時 outstanding 的正常完成及 close 後雙 completion exactly-once retirement 測試，GitHub Actions run 1061 已通過。Run 980 是較早的 cancellation baseline。
 - Java AsyncContext、Servlet AsyncContext、ServletRequest async semantics。
 - Java `NativeRequest` metadata layout/range validation and read-only buffer views。
 - JNI/JVM smoke：Windows JDK 21 dynamic JVM load、兩筆 async dispatch、IOCP software completion、orderly stop。
@@ -52,13 +52,13 @@ Java `CkartaNativeAsyncBridge` 目前仍是未接上 native transport 的 protot
 ## 6. Explicitly pending
 
 - Production IOCP worker pool/sharding, multi-connection dispatch, global network completion drain, and integration with process/JVM shutdown.
-- Broader closesocket-vs-success completion races、同時 receive/send cancellation（新測試只涵蓋兩者並行完成，不是並行取消）、late completion/stale-generation tests, and global network shutdown drain remain pending.
+- Broader closesocket-vs-success races across repeated/multiple operations、late completion/stale-generation tests, multi-connection peer disconnect and global network shutdown drain remain pending. One same-connection simultaneous receive/send cancellation case now passes run 1061.
 - Standalone network connection owner validates completion key and connection generation, but request/owner/lifetime tokens are not yet integrated into network completions; production dispatch must validate cross-layer identities.
 - Protocol upgrade and TLS are not implemented; their state/identity rules are recorded as preconditions in cancellation/security documents.
 - IPv6/dual-stack listener policy; the current standalone AcceptEx slice is IPv4-only.
 - HTTP network input/output integration; the standalone connection owner exists but is not integrated with the HTTP state machines.
 - TLS、static/proxy、complete HTTP server、Servlet mapping/container、Servlet 6.1 TCK。
-- PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；static PE import-closure audit 已在 run 1026 baseline 成功，新增 PE mitigation audit 尚待新 run。
+- PowerShell isolated-PATH smoke 與獨立 clean Windows machine launch 仍待驗證；static PE import-closure 與 DllCharacteristics mitigation audits 在 run 1059/1061 的 debug/release builds 均成功。
 - Fuzz/sanitizer、reproducible Windows benchmarks。
 
 ## 7. Verification status
@@ -73,7 +73,7 @@ GitHub Actions 對該 baseline 的 run `52551936399` 在 `Verify UCRT64 environm
 
 Run 976–979 的失敗原因與更正軌跡見上文及 `docs/WORK_LOG.md`。Run 980 已通過全部 Windows UCRT64 workflow steps；本次取消狀態修正有實際 Windows CI 證據。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
 
-GitHub Actions run 1026（ID `52652446335`，commit `f9d9ab55b99573294798498f2850dba44c5fbe39`）通過 environment verification、debug Build and test、Release build 與 Clean generated build，是本輪安全 follow-up 開始前的 exact-HEAD 基線；本輪新增 JNI queue binding、fatal completion status、HTTP/0.9 tests、concurrent receive/send test、stack protector 與 PE mitigation check 尚未由該 run 覆蓋，必須等待其後的新 workflow run。
+GitHub Actions run 1059（ID `52657364472`，commit `1a1360875d18ffc39f495518e4f4a23e0b585415`）通過 environment verification、Debug Build and test、Release build、Clean；涵蓋 pointer-free JNI queue binding、fatal completion status test、HTTP/0.9 rejection tests、stack protector 及 PE mitigation audit。其後新增 simultaneous receive/send cancellation test；run 1061（ID `52657987940`，commit `d8f3319b456c8b1447b58d4208c2778a659f93e0`）再次通過所有 steps，包含該 cancellation test。兩次 debug/release PE audit 均報告 `flags=00000160`，PE import closure `roots=2`。
 
 ## 8. Winsock/IOCP audit outcome
 
@@ -87,12 +87,12 @@ GitHub Actions run 1026（ID `52652446335`，commit `f9d9ab55b99573294798498f285
 
 ## 9. Next gates
 
-1. Expand standalone owner coverage for close-vs-success races, simultaneous receive/send cancellation, peer reset, multiple pending operations, stale-generation rejection, multi-connection peer disconnect, and exact-once retirement under concurrency; ordinary concurrent receive+send completion now has a regression test.
+1. Expand standalone owner coverage for close-vs-success races across more schedules, peer reset, multiple pending operations, stale-generation rejection, multi-connection peer disconnect, and exact-once retirement under concurrency; one same-connection receive/send simultaneous-cancellation case now has a regression test.
 2. Integrate completed receive spans with the existing HTTP parser/input state and response output cursor; add framing/pipelining/backpressure transport tests.
 3. Add production IOCP workers/sharding and a global network drain, then integrate network shutdown with process/JVM shutdown.
 4. TLS, Servlet routing/container, Servlet 6.1 TCK, fuzz/sanitizer, and reproducible Windows benchmarks remain later gates.
 
-## 10. HTTP/1.1 parser hardening — core verification and follow-up pending
+## 10. HTTP/1.1 parser hardening — core verified; integration follow-ups pending
 
 - Scope is the transport-independent HTTP parser, chunked decoder, input result propagation, regression tests, and their canonical policy/security documentation. Existing HTTP_FRAMING_POLICY.md and SECURITY_BASELINE.md own these requirements; no duplicate document was added.
 - Policy: reject CL+TE outright as Ckarta's stricter anti-smuggling choice; preserve RFC-compatible identical Content-Length duplicates; reject malformed framing and request controls; unsupported but correctly delimited transfer-coding returns a distinct 501 result; overlong request-target returns a distinct 414 result.
@@ -113,10 +113,10 @@ GitHub Actions run 1026（ID `52652446335`，commit `f9d9ab55b99573294798498f285
 - R4: the current checked-call helper checks pending exceptions; ExceptionDescribe is debug-only and ExceptionClear occurs only after detection/translation. Per-callsite coverage remains a future review requirement.
 - R5: FATAL category and controlled-shutdown distinction already existed in EXCEPTION_HANDLING_RESEARCH/ERROR_STATE_MATRIX. Unknown private JNI completion status previously became request-level INTERNAL/500; it now requests controlled shutdown and returns CK_RUNTIME_COMPLETION_FATAL. This does not claim arbitrary memory corruption can be detected.
 - R6: current chunked decoder already enforces bounded extension syntax, exact CRLF for data/trailer termination, and terminal failure state; existing tests cover malformed extension/CRLF and decoder reuse. No duplicate parser was added.
-- R7: parser only accepts HTTP/1.1; explicit GET/HEAD versionless HTTP/0.9 rejection tests were added. Exact-HEAD CI pending.
+- R7: parser only accepts HTTP/1.1; explicit GET/HEAD versionless HTTP/0.9 rejection tests passed run 1059 and 1061.
 - R8: Servlet security constraint merging, URL-pattern rules, method omissions and uncovered-method behavior are pre-implementation requirements; no current Servlet security-constraint implementation was found in the current build scope.
-- R9/R10: standalone connection owner retains operations/buffers and checks completion key/generation. New ordinary concurrent receive/send completion coverage is pending CI; simultaneous cancellation, close-vs-success races, peer disconnect, global drain and request/owner/lifetime token integration remain pending.
+- R9/R10: standalone connection owner retains operations/buffers and checks completion key/generation. Ordinary concurrent receive/send completion and one simultaneous receive/send cancellation/close retirement case passed run 1061. Broader close-vs-success races, peer disconnect, global drain and request/owner/lifetime token integration remain pending.
 - R11/R12/R13: protocol upgrade and TLS are not implemented. New state-object/cancellation, SNI/Host/client-certificate co-binding, truthful secure-protocol attributes and no-SecurityManager isolation constraints were added to canonical lifecycle/security/project-contract documents.
 - R14: UCRT64 build now requests stack protector plus PE HIGH_ENTROPY_VA/DYNAMIC_BASE/NX_COMPAT and checks corresponding DllCharacteristics bits. PIE/Full RELRO are ELF terms and are not claimed for PE. ASan/UBSan remain pending a separately verified Clang/LLVM build profile; not enabled or claimed in the GCC UCRT64 profile.
 
-New source/test/build/doc changes after run 1026 require fresh Windows UCRT64 CI. Sanitizer, PowerShell isolated-PATH, clean-machine runtime and production network integration are not verified.
+All source/test/build changes in this security review have passed Windows UCRT64 run 1061. Documentation-only handoff updates follow that tested source HEAD. Sanitizer, PowerShell isolated-PATH, clean-machine runtime and production network integration remain unverified.

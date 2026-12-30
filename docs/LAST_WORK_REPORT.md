@@ -20,7 +20,7 @@ The pre-review exact-HEAD Windows CI baseline is run 1026 (ID 52652446335, commi
 | R6 Chunk framing | Existing chunk decoder already has bounded extension grammar, exact CRLF checks for chunk data/trailers and terminal failed state. Existing tests cover malformed extensions/CRLF and reuse after failure; no redundant parser was added. |
 | R7 HTTP/0.9 | Parser already accepts only explicit HTTP/1.1. Added explicit versionless GET and HEAD rejection tests and documented HTTP/0.9 as unsupported. |
 | R8 Servlet security rules | Added Servlet 6.1 normative rule for security-constraint combination, best url-pattern matching, mixed annotations/descriptors, http-method-omission and uncovered methods. No corresponding security-constraint implementation is in the current build scope. |
-| R9/R10 Ownership and generations | Standalone connection owner retains operation/OVERLAPPED/buffer lifetime through retirement and validates runtime completion key/connection generation. Added a normal concurrent receive+send completion loopback test. Request/owner/lifetime token integration, close-vs-success, simultaneous cancellation, peer disconnect and global drain remain pending. |
+| R9/R10 Ownership and generations | Standalone connection owner retains operation/OVERLAPPED/buffer lifetime through retirement and validates runtime completion key/connection generation. Added normal concurrent receive+send completion plus one same-connection close test with both operations outstanding; both completions must retire exactly once, with receive canceled and send allowed to win or be canceled. This passed run 1061. Request/owner/lifetime token integration, broader close-vs-success schedules, peer disconnect and global drain remain pending. |
 | R11 Upgrade lifecycle | Added future requirement for new protocol state and retirement/cancellation of all old-state I/O, timers and references, including partial/failed upgrade paths. No upgrade path is implemented. |
 | R12 TLS identity binding | Added requirement to bind validated SNI, effective HTTP Host/authority and client-certificate state into one request context before authorization. TLS remains unimplemented. |
 | R13 SecurityManager | Added rule not to rely on SecurityManager as isolation/authorization. Secure-protocol/cipher/session attributes must reflect an actual negotiated TLS connection; they must not be fabricated before TLS exists. |
@@ -45,20 +45,18 @@ No new specialist document or redundant root rule was added; DOCUMENT_MAP owners
 
 ## Verification status
 
-**Pending exact-HEAD Windows UCRT64 CI.** New work added since run 1026 includes:
-- native queue pointer removal from Java ABI and shutdown-lifetime changes;
-- fatal completion-status path and its new test;
-- explicit HTTP/0.9 parser tests;
-- concurrent receive/send loopback test;
-- stack-protector/linker flags and PE mitigation audit;
-- all corresponding documentation changes.
+<badge color="success">Source/test/build verified on Windows UCRT64</badge>
 
-Until a new workflow run completes, none of these additions are claimed as build/test verified. In particular, CI must confirm the new test compiles, -fstack-protector-strong links in the installed UCRT64 GCC toolchain, and GNU objdump reports the expected PE DllCharacteristics in a format accepted by the audit script.
+- Run [#1059](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52657364472), commit `1a1360875d18ffc39f495518e4f4a23e0b585415`: environment verification, Debug Build and test, Release build and Clean all passed. This covered the native queue pointer removal, fatal completion-status test, HTTP/0.9 rejection tests, stack protector and PE mitigation audit.
+- Run [#1061](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52657987940), commit `d8f3319b456c8b1447b58d4208c2778a659f93e0`: all workflow steps passed, including the later same-connection simultaneous receive/send cancellation test.
+- Both runs reported `CKARTA_PE_MITIGATIONS_OK flags=00000160` for debug and release (HIGH_ENTROPY_VA, DYNAMIC_BASE, NX_COMPAT) and `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`. Run #1061 also exercised the fatal-status regression (expected diagnostic for status 7), `CKARTA_SMOKE_OK`, and both `CKARTA_BUILD_OK` modes.
+
+These runs verify the changed source/test/build state at their exact commits. This report/work-state update is documentation-only and does not change the tested source. The remaining gates below are still unverified.
 
 ## Remaining gates
 
 1. Review and resolve any new Windows CI failure; record the exact run and toolchain output.
-2. Add close-vs-success races, simultaneous receive/send cancellation, peer-reset and multi-connection/global-shutdown drain tests.
+2. Add broader close-vs-success schedules, peer-reset and multi-connection/global-shutdown drain tests. One same-connection simultaneous receive/send cancellation case is now covered by run #1061.
 3. Integrate request/owner/lifetime token validation into production connection completion handlers; current standalone owner only validates runtime key/generation.
 4. Integrate Winsock receives/sends with HTTP input/output state machines and add transport framing, pipelining, backpressure and connection-close tests.
 5. Implement TLS, SNI/Host/certificate binding and Servlet routing/security constraints only after their owning designs are complete.

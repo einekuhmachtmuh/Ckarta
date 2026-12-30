@@ -37,7 +37,7 @@ The completion queue is single-consumer. It uses a bounded fixed-size ring; prod
 5. No queue/VM/runtime object is destroyed while a producer/worker can still reference it.
 6. Do not use TerminateThread for normal shutdown.
 7. Do not assume SRWLOCK is recursive; it is not a drop-in replacement for recursive pthread mutex behavior.
-8. Failed DestroyJavaVM/bootstrap-worker join pins the runtime and borrowed caller storage; cleanup must fail closed rather than reclaiming it. A pinned runtime cannot be reinitialized.
+8. Failed DestroyJavaVM/bootstrap-worker join pins the runtime and borrowed caller storage; cleanup must fail closed rather than reclaiming it. A pinned runtime cannot be reinitialized. The UCRT64 test suite injects JNI_ERR/JNI_OK through a fake DestroyJavaVM vtable and drives the real WaitForSingleObject(WAIT_FAILED) branch with an invalid thread handle; this verifies queue binding retention and shutdown_status persistence, but not scheduler-induced or hardware failure races.
 
 ## Network completion boundary
 

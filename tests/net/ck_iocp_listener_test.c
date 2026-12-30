@@ -255,6 +255,14 @@ int main(void)
 	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
 	assert(kind == CK_NET_OPERATION_RECEIVE);
 	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	if (io_result.error != WSAECONNRESET)
+	{
+		fprintf(stderr,
+				"CK_NET_PEER_RESET_STATUS error=%lu expected=%d bytes=%lu cancelled=%d eof=%d\\n",
+				(unsigned long)io_result.error, WSAECONNRESET,
+				(unsigned long)io_result.bytes_transferred,
+				io_result.cancelled_by_close, io_result.peer_eof);
+	}
 	assert(io_result.error == WSAECONNRESET);
 	assert(!io_result.cancelled_by_close);
 	assert(!io_result.peer_eof);

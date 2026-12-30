@@ -860,7 +860,8 @@ int ck_net_iocp_connection_consumer_destroy(
 		return -ERROR_INVALID_PARAMETER;
 	}
 	EnterCriticalSection(&consumer->lock);
-	if (consumer->count != 0
+	if (consumer->drain_in_progress
+			|| consumer->count != 0
 			|| InterlockedCompareExchange(&consumer->active_callbacks, 0, 0) != 0
 			|| InterlockedCompareExchange(&consumer->active_waiters, 0, 0) != 0)
 	{

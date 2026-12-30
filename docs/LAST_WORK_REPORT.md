@@ -12,7 +12,7 @@
 - Added consumer-level `ck_net_iocp_connection_consumer_drain()`. It is admitted only after runtime shutdown has closed new submissions and active submitters are zero.
 - The drain permanently rejects new consumer publication/dequeue/waiters, signals the queue and active input events, discards queued-but-not-started leases, and initiates close for every active slot.
 - It is nonblocking and retryable. `-ERROR_BUSY` indicates pending RECEIVE completion/callback, input waiter, body-span borrow or connection operation/result references. Callers must keep IOCP workers alive and retry; existing body borrowers may still acknowledge their spans. The API does not manage other consumers/listeners/dispatchers/workers or process/JVM lifecycle.
-- Added loopback regressions for an event-blocked input waiter with a pending RECEIVE cancellation and a queued accepted lease that is drained without dequeue/WSARecv. New marker: `CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK`.
+- Added loopback regressions for an event-blocked input waiter with a pending RECEIVE cancellation, a queued accepted lease that is drained without dequeue/WSARecv, and a borrowed body span that remains busy until `ack_body()` after shutdown starts. Markers: `CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK` and `CKARTA_IOCP_CONNECTION_CONSUMER_DRAIN_BODY_ACK_OK`.
 - Updated `EVENT_BACKEND.md`, `CONNECTION_OWNERSHIP.md`, `THREAD_MODEL.md`, `STARTUP_STATE_MACHINE.md`, `BUILD_SYSTEM.md`, `WORK_STATE.md`, `WORK_LOG.md`, and this report. No `main()` or production startup wiring was changed.
 
 ## Upstream gap review

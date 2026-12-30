@@ -36,7 +36,7 @@ A future IOCP receive handler will publish completed byte spans into the parser/
 
 ## Required integration tests
 
-Loopback listener/AcceptEx, WSARecv/WSASend immediate and pending completion, partial transfers, peer close, cancellation-vs-success, close with pending I/O, late completion after generation reuse, exact-once resource release, and shutdown drain.
+Loopback listener/AcceptEx, WSARecv/WSASend immediate and pending completion, partial transfers, graceful peer EOF, remote abortive reset (`WSAECONNRESET`), local close cancellation, cancellation-vs-success, close with pending I/O, late completion after generation reuse, exact-once resource release, and shutdown drain.
 
 
 ## Operation ownership contract

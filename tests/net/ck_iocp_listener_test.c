@@ -158,6 +158,7 @@ int main(void)
 				assert(io_result.kind == CK_NET_OPERATION_RECEIVE);
 				assert(io_result.bytes_transferred == 1);
 				assert(io_result.buffer != NULL);
+				assert(connection.receive_active == 0);
 				stale_generation_rejected = 1;
 				small_receive_completed = 1;
 			}

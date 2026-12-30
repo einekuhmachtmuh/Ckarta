@@ -1,61 +1,70 @@
 # Last Work Report — 2026-12-30
 
-## Scope and assessment
+## Scope and baseline
 
-Read the extensionless root `WORKING_RULES` first, then the repository task/document routing, current work state, HTTP framing/security policy, and the parser, chunked decoder, input layer, headers and tests.
+Reviewed the uploaded “CKARTA SECURITY REVIEW RULES — CONSOLIDATED” (R1–R14) against the live UCRT64-dev branch, after reading the extensionless root WORKING_RULES first. Followed WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, naming/Markdown rules and the specialist owners for JNI, errors, HTTP framing, connection ownership, cancellation, security and build configuration.
 
-The proposed audit areas were relevant, but several controls were already present: whitespace before a field-name colon and obs-fold were rejected; Content-Length used checked ASCII decimal parsing and normalized identical duplicates; chunk-size overflow and exact data CRLF were already checked. I preserved these rules and added missing coverage or stricter handling rather than duplicating or weakening existing behavior.
+The current product build is still a Windows x64 / MSYS2 UCRT64 / OpenJDK 21 smoke executable plus transport-independent HTTP core and standalone IPv4 Winsock listener/connection tests. It is not yet a production HTTP server: Winsock connection ownership is not integrated with the HTTP state machines or production worker pool.
 
-The requested incremental security principle already existed in root `WORKING_RULES` rule 07. It requires ongoing RFC 9112, network-security and memory-lifetime/error-path review, using Nginx security advisories to derive Ckarta-specific review ideas. `docs/HTTP_FRAMING_POLICY.md` and `docs/SECURITY_BASELINE.md` already own the relevant policies, so no duplicate document or redundant root rule was added.
+The pre-review exact-HEAD Windows CI baseline is run 1026 (ID 52652446335, commit f9d9ab55b99573294798498f2850dba44c5fbe39). It passed environment verification, debug Build and test, Release build and Clean generated build. That run predates every source/test/build change in this report.
 
-## RFC interpretation
+## Assessment and implementation
 
-- RFC 9112 permits a server to reject a request containing both Content-Length and Transfer-Encoding. Ckarta chooses 400 rejection as its stricter anti-smuggling policy. If another recipient processes such a request, RFC 9112 gives Transfer-Encoding precedence and requires the connection to close after the response.
-- RFC 9112 allows identical comma-separated or repeated Content-Length values to be normalized as one value. Rejecting all repeated Content-Length fields would be unnecessarily strict; conflicting or empty elements remain invalid.
-- A request transfer-coding chain must end in chunked. Unsupported but syntactically valid codings with final chunked are surfaced as a distinct 501 result; malformed or non-final chunked framing is rejected.
-- HTTP/1.1 requires one Host field. An empty Host value is not categorically invalid: RFC 9112 requires it when the target URI has no defined authority.
-- RFC 9112 defines four request-target forms and their method associations. RFC 9110 §9.3.6 additionally requires CONNECT to carry a non-empty, valid port number.
+| Attachment rule | Review result and action |
+|---|---|
+| R1 Numeric validation before casts | Request descriptor validation already bounds metadata/body lengths to INT32_MAX and request/owner/lifetime values to INT64_MAX. The callback validates positive/nonnegative signed arguments before converting them. Further review remains required for each future Java-to-C entry point. |
+| R2 Pointer/length boundary | Found an actual issue: the native completion queue address was encoded as jlong and passed to Java. Removed this argument. Java now publishes only value fields; C resolves the queue through an explicit process-singleton binding protected by SRWLOCK. |
+| R3 Local references | The asserted missing-cleanup gap was not confirmed. Inspected every current c/jni C/H file: no GetObjectArrayElement loop exists, and the existing runtime-class and DirectByteBuffer local refs are deleted along success and error paths. Added a general loop rule requiring DeleteLocalRef per iteration or bounded PushLocalFrame/PopLocalFrame. Android ART's default 512-entry detail is not assumed to apply to Windows OpenJDK 21. |
+| R4 Pending exceptions | Existing checked-call helper detects pending exceptions. ExceptionDescribe is now debug-only; ExceptionClear remains conditional on explicit detection and translation. Future JNI additions must preserve callsite checks. |
+| R5 Fatal vs request failure | FATAL category and controlled-shutdown principles already existed in the error research/matrix. Found unknown private JNI completion status was incorrectly mapped to request-level INTERNAL/500. It now emits a fatal diagnostic, requests controlled shutdown and returns CK_RUNTIME_COMPLETION_FATAL without publishing an ordinary request failure. Added tests preserving APPLICATION (-1), RESOURCE (-2) and unknown fatal status classifications. This does not claim arbitrary memory corruption is detectable. |
+| R6 Chunk framing | Existing chunk decoder already has bounded extension grammar, exact CRLF checks for chunk data/trailers and terminal failed state. Existing tests cover malformed extensions/CRLF and reuse after failure; no redundant parser was added. |
+| R7 HTTP/0.9 | Parser already accepts only explicit HTTP/1.1. Added explicit versionless GET and HEAD rejection tests and documented HTTP/0.9 as unsupported. |
+| R8 Servlet security rules | Added Servlet 6.1 normative rule for security-constraint combination, best url-pattern matching, mixed annotations/descriptors, http-method-omission and uncovered methods. No corresponding security-constraint implementation is in the current build scope. |
+| R9/R10 Ownership and generations | Standalone connection owner retains operation/OVERLAPPED/buffer lifetime through retirement and validates runtime completion key/connection generation. Added a normal concurrent receive+send completion loopback test. Request/owner/lifetime token integration, close-vs-success, simultaneous cancellation, peer disconnect and global drain remain pending. |
+| R11 Upgrade lifecycle | Added future requirement for new protocol state and retirement/cancellation of all old-state I/O, timers and references, including partial/failed upgrade paths. No upgrade path is implemented. |
+| R12 TLS identity binding | Added requirement to bind validated SNI, effective HTTP Host/authority and client-certificate state into one request context before authorization. TLS remains unimplemented. |
+| R13 SecurityManager | Added rule not to rely on SecurityManager as isolation/authorization. Secure-protocol/cipher/session attributes must reflect an actual negotiated TLS connection; they must not be fabricated before TLS exists. |
+| R14 Build mitigation | Added -fstack-protector-strong and explicit PE --dynamicbase, --high-entropy-va and --nxcompat linker flags, plus DllCharacteristics bit checks. ELF PIE/Full RELRO labels are not claimed for PE. ASan/UBSan remain pending a separately verified Clang/LLVM profile and are not enabled or claimed in the UCRT64 GCC profile. |
 
-## Implementation
+The JNI shutdown path also changed: close the native completion queue first to wake blocked publishers, but unbind/free it only after DestroyJavaVM succeeds. If JVM destruction fails, keep the closed queue and JVM module pinned; ck_runtime_destroy refuses to free possibly referenced storage. This intentionally prefers retaining resources over a late-publisher use-after-free.
 
-- Request line: retain exact single-SP parsing, ASCII URI-character allowlist, and rejection of controls, SP, DEL, obs-text, raw backslash, fragment marker and malformed percent escapes. Add basic form/method validation: origin-form begins with `/`; absolute-form requires a URI scheme; CONNECT uses authority-form with a valid host and non-empty decimal port; `*` is accepted only for OPTIONS. CONNECT port accumulation is bounded to 0–65535 to prevent numeric overflow or later 16-bit truncation.
-- Header fields: retain field-name token validation, reject whitespace before colon and obs-fold, and reject NUL, bare CR/LF, DEL and control octets except HTAB in field values.
-- Host: require exactly one syntactically valid Host field and retain reg-name / IPv6 / IPvFuture / numeric-port checks.
-- Content-Length: require non-empty ASCII digits, reject signs, empty items, trailing commas, conflicts and uint64 overflow; identical duplicates remain normalized.
-- Transfer-Encoding: reject empty/trailing list items, repeated or non-final chunked and chunked parameters; reject CL+TE outright.
-- Chunked decoder: retain bounded size/extension/trailer parsing and strict CRLF; malformed or over-limit input now moves the decoder into a terminal failed state and preserves the failure result until reinitialization.
-- Input layer: avoid NULL pointer arithmetic for valid `(NULL, 0)` feeds in Content-Length and chunked body modes. Body spans are explicitly borrowed from caller storage until acknowledgement. `ck_http_input_next_request` now advances only after `message_complete`; malformed or incomplete framing cannot be reset and reused on that connection.
-- Regression tests cover malformed fields, Host cardinality/syntax, request-line delimiters/targets, target forms and method association, Content-Length/Transfer-Encoding edge cases, chunk extension and CRLF cases, terminal decoder errors, zero-length feeds and rejected-message reuse.
+## Canonical documents updated
 
-## Windows UCRT64 verification
+- docs/rules/RUNTIME_ENGINEERING.md — JNI numeric checks, local-reference release, checked exception boundary and protocol-upgrade lifecycle.
+- docs/rules/PROJECT_CONTRACTS.md — Servlet 6.1 security semantics and JNI ABI rules.
+- docs/JNI_ABI.md — pointer-free completion callback, singleton queue lifetime and fatal completion status.
+- docs/EXCEPTION_HANDLING_RESEARCH.md and docs/ERROR_STATE_MATRIX.md — unknown completion status is fatal, not an ordinary 500.
+- docs/HTTP_FRAMING_POLICY.md — HTTP/0.9 unsupported.
+- docs/CONNECTION_OWNERSHIP.md and docs/CANCELLATION_MODEL.md — generation-vs-request token boundary, concurrent I/O coverage and upgrade teardown rule.
+- docs/SECURITY_BASELINE.md — TLS identity co-binding, truthful Servlet TLS attributes and no SecurityManager reliance.
+- docs/BUILD_SYSTEM.md — stack protection, Windows PE hardening/audit and sanitizer gate.
+- docs/REFERENCE_SOURCES.md — OpenJDK JNI 21, Jakarta Servlet 6.1, official CVE/security advisories, Microsoft PE, GNU ld and MSYS2 sanitizer evidence.
+- docs/WORK_STATE.md and docs/WORK_LOG.md — current status, findings and verification limits.
 
-| GitHub Actions run | Code commit | Result | Verified scope |
-| --- | --- | --- | --- |
-| [#986](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52648898130) | `9f2b4584b4aa68b449f287304dc5b08dac684ca7` | Passed | Core HTTP parser/chunked/input tests, release build and clean |
-| [#1003](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52650530588) | `5031d10f96a879a185870e7186c9aea72e3b5412` | Passed | Null zero-length input, terminal decoder failure and borrowed-span contract |
-| [#1011](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52650943046) | `b720d1d7cd4b8a900419d57ebb8eaa358271227c` | Passed | Input reset guard after complete message only |
-| [#1017](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52651811710) | `2a84f24584053540f5979cf252f526779419acb3` | Passed | Request-target basic forms/method association and previous HTTP input guards |
-| [#1019](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52651970888) | `22566efa8db23b80c07113a47d5da17848e1e1af` | Passed | CONNECT port upper-bound check and regression |
+No new specialist document or redundant root rule was added; DOCUMENT_MAP ownership routing did not change.
 
-Each listed passed run completed the Windows Server 2022 / MSYS2 UCRT64 environment step, debug Build and test, Release build and Clean generated build. Run #986's debug/release PE audits reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`. Runs #1003, #1011 and #1017 additionally provide evidence for their respective follow-up changes. Run #1013 failed because the newly added test fixture encoded literal backslash-r/backslash-n characters instead of CRLF; this was a test-fixture defect, corrected before run #1017 passed. Do not count #1013 as a code pass. The latest source/test commit in this work slice is `22566efa8db23b80c07113a47d5da17848e1e1af`, verified by run #1019. Commits after it only update documentation; exact latest documentation HEAD run #1023 remains in progress.
+## Verification status
 
-## Documentation changes
+**Pending exact-HEAD Windows UCRT64 CI.** New work added since run 1026 includes:
+- native queue pointer removal from Java ABI and shutdown-lifetime changes;
+- fatal completion-status path and its new test;
+- explicit HTTP/0.9 parser tests;
+- concurrent receive/send loopback test;
+- stack-protector/linker flags and PE mitigation audit;
+- all corresponding documentation changes.
 
-Updated the existing canonical documents:
-- `docs/HTTP_FRAMING_POLICY.md`: framing choices, request-target form policy, input/body borrowed-span lifetime, terminal errors and verification limits.
-- `docs/SECURITY_BASELINE.md`: incremental RFC/security review, parser failure-state and memory-lifetime requirements, and Nginx advisory use as a source of test ideas rather than evidence of Ckarta vulnerabilities.
-- `docs/WORK_STATE.md`, `docs/WORK_LOG.md` and this report: implementation boundaries, test/CI evidence and pending gates.
-- `docs/REFERENCE_SOURCES.md`: verified official RFC 9112 (HTTP/1.1) and RFC 9110 (HTTP Semantics) references.
+Until a new workflow run completes, none of these additions are claimed as build/test verified. In particular, CI must confirm the new test compiles, -fstack-protector-strong links in the installed UCRT64 GCC toolchain, and GNU objdump reports the expected PE DllCharacteristics in a format accepted by the audit script.
 
-The official Nginx advisory page is referenced only as a source of vulnerability classes for Ckarta-specific checks. It does not prove that Ckarta contains the same defects.
+## Remaining gates
 
-## Remaining limits
+1. Review and resolve any new Windows CI failure; record the exact run and toolchain output.
+2. Add close-vs-success races, simultaneous receive/send cancellation, peer-reset and multi-connection/global-shutdown drain tests.
+3. Integrate request/owner/lifetime token validation into production connection completion handlers; current standalone owner only validates runtime key/generation.
+4. Integrate Winsock receives/sends with HTTP input/output state machines and add transport framing, pipelining, backpressure and connection-close tests.
+5. Implement TLS, SNI/Host/certificate binding and Servlet routing/security constraints only after their owning designs are complete.
+6. Verify a separate Windows Clang/LLVM ASan/UBSan profile; do not treat this as UCRT64 GCC coverage.
+7. PowerShell isolated-PATH runtime smoke, independent clean-machine launch, fuzzing and reproducible performance benchmarks remain unverified.
 
-This is component-level parser/framing hardening, not evidence of a complete HTTP server or end-to-end request-smuggling defense. The following remain outside the completed scope:
-- Full absolute-URI parsing and absolute-form authority handling, including the prescribed Host ignore/replacement semantics.
-- Production integration of the HTTP input state machine with the Winsock connection owner; actual 400/414/431/501 response serialization and connection-close behavior.
-- Filesystem path canonicalization and traversal containment after percent decoding.
-- Production trailer policy/forwarding and an explicit decoded-body cap.
-- Fuzzing, sanitizers, broader memory-lifetime/error-path tests and transport-level framing/pipelining/backpressure tests.
+## Verified external authority
 
-The CONNECT port upper-bound source/test changes passed run #1019. Subsequent changes were documentation-only; the latest documentation HEAD is still undergoing Windows UCRT64 workflow verification.
+Normative/API sources recorded in docs/REFERENCE_SOURCES.md include Oracle's Java SE 21 JNI Specification, the Jakarta Servlet Team's Servlet 6.1 specification, Microsoft's PE Format documentation and GNU ld's PE-target options. Apache Tomcat and Debian security advisories are used only to derive Ckarta-specific test ideas, not as proof that Ckarta has the same defects.

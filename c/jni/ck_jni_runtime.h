@@ -44,6 +44,11 @@ typedef struct ck_runtime ck_runtime_t;
  * sync_initialized still set, its storage is pinned by an unfinished
  * bootstrap/JVM teardown; do not reinitialize or overwrite it.
  */
+/*
+ * runtime must be zero-initialized and unused. If init returns with
+ * sync_initialized still set, its storage is pinned by an unfinished
+ * bootstrap/JVM teardown; do not reinitialize or overwrite it.
+ */
 int ck_runtime_init(ck_runtime_t *runtime, const char *class_path);
 /*
  * The runtime, request objects, and any borrowed body buffers must outlive

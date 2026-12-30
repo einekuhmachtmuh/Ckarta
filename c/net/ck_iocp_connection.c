@@ -54,10 +54,20 @@ static int ck_net_io_submit_receive_locked(ck_net_io_operation_t *operation)
 static int ck_net_io_submit_send_locked(ck_net_io_operation_t *operation)
 {
 	DWORD remaining = operation->buffer_length - operation->buffer_offset;
+	DWORD submission_length = remaining;
+#if defined(CKARTA_TEST_BUILD)
+	DWORD max_send_chunk_size =
+			operation->connection->test_max_send_chunk_size;
+
+	if (max_send_chunk_size != 0U && submission_length > max_send_chunk_size)
+	{
+		submission_length = max_send_chunk_size;
+	}
+#endif
 
 	operation->buffer_descriptor.buf =
 			operation->buffer + operation->buffer_offset;
-	operation->buffer_descriptor.len = remaining;
+	operation->buffer_descriptor.len = submission_length;
 	if (WSASend(operation->connection->socket,
 			&operation->buffer_descriptor, 1, NULL, 0,
 			&operation->base.overlapped, NULL) == 0)
@@ -115,6 +125,30 @@ int ck_net_connection_init(ck_net_runtime_t *runtime,
 	ck_net_runtime_submission_leave(runtime);
 	return result;
 }
+
+
+#if defined(CKARTA_TEST_BUILD)
+int ck_net_connection_test_set_max_send_chunk_size(
+	ck_net_connection_t *connection, DWORD max_send_chunk_size)
+{
+	if (connection == NULL || !connection->initialized
+			|| max_send_chunk_size > CK_NET_MAX_SEND_SIZE)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	if (connection->closing || connection->socket == INVALID_SOCKET
+			|| connection->send_active)
+	{
+		LeaveCriticalSection(&connection->lock);
+		return -ERROR_BUSY;
+	}
+	connection->test_max_send_chunk_size = max_send_chunk_size;
+	LeaveCriticalSection(&connection->lock);
+	return 0;
+}
+#endif
 
 static int ck_net_connection_post_receive_admitted(
 	ck_net_connection_t *connection)
@@ -368,13 +402,13 @@ int ck_net_connection_retire(const ck_net_iocp_completion_t *completion,
 	if (header->kind == CK_NET_OPERATION_SEND
 			&& completion_error == ERROR_SUCCESS)
 	{
-		DWORD remaining = operation->buffer_length - operation->buffer_offset;
+		DWORD submitted_length = operation->buffer_descriptor.len;
 
-		if (bytes_transferred > remaining)
+		if (bytes_transferred > submitted_length)
 		{
 			completion_error = ERROR_INVALID_DATA;
 		}
-		else if (bytes_transferred == 0 && remaining != 0)
+		else if (bytes_transferred == 0 && submitted_length != 0)
 		{
 			completion_error = WSAECONNRESET;
 		}

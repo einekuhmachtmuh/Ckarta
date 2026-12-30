@@ -573,7 +573,7 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	enum
 	{
 		CK_NET_TEST_HTTP_BODY_SIZE = 60000U,
-		CK_NET_TEST_SOCKET_BUFFER_SIZE = 4096
+		CK_NET_TEST_HTTP_SEND_CHUNK_SIZE = 4096U
 	};
 	static const unsigned char request_wire[] =
 			"GET /output HTTP/1.1\r\nHost: x\r\n\r\n";
@@ -598,12 +598,12 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	SOCKET client_socket;
 	SOCKET accepted_socket = INVALID_SOCKET;
 	SOCKET unclosed_accept_socket = INVALID_SOCKET;
-	DWORD receive_timeout = 5000U;
 	size_t expected_length = sizeof(expected_header) - 1U + sizeof(body);
+	size_t expected_min_partial_completions =
+			(expected_length - 1U) / CK_NET_TEST_HTTP_SEND_CHUNK_SIZE;
 	size_t total_received = 0;
 	size_t request_consumed = 0;
 	size_t index;
-	int socket_buffer_size = CK_NET_TEST_SOCKET_BUFFER_SIZE;
 	u_long nonblocking = 1;
 	int received_count;
 	int submission;
@@ -628,19 +628,11 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
 			NULL, 0, WSA_FLAG_OVERLAPPED);
 	assert(client_socket != INVALID_SOCKET);
-	assert(setsockopt(client_socket, SOL_SOCKET, SO_RCVBUF,
-			(const char *)&socket_buffer_size,
-			(int)sizeof(socket_buffer_size)) == 0);
-	assert(setsockopt(client_socket, SOL_SOCKET, SO_RCVTIMEO,
-			(const char *)&receive_timeout, (int)sizeof(receive_timeout)) == 0);
 	assert(connect(client_socket, (const SOCKADDR *)local_address,
 			(int)sizeof(*local_address)) == 0);
 	wait_for_accept(runtime, listener, &accepted_socket);
 	assert(ck_net_connection_init(runtime, &connection, accepted_socket) == 0);
 	accepted_socket = INVALID_SOCKET;
-	assert(setsockopt(connection.socket, SOL_SOCKET, SO_SNDBUF,
-			(const char *)&socket_buffer_size,
-			(int)sizeof(socket_buffer_size)) == 0);
 	assert(ioctlsocket(client_socket, FIONBIO, &nonblocking) == 0);
 
 	ck_http_parser_init(&request_parser);
@@ -686,6 +678,8 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	assert(ck_net_http_output_submit(&output, &connection,
 			&wrong_connection_request) == -ERROR_INVALID_DATA);
 	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_PREPARED);
+	assert(ck_net_connection_test_set_max_send_chunk_size(&connection,
+			(DWORD)CK_NET_TEST_HTTP_SEND_CHUNK_SIZE) == 0);
 	submission = ck_net_http_output_submit(&output, &connection, &request);
 	assert(submission == CK_NET_SUBMISSION_PENDING
 			|| submission == CK_NET_SUBMISSION_COMPLETED_IMMEDIATELY);
@@ -697,14 +691,16 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 			== -ERROR_INVALID_PARAMETER);
 
 	/*
-	 * Do not read from the peer until the constrained send buffer produces a
-	 * partial completion. Retirement must resubmit the remaining owned range.
+	 * The test-only per-connection cap limits each real WSASend WSABUF to
+	 * 4 KiB. This deterministically exercises logical SEND continuation across
+	 * multiple real IOCP completions without relying on TCP buffer behavior.
 	 */
 	assert(ck_net_iocp_wait(runtime, 5000U, &completion) == 1);
 	assert(completion.completion_key == (ULONG_PTR)runtime);
 	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
 	assert(kind == CK_NET_OPERATION_SEND);
 	assert(completion.bytes_transferred > 0U);
+	assert(completion.bytes_transferred <= (DWORD)CK_NET_TEST_HTTP_SEND_CHUNK_SIZE);
 	assert(completion.bytes_transferred < expected_length);
 	retired = ck_net_connection_retire(&completion, &io_result);
 	assert(retired == 0);
@@ -799,14 +795,17 @@ static void test_http_output_bridge(ck_net_runtime_t *runtime,
 	}
 
 	assert(send_completed);
+	assert(output_identity_checked);
+	assert(ck_net_connection_test_set_max_send_chunk_size(&connection, 0U) == 0);
 	assert(total_received == expected_length);
 	assert(memcmp(received, ck_net_http_output_bytes(&output),
 			expected_length) == 0);
 	assert(ck_net_http_output_state(&output) == CK_NET_HTTP_OUTPUT_SENT);
 	assert(ck_net_http_output_error(&output) == ERROR_SUCCESS);
-	assert(ck_net_http_output_partial_completions(&output) > 0U);
+	assert((size_t)ck_net_http_output_partial_completions(&output)
+			>= expected_min_partial_completions);
 	assert(ck_net_http_output_close_after_send(&output));
-	printf("CKARTA_HTTP_OUTPUT_PARTIAL_SEND_OK\n");
+	printf("CKARTA_HTTP_OUTPUT_SEND_CONTINUATION_OK\n");
 	assert(ck_net_connection_close(&connection) == 0);
 	assert(ck_net_connection_destroy(&connection) == 0);
 	close_client(&client_socket);

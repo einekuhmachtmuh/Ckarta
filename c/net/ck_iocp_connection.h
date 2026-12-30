@@ -21,6 +21,9 @@ typedef struct ck_net_connection
 	int closing;
 	int receive_active;
 	int send_active;
+#if defined(CKARTA_TEST_BUILD)
+	DWORD test_max_send_chunk_size;
+#endif
 } ck_net_connection_t;
 
 typedef struct ck_net_io_operation ck_net_io_operation_t;
@@ -80,6 +83,12 @@ int ck_net_connection_post_receive(ck_net_connection_t *connection);
 int ck_net_connection_post_send(ck_net_connection_t *connection,
 		const ck_net_request_identity_t *request_identity,
 		const void *data, size_t length);
+
+#if defined(CKARTA_TEST_BUILD)
+/* Limit each real WSASend submission in tests; zero disables the limit. */
+int ck_net_connection_test_set_max_send_chunk_size(
+		ck_net_connection_t *connection, DWORD max_send_chunk_size);
+#endif
 
 /*
  * Route only RECEIVE/SEND completions here. Returns 0 when a partial WSASend

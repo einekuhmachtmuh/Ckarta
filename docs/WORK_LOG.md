@@ -401,3 +401,11 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Verified package filenames against the MSYS2 UCRT64 package page and the application-directory lookup behavior against Microsoft's documented DLL search order; both references are recorded in REFERENCE_SOURCES.md. The app-local location is Ckarta's deployment policy, not a claim that PE format itself mandates the directory. The two DLLs do not include trust stores, OpenSSL configuration, certificates/private keys or other application runtime data.
 - Current source still has no TLS implementation. Consequently the new OpenSSL DLL staging logic is conditional and has not yet been exercised by an executable that imports OpenSSL. TLS handshake, certificate management, SNI/Host binding and HTTP stream integration remain implementation gates.
 - This editing environment does not provide MSYS2 UCRT64 or Windows execution; all new source/build/test changes await exact-HEAD Windows Actions verification. Do not count them as passing before that workflow succeeds.
+
+
+## 2026-12-30 — Exercise OpenSSL application-local DLL deployment
+
+- Added `tests/build/openssl_import_probe.c`, a deliberately small consumer using `SSL_CTX_new(TLS_method())` and `SSL_CTX_free`. It creates a real dynamic import of `libssl-4-x64.dll`; `libcrypto-4-x64.dll` is also staged even when reached transitively through libssl.
+- Debug build now compiles the probe with the UCRT64 shared import libraries, invokes the same `stage_openssl_runtime` function used for product/test executables, runs the existing recursive PE import audit against the probe executable, and launches it with the child `PATH` restricted to Windows `System32`. This checks that the required pair is actually copied beside the EXE, the imported DLL dependency closure is resolvable without the UCRT64 bin directory, and the Windows loader can start the probe through the application-local copies.
+- This is a build/deployment contract test only. The production source tree still has no TLS record engine, handshake, certificate lifecycle, SNI mapping, client-certificate handling, or TLS-to-HTTP integration.
+- Exact-head Windows UCRT64 Actions verification is pending; do not mark the probe passing until the current head's Debug Build and test, Release build and Clean steps all succeed.

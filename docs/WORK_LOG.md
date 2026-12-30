@@ -748,3 +748,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Exact-commit UCRT64 run #1252 compiled the updated listener test and IOCP output adapter, then failed to link because compile_test iocp-listener did not include c/jni/ck_request.c (undefined ck_request_begin/ck_request_state) or c/error/ck_error.c.
 - Added those real implementation sources to the iocp-listener test source list. This is required because the test exercises request state and the adapter calls the production request lifecycle accessors; no stubs or test-only bypass are appropriate.
 - Updated BUILD_SYSTEM to document the dependency. Debug tests, Release build and Clean still require a new exact-commit Windows UCRT64 run.
+
+
+## 2026-12-30 — Exact-commit Windows UCRT64 verification
+
+- Source/build/test commit 8819eaa9a169ce0ca179e80db3ca5543feb5f4f6 passed GitHub Actions run #1253 / ID 52747506201. The workflow head_sha matched both the commit and UCRT64-dev branch HEAD.
+- Environment verification, Debug Build and test, Release build, Clean and all post-job cleanup steps succeeded.
+- CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK, CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK and CKARTA_HTTP_OUTPUT_REQUEST_IDENTITY_OK each appeared once. CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK and CKARTA_JAVA_TASK_ERROR_FATAL_PUBLISHED_OK each appeared once.
+- The only workflow log line carrying the GitHub Actions error annotation was the intentionally injected java.lang.AssertionError("injected end-to-end task Error") after fatal completion publication. The JNI fatal-task and Java fatal-published markers both passed; this is expected test output, not a failed test.
+- The prior #1250/#1251 compile failures (old test call arity) and #1252 link failure (missing request/error source dependencies) were fixed before this tested commit. No local Windows/MSYS2 execution is claimed.

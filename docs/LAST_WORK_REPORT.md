@@ -3,7 +3,7 @@
 ## Baseline
 
 - Branch: UCRT64-dev.
-- Live baseline before this slice: 673ac2790da2e73055da61f689eeb591393e1297.
+- Live baseline before this slice: 673ac2790da2e73055da61f689eeb591393e1297. Verified source/build/test HEAD: 8819eaa9a169ce0ca179e80db3ca5543feb5f4f6.
 - The earlier connection-generation adapter slice passed exact-commit Windows UCRT64 Actions run #1248 / ID 52741047657 at 8d7239569de134a4cc4c70d50eccd3e3d83d3d3a.
 - Docs-only branch HEAD 673ac2790da2e73055da61f689eeb591393e1297 passed run #1249 / ID 52741866334. This is not evidence for the new source slice.
 - Product remains a Windows x64 / MSYS2 UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP components. Production listener/worker dispatch is not wired into main().
@@ -23,8 +23,10 @@ The end-to-end AssertionError("injected end-to-end task Error") is intentional. 
 ## Verification
 
 - Source and documentation edits are prepared from fetched current branch contents and checked for unique replacement points.
-- Exact-commit Windows UCRT64 runs #1250 and #1251 failed during test compilation because six connection-level SEND calls in tests/net/ck_iocp_listener_test.c still used the old API arity. Those calls were changed to pass NULL identity in 9ec763ad. Run #1252 then compiled the test and failed at link because the iocp-listener target did not include c/jni/ck_request.c and c/error/ck_error.c; scripts/build.sh now adds those real dependencies. No test/runtime assertion has yet run successfully for this slice; the follow-up exact-commit workflow remains pending.
-- No local MSYS2 UCRT64, Windows compiler, Winsock runtime or Windows execution was available in this editing environment. No local build/test is claimed.
+- Exact source/build/test commit 8819eaa9a169ce0ca179e80db3ca5543feb5f4f6 passed Windows UCRT64 Actions run #1253 / ID 52747506201. The workflow head_sha matched branch HEAD. Environment verification, Debug Build and test, Release build, Clean and all post-job cleanup steps passed.
+- CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK, CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK, CKARTA_HTTP_OUTPUT_REQUEST_IDENTITY_OK, CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK and CKARTA_JAVA_TASK_ERROR_FATAL_PUBLISHED_OK each appeared exactly once in the job log. Debug and Release PE mitigation checks passed.
+- The earlier exact-commit attempts exposed two integration defects before #1253: #1250/#1251 found six test call sites still using the old SEND signature; #1252 found that the iocp-listener test target omitted c/jni/ck_request.c and c/error/ck_error.c. Both were corrected and then covered by the successful #1253 run.
+- No local MSYS2 UCRT64, Windows compiler, Winsock runtime or Windows execution was available in this editing environment; verification evidence is from the exact-commit GitHub Actions Windows runner.
 
 ## Remaining boundaries
 

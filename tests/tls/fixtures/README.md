@@ -20,8 +20,11 @@ certificate is absent from `client-crl.pem`; the revoked client certificate
 is listed in it. `expired-client-crl.pem` has an expired validity interval,
 while `foreign-client-crl.pem` is a valid CRL issued by an unrelated CA.
 `invalid-client-crl.pem` is deliberately malformed. The CRL issuer key is not
-stored in the repository. `client-cert.pem` is restricted to TLS Web Client Authentication and is intentionally used to verify that a client-only credential cannot be loaded as the local TLS server certificate. All included client keys and certificates are test
-fixtures only and MUST NOT be deployed or reused as production identities.
+stored in the repository. `client-cert.pem` is restricted to TLS Web Client
+Authentication and is intentionally used to verify that a client-only
+credential cannot be loaded as the local TLS server certificate. All included
+client keys and certificates are test fixtures only and MUST NOT be deployed
+or reused as production identities.
 
 The `client-depth-*` fixtures form a separate test-only hierarchy: `client-depth-ca.pem`
 is the root trust anchor; `client-depth-chain.pem` contains a client leaf followed by

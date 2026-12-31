@@ -1185,3 +1185,8 @@ Bounded upstream review:
 Verification boundary at commit preparation:
 - This environment has no local MSYS2 UCRT64 checkout/toolchain; no local compile or test is claimed for this slice.
 - Exact-head GitHub Actions status must be checked after commit. The user's previous local test result refers to the previous implementation state, not this new code.
+
+
+### Verification follow-up — 2026-12-31
+
+The initial source commit \`7855f9251894e0a1812cfe3dc86b902671030e28\` failed its first exact-head compile because the \`ck_config_set_class_path()\` closing return statement contained a literal backslash-plus-\`t\` rather than a tab. Corrected that one character in \`0e615a58abc38468f21ad66fb1c0a78e5ca79ed5\`. Exact-head Windows UCRT64 workflow #1348 (run ID 52927468608) completed successfully: UCRT64/JDK 21 environment verification, Debug build/test, Release build, clean and post-job cleanup all passed. \`CKARTA_CONFIG_LOAD_TRANSACTION_OK\`, \`CKARTA_TLS_CONFIG_FAIL_CLOSED_OK\` and \`CKARTA_TLS_CONFIGURATION_OK\` each appeared once; Debug/Release \`CKARTA_BUILD_OK\` markers each appeared once. The corrected code commit is the verified source/test commit for this slice.

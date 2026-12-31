@@ -518,7 +518,7 @@ static void test_server_dns_name_preflight(void)
 	assert(init_result == CK_TLS_INVALID);
 	assert(strstr(diagnostic, "ASCII DNS name") != NULL);
 
-	printf("CKARTA_TLS_SERVER_DNS_NAME_PREFLIGHT_OK\\n");
+	printf("CKARTA_TLS_SERVER_DNS_NAME_PREFLIGHT_OK\n");
 }
 
 static void test_tls_client_certificate_policy(void)

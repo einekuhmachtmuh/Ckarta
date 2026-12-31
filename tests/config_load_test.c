@@ -340,7 +340,7 @@ int main(void)
 			sizeof(directives) / sizeof(directives[0]),
 			error, sizeof(error)) == 0);
 	assert_config(&config, "configured/classes", 1,
-			"tests/tls/fixtures/server-cert.pem",
+			"tests/tls/fixtures/ip-server-cert.pem",
 			"tests/tls/fixtures/server-key.pem",
 			"tests/tls/fixtures/client-crl-ca.pem",
 			"tests/tls/fixtures/client-crl.pem", 1, 1, 1, 1);
@@ -351,7 +351,7 @@ int main(void)
 	expect_load_failure(&config, "tests/config/late-invalid.conf",
 			error, sizeof(error));
 	assert_config(&config, "configured/classes", 1,
-			"tests/tls/fixtures/server-cert.pem",
+			"tests/tls/fixtures/ip-server-cert.pem",
 			"tests/tls/fixtures/server-key.pem",
 			"tests/tls/fixtures/client-crl-ca.pem",
 			"tests/tls/fixtures/client-crl.pem", 1, 1, 1, 1);

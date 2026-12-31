@@ -1,37 +1,34 @@
-# Ckarta rule-integration report — C network security requirements — 2026-12-31
+# Ckarta TLS fixture repair report — 2026-12-31
 
 ## Branch and baseline
 
 - Branch: `UCRT64-dev`.
-- Starting HEAD: `6d01f99da5faddc19b4db59429e87a0ed3ef7994`.
-- Re-read root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, and the owning security, C-language, thread-model and evidence documents.
+- Starting HEAD: `6061272ba58fe30dc7730172d753a4445ff33805`.
+- New source/test fixture commit: `12375792b0bdd751e6cdf21ce4d75fa6271e21dc`.
+- The live branch and tree were checked; no open pull requests were returned. The active workflow is Windows 2022 + MSYS2 UCRT64 + Windows JDK 21.
 
-## Assessment and ownership
+## Root cause
 
-- Root `WORKING_RULES` remains the concise session entry point; these five requests are lasting domain-specific security/C-language requirements, so no root workflow rule was duplicated there.
-- `docs/SECURITY_BASELINE.md` owns format-string, semantic protocol validation, composite protocol state, shared-state check/use security, and TLS peer-certificate verification requirements.
-- `docs/rules/PROJECT_CONTRACTS.md` owns C11/UCRT signal-handler language/runtime semantics.
-- Existing detailed check/use and interleaving guidance remains owned by `docs/THREAD_MODEL.md` §71; SECURITY_BASELINE cross-references it rather than copying the checklist.
-- `docs/REFERENCE_SOURCES.md` records the academic paper and official ISO C11 draft, UCRT and OpenSSL sources. `docs/DOCUMENT_MAP.md` reflects the updated owner and task routes.
+- The TLS initializer calls `SSL_CTX_use_certificate_chain_file()` before `SSL_CTX_use_PrivateKey_file()` and `SSL_CTX_check_private_key()`.
+- The certificate fixture in commit `6061272` still failed X.509 ASN.1 parsing under OpenSSL 3.5.5. Therefore the test could fail during certificate loading before exercising the mismatched-key path.
+- This is a test-fixture defect. OpenSSL DLL staging, PE import audit and test executable compilation were already past their respective stages in the preceding Windows run; those successes do not establish TLS functional correctness.
 
-## Rules added
+## Change
 
-1. Network-reachable printf-style/logging format arguments must be source-level literals (or literal-expanding macros); `%n` is prohibited by default. CWE-134 is identified.
-2. Decoded protocol messages must pass cross-field and state-dependent semantic validation independently of structural length/overflow checks. CWE-20 is identified only as a broad category with MITRE's mapping-disposition warning.
-3. Composite protocols must define/test explicit combined state transitions. The Beurdouche et al. 2015 IEEE S&P paper directly supports the TLS case; extending the rule to SCTP/HTTP/2 is labelled Ckarta policy.
-4. Cross-thread connection/session/configuration state and counters require synchronization across the whole check/use transition; C/CRT signal handlers are limited to a `volatile sig_atomic_t` notification assignment and return. CWE-362, CWE-367 and CWE-479 are identified.
-5. TLS peer authentication must check trust chain, validity time, revocation, expected DNS/IP identity, verification result and required credential presence; handshake completion or SNI alone is not proof. Status is PENDING, and production identity-bearing/secure-transport paths are BLOCKED. CWE-295 and CWE-296–299 are identified.
+- Replaced only `tests/tls/fixtures/server-cert.pem`.
+- The replacement is a parseable self-signed ECDSA P-256 localhost certificate with SAN `DNS:localhost`.
+- Kept `server-key.pem`, `mismatch-key.pem`, `encrypted-key.pem`, the TLS engine and the test logic unchanged. The diagnostic improvement from commit `6061272` remains in place.
+- The certificate public-key DER SHA-256 equals the unchanged server key's public-key DER SHA-256.
 
 ## Verification and limits
 
-- Documentation edits only. No source files were changed, and no code audit or test was performed to establish implementation compliance with these new rules.
-- Source metadata and official URLs were checked before citation. The peer-reviewed conference paper is the 2015 IEEE Symposium on Security and Privacy paper, DOI 10.1109/SP.2015.39.
-- Windows UCRT64 run #1304 for the previous TLS engine commit failed in Debug Build and test at `tests/tls/ck_tls_engine_test.c:165` because the mismatched-key diagnostic assertion did not match the emitted (unlogged) diagnostic. The actual diagnostic and root cause remain UNKNOWN; Release/Clean were skipped. This is recorded in WORK_STATE §34 and must not be described as a passing TLS test.
+- Host OpenSSL 3.5.5 parsed the certificate successfully.
+- A small C probe using `SSL_CTX_use_certificate_chain_file()`, `SSL_CTX_use_PrivateKey_file()` and `SSL_CTX_check_private_key()` accepted the matching pair and rejected the mismatched key with OpenSSL's `key values mismatch` error.
+- These are host-side OpenSSL checks only; they are not a Windows/UCRT64 build or TLS component test.
+- Windows UCRT64 Actions run [#1307 / ID 52875328423](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52875328423), for exact source/test commit `12375792b0bdd751e6cdf21ce4d75fa6271e21dc`, was still in progress at report creation. No target-platform pass is claimed. The preceding #1304 and #1306 failures remain failed evidence.
 
-## Next verification work
+## Next work
 
-1. Audit all network-reachable format-string call sites and wrapper dataflow; ensure `%n` is absent or explicitly reviewed.
-2. Audit cross-thread connection/session/configuration/counter check-use sites against THREAD_MODEL §71, and enumerate any C/CRT signal handler or Win32 console-control callback.
-3. Review each implemented parser/decoder and protocol transition path for cross-field and composite-state semantic gaps; add negative regression tests for invalid combined sequences.
-4. Implement certificate trust/validity/revocation/reference-identity verification before enabling TLS authenticated routes; add absent, expired, untrusted-chain, revoked, hostname-mismatch and optional/required client-certificate tests.
-5. Independently inspect the failure diagnostic in TLS test run #1304 and correct the assertion or implementation according to the actual error; then rerun exact-commit Windows UCRT64 Debug/Release/Clean gates.
+1. Read back the completed run #1307 and require matching `head_sha`, Debug test, Release build and Clean success before marking the fixture slice verified.
+2. Then continue the TLS security implementation from SECURITY_BASELINE §8: define and implement the certificate validity, trust/revocation, reference-identity, SNI/Host and mTLS policy gates before any production authenticated TLS path is enabled.
+3. Keep TLS listener/IOCP/`main()` integration separate; the current engine remains a standalone BIO-pair component.

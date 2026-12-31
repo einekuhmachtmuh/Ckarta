@@ -945,3 +945,13 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Added official CWE IDs/URLs and the peer-reviewed research/ISO C draft/Microsoft UCRT/OpenSSL API sources to REFERENCE_SOURCES; updated DOCUMENT_MAP ownership and security task routing. Root WORKING_RULES was left unchanged because its general work-entry scope is not the owner of these technical rules.
 - Corrected WORK_STATE §34 with the exact Windows UCRT64 Actions run #1304 outcome: environment verification and product/test compilation plus OpenSSL staging/PE audit passed, but Debug Build and test failed at the mismatched-key diagnostic assertion in `tests/tls/ck_tls_engine_test.c:165`; the actual diagnostic was not emitted, so the underlying cause remains UNKNOWN. Release and Clean were skipped.
 - This change modifies policy and documentation only. No source compliance audit, build, tests, sanitizer, fuzz, or runtime check of the five rule groups was performed.
+
+
+## 2026-12-31 — Replace malformed standalone TLS test certificate fixture
+
+- Recovered the live `UCRT64-dev` branch at `6061272ba58fe30dc7730172d753a4445ff33805`; its parent was the previously recorded `107d453ffd9b353438f159c0e6ccaadd718a32e9`. The preceding source/test correction was run #1306 and remained failed.
+- Inspected the full TLS initializer and mismatch test. `ck_tls_server_init()` loads the certificate chain before loading/checking the private key, so malformed certificate ASN.1 prevents the mismatch path from being exercised. Commit `6061272` improved test diagnostics but its replacement certificate still failed OpenSSL 3.5.5 X.509 parsing.
+- Replaced only `tests/tls/fixtures/server-cert.pem` in commit `12375792b0bdd751e6cdf21ce4d75fa6271e21dc`. The new PEM parses as X.509, includes `DNS:localhost` SAN, and its public key matches the existing `server-key.pem`. The mismatched fixture remains a distinct key.
+- Host-side OpenSSL 3.5.5 checks: X.509 parsing succeeded; matching certificate/key pair passed; the mismatched key was rejected with the OpenSSL `key values mismatch` error. These checks do not substitute for UCRT64/Windows execution.
+- Exact-commit Windows UCRT64 Actions run #1307 / ID `52875328423` for commit `12375792b0bdd751e6cdf21ce4d75fa6271e21dc` was in progress when this entry was written. No UCRT64 pass is claimed. No product TLS source, test logic, build script, security policy or production wiring was changed in this slice.
+- Next gate: inspect the exact-commit Windows UCRT64 Debug test, Release build and Clean results. After the fixture regression is green, resume the TLS security work under SECURITY_BASELINE §8; the existing `SSL_VERIFY_NONE` and missing certificate identity policy remain explicit production blockers.

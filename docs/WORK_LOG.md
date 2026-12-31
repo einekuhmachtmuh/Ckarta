@@ -1039,3 +1039,10 @@ make: *** [Makefile:10: test] Error 1
 - Exact-commit Windows UCRT64 Actions run [#1319 / ID 52889299587](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52889299587) matched adapter implementation commit `58bfe2b370052cd2efa30e06d392c972e805d2a8`.
 - Environment verification passed: MSYS2 UCRT64, x86_64-w64-mingw32 GCC 16.2.0, Temurin OpenJDK 21.0.13.1. `bash scripts/build.sh debug` failed to compile `c/net/ck_iocp_tls_transport.c:527:17` because the completion callback called the misspelled `ck_net_iocp_tls_transport_pump_locked()`; the defined helper is `ck_net_tls_transport_pump_locked()`. A second occurrence existed in the plaintext-drain path. GCC reported an implicit declaration under the strict build. The first failing stage was compile; no tests ran, and Release/Clean were skipped. Post-job cleanup succeeded.
 - Corrected both occurrences of the identifier in the source. The follow-up exact-commit workflow remains PENDING; no compile or test pass is claimed until its result is read.
+
+## 2026-12-31 — Fix shell quote in build-scope diagnostic after loopback tests executed
+
+- Exact-head UCRT64 Actions run [#1320 / ID 52889649601](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52889649601) matched fix commit `4abb8044c6982b5bd8a96a20227c28f50eed04a2`. Environment checks passed.
+- The Debug step successfully compiled the product and all test binaries. The run log contains `CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK`, `CKARTA_TLS_ENGINE_TEST_OK`, `CKARTA_SMOKE_OK` and `CKARTA_BUILD_OK mode=debug`.
+- The overall `bash scripts/build.sh debug` command nevertheless exited 2 after those tests because the added line 374 `CKARTA_BUILD_SCOPE` printf had an unmatched single quote; Bash reported an unexpected EOF while looking for a matching single quote. Release build and Clean were skipped. The first adapter compilation issue was fixed; this is a separate shell-quoting defect in the build-script tail.
+- Restored the closing quote and newline in the build-scope diagnostic. Exact-commit verification remains pending; no full Debug/Release/Clean pass is claimed.

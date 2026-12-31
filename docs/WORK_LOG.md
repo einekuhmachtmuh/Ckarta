@@ -1046,3 +1046,12 @@ make: *** [Makefile:10: test] Error 1
 - The Debug step successfully compiled the product and all test binaries. The run log contains `CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK`, `CKARTA_TLS_ENGINE_TEST_OK`, `CKARTA_SMOKE_OK` and `CKARTA_BUILD_OK mode=debug`.
 - The overall `bash scripts/build.sh debug` command nevertheless exited 2 after those tests because the added line 374 `CKARTA_BUILD_SCOPE` printf had an unmatched single quote; Bash reported an unexpected EOF while looking for a matching single quote. Release build and Clean were skipped. The first adapter compilation issue was fixed; this is a separate shell-quoting defect in the build-script tail.
 - Restored the closing quote and newline in the build-scope diagnostic. Exact-commit verification remains pending; no full Debug/Release/Clean pass is claimed.
+
+## 2026-12-31 — Accept per-connection IOCP TLS ingress adapter CI slice
+
+- Follow-up commit `397757336c3356751d33babaa2fc5a55898a7b6e` fixes the `CKARTA_BUILD_SCOPE` shell quote.
+- Exact-head Windows UCRT64 Actions [#1321 / ID 52890031161](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52890031161) completed successfully with matching `head_sha`.
+- Environment: MSYS2 UCRT64, x86_64-w64-mingw32 GCC 16.2.0, Temurin OpenJDK 21.0.13.1. Environment verification passed.
+- Debug build/test passed. Job log explicitly contains `CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK`, `CKARTA_TLS_ENGINE_TEST_OK`, `CKARTA_SMOKE_OK`, `CKARTA_BUILD_OK mode=debug`, and the complete `CKARTA_BUILD_SCOPE` line.
+- Release build passed; job log contains `CKARTA_BUILD_OK mode=release` and PE import closure/mitigation audit success for the Release product. Clean passed. JDK and checkout post-job cleanup both passed.
+- This verifies the component-level TLS ingress adapter and repository Debug/Release build on GitHub's Windows runner. It does not claim local MSYS2 UCRT64 execution, sanitizer/fuzz, shared-router/process-shutdown integration, production `main()`, HTTP/Servlet dispatch, or peer identity/authentication.

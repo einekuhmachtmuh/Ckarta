@@ -59,10 +59,11 @@ Source/test commit: `95f05ddc4189603747b3d5121084543a126e0ce1`.
 ## Verification and limitations
 
 - Parent baseline workflow #1395 passed; it predates the source changes and is not verification for this slice.
-- Source/test commit `95f05ddc4189603747b3d5121084543a126e0ce1` triggered exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow #1396 / ID 53011552612. It was `in_progress` at the time of this report edit; the final conclusion and step results are not yet known.
+- Source/test commit `95f05ddc4189603747b3d5121084543a126e0ce1` passed exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1396 / ID 53011552612](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53011552612). Environment/JDK verification, Debug build/test, Release build, Debug/Release PE import-closure and mitigation checks, clean and post-job cleanup all succeeded. Logs include `CKARTA_CONFIG_LOAD_TRANSACTION_OK`, `CKARTA_TLS_ENGINE_TEST_OK`, `CKARTA_SMOKE_OK`, and Debug/Release `CKARTA_BUILD_OK`.
+- Documentation-integrated HEAD `f23d45ab546a01265e38223ffb3619226dcb2a8c` also passed exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1397 / ID 53011746135](https://github.com/einekuhmachtmuh/Ckarta), including environment/JDK verification, Debug build/test, Release build, PE import-closure/mitigation checks, clean and post-job cleanup.
 - This environment has no local MSYS2 UCRT64 toolchain/runtime and no working local clone, so no local product build/test, sanitizer run, fuzz campaign, TSan run, Servlet TCK or workload benchmark is claimed.
 - The security reassessment is bounded, not an exhaustive penetration test. Production listener/request dispatch, application response mapping, connection close/reuse, Servlet facade, HEAD handling and the accepted-socket contention gate remain pending.
 
 ## Next gate
 
-Inspect workflow #1396 for the exact source/test commit. If it fails, correct reported failures and rerun; if it passes, update WORK_STATE and this report with its successful conclusion before selecting further work.
+The implemented HTTP/security slice is exact-head CI-verified. The next implementation slice must first resolve the accepted-socket availability risk at the consumer notifier's `ERROR_BUSY` path, with a bounded ownership-safe deferral/backpressure design and explicit concurrency/shutdown schedules. Production HTTP dispatch and connection reuse/close policy, request-aware HEAD/304 representation handling, response mapping and Servlet integration remain separate gates. Do not infer production readiness from these component-level tests.

@@ -79,6 +79,16 @@ static int ck_config_clone(ck_config_t *destination,
 			goto failed;
 		}
 	}
+	if (source->tls_server_dns_name != NULL)
+	{
+		destination->tls_server_dns_name = ck_config_copy_string(
+				source->tls_server_dns_name,
+				strlen(source->tls_server_dns_name));
+		if (destination->tls_server_dns_name == NULL)
+		{
+			goto failed;
+		}
+	}
 	if (source->tls_client_ca_path != NULL)
 	{
 		destination->tls_client_ca_path = ck_config_copy_string(
@@ -99,6 +109,8 @@ static int ck_config_clone(ck_config_t *destination,
 			goto failed;
 		}
 	}
+	destination->tls_server_dns_name_configured =
+			source->tls_server_dns_name_configured;
 	destination->tls_client_ca_configured = source->tls_client_ca_configured;
 	destination->tls_client_crl_configured = source->tls_client_crl_configured;
 	destination->tls_client_auth_required = source->tls_client_auth_required;
@@ -220,6 +232,44 @@ int ck_config_set_tls_private_key(ck_config_t *config,
 	return ck_config_set_unique_path(&config->tls_private_key_path,
 			&config->tls_private_key_configured, value,
 			"tls_private_key", error, error_size);
+}
+
+int ck_config_set_tls_server_dns_name(ck_config_t *config,
+		const char *value, char *error, size_t error_size)
+{
+	char *name;
+
+	if (config == NULL || !ck_tls_server_dns_name_is_valid(value))
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_server_dns_name must be an ASCII DNS name in A-label form");
+		}
+		return -1;
+	}
+	if (config->tls_server_dns_name_configured)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"duplicate tls_server_dns_name directive");
+		}
+		return -1;
+	}
+	name = ck_config_copy_string(value, strlen(value));
+	if (name == NULL)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size, "out of memory");
+		}
+		return -1;
+	}
+	free(config->tls_server_dns_name);
+	config->tls_server_dns_name = name;
+	config->tls_server_dns_name_configured = 1;
+	return 0;
 }
 
 int ck_config_set_tls_client_ca(ck_config_t *config,
@@ -345,6 +395,21 @@ int ck_config_set_tls_client_verify_depth(ck_config_t *config,
 static int ck_config_validate_tls_paths(const ck_config_t *config,
 		char *error, size_t error_size)
 {
+	if ((config->tls_server_dns_name_configured != 0 &&
+			config->tls_server_dns_name_configured != 1) ||
+			(!config->tls_server_dns_name_configured &&
+			config->tls_server_dns_name != NULL) ||
+			(config->tls_server_dns_name_configured &&
+			!ck_tls_server_dns_name_is_valid(config->tls_server_dns_name)))
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"inconsistent or invalid tls_server_dns_name configuration");
+		}
+		return -1;
+	}
+
 	if ((config->tls_client_verify_depth_configured != 0 &&
 			config->tls_client_verify_depth_configured != 1) ||
 			(!config->tls_client_verify_depth_configured &&
@@ -550,6 +615,8 @@ int ck_config_init(ck_config_t *config)
 	config->tls_client_auth_configured = 0;
 	config->tls_client_verify_depth = 0;
 	config->tls_client_verify_depth_configured = 0;
+	config->tls_server_dns_name = NULL;
+	config->tls_server_dns_name_configured = 0;
 	config->class_path = ck_config_copy_string(
 			CK_CONFIG_DEFAULT_CLASS_PATH,
 			sizeof(CK_CONFIG_DEFAULT_CLASS_PATH) - 1);
@@ -793,6 +860,11 @@ int ck_config_dump(const ck_config_t *config)
 	printf("tls_certificate_chain \"%s\";\n",
 			config->tls_certificate_chain_path);
 	printf("tls_private_key \"[redacted]\";\n");
+	if (config->tls_server_dns_name != NULL)
+	{
+		printf("tls_server_dns_name \"%s\";\n",
+				config->tls_server_dns_name);
+	}
 	printf("tls_client_auth \"%s\";\n",
 			config->tls_client_auth_required ? "required" : "none");
 	if (config->tls_client_ca_path != NULL)
@@ -821,6 +893,7 @@ void ck_config_destroy(ck_config_t *config)
 	free(config->class_path);
 	free(config->tls_certificate_chain_path);
 	free(config->tls_private_key_path);
+	free(config->tls_server_dns_name);
 	free(config->tls_client_ca_path);
 	free(config->tls_client_crl_path);
 	config->class_path = NULL;
@@ -829,6 +902,8 @@ void ck_config_destroy(ck_config_t *config)
 	config->tls_certificate_chain_configured = 0;
 	config->tls_private_key_path = NULL;
 	config->tls_private_key_configured = 0;
+	config->tls_server_dns_name = NULL;
+	config->tls_server_dns_name_configured = 0;
 	config->tls_client_ca_path = NULL;
 	config->tls_client_ca_configured = 0;
 	config->tls_client_crl_path = NULL;

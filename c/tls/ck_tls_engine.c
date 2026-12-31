@@ -190,6 +190,45 @@ static int ck_tls_validate_server_certificate_purpose(
 	return 0;
 }
 
+static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
+		SSL_CTX *context, const char *server_dns_name)
+{
+	X509 *certificate;
+	int name_result;
+
+	if (server_dns_name == NULL)
+	{
+		return 1;
+	}
+	certificate = SSL_CTX_get0_certificate(context);
+	if (certificate == NULL)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"SSL_CTX_get0_certificate returned no leaf certificate");
+		return 0;
+	}
+	ERR_clear_error();
+	name_result = X509_check_host(certificate, server_dns_name,
+			strlen(server_dns_name),
+			X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
+			X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS, NULL);
+	if (name_result == 1)
+	{
+		return 1;
+	}
+	if (name_result < 0)
+	{
+		ck_tls_format_context_error(server, "X509_check_host");
+	}
+	else
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"server certificate has no matching subjectAltName dNSName "
+				"for tls_server_dns_name '%s'", server_dns_name);
+	}
+	return 0;
+}
+
 static int ck_tls_load_client_crl(ck_tls_server_t *server, SSL_CTX *context,
 		const char *client_crl_path)
 {
@@ -245,6 +284,7 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	const char *private_key_path;
 	const char *client_ca_path;
 	const char *client_crl_path;
+	const char *server_dns_name;
 	size_t bio_buffer_size;
 	int require_client_certificate;
 	int client_verify_depth;
@@ -260,11 +300,19 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	private_key_path = options->private_key_path;
 	client_ca_path = options->client_ca_path;
 	client_crl_path = options->client_crl_path;
+	server_dns_name = options->server_dns_name;
 	bio_buffer_size = options->bio_buffer_size;
 	require_client_certificate = options->require_client_certificate;
 	client_verify_depth = options->client_verify_depth;
 	client_verify_depth_configured =
 			options->client_verify_depth_configured;
+	if (server_dns_name != NULL &&
+			!ck_tls_server_dns_name_is_valid(server_dns_name))
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"tls_server_dns_name must be an ASCII DNS name in A-label form");
+		return CK_TLS_INVALID;
+	}
 	if (certificate_chain_path == NULL || private_key_path == NULL ||
 			certificate_chain_path[0] == '\0' || private_key_path[0] == '\0' ||
 			server->initialized || server->native_context != NULL ||
@@ -415,6 +463,11 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 		goto failed;
 	}
 	if (!ck_tls_validate_server_certificate_time(server, context))
+	{
+		goto failed;
+	}
+	if (!ck_tls_validate_server_certificate_dns_name(server, context,
+			server_dns_name))
 	{
 		goto failed;
 	}

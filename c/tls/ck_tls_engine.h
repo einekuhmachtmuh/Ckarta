@@ -42,6 +42,7 @@ typedef struct ck_tls_server_options
 {
 	const char *certificate_chain_path;
 	const char *private_key_path;
+	const char *server_dns_name;
 	const char *client_ca_path;
 	const char *client_crl_path;
 	size_t bio_buffer_size;
@@ -90,8 +91,14 @@ typedef struct ck_tls_session_info
  *
  * The configured leaf certificate must be valid at the current system time;
  * initialization rejects malformed, not-yet-valid or expired validity dates.
- * This local leaf-time check does not verify the certificate chain, revocation
- * status or DNS/IP names served by the endpoint.
+ * The optional server_dns_name requires a matching subjectAltName dNSName on
+ * the local leaf; the subject CN is never used. It accepts one ASCII DNS name
+ * in A-label form, not an IP address or wildcard. This preflight is not SNI
+ * certificate selection, client authentication or HTTP authority binding.
+ * Without it, no server DNS identity check is performed.
+ *
+ * The local leaf-time check does not verify the certificate chain or revocation
+ * status.
  *
  * The context requires TLS 1.2 or later, disables compression, renegotiation,
  * session resumption and TLS early data, and supports HTTP/1.1 ALPN only. A

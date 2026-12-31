@@ -94,7 +94,7 @@ Ckarta 應優先讓「硬上限」可驗證，而不是提供大量微調參數�
 候選：
 
 - default TLS listener (enabled by default; not a compile-time optional module)
-- ~~certificate/key material reference~~ — the initial single-server-context PEM path pair is implemented by `tls_certificate_chain` and `tls_private_key`; SAN/name, trust, revocation, SNI and multi-certificate policy remain future work.
+- ~~certificate/key material reference~~ — the initial single-server-context PEM path pair is implemented by `tls_certificate_chain` and `tls_private_key`. An optional single-name local-leaf DNS-ID preflight is implemented by `tls_server_dns_name` (SAN dNSName only, no CN fallback); complete configured-name coverage, IP-ID policy, chain trust/revocation policy, SNI/HTTP authority binding and multi-certificate policy remain future work.
 - protocol version policy
 - cipher policy
 - client certificate policy

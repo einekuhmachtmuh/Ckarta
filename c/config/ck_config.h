@@ -11,6 +11,8 @@ typedef struct ck_config
 	int tls_certificate_chain_configured;
 	char *tls_private_key_path;
 	int tls_private_key_configured;
+	char *tls_server_dns_name;
+	int tls_server_dns_name_configured;
 	char *tls_client_ca_path;
 	int tls_client_ca_configured;
 	char *tls_client_crl_path;
@@ -37,6 +39,8 @@ int ck_config_set_class_path(ck_config_t *config, const char *value,
 int ck_config_set_tls_certificate_chain(ck_config_t *config,
 		const char *value, char *error, size_t error_size);
 int ck_config_set_tls_private_key(ck_config_t *config,
+		const char *value, char *error, size_t error_size);
+int ck_config_set_tls_server_dns_name(ck_config_t *config,
 		const char *value, char *error, size_t error_size);
 int ck_config_set_tls_client_ca(ck_config_t *config,
 		const char *value, char *error, size_t error_size);

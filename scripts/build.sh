@@ -208,6 +208,7 @@ TLS_PRIVATE_KEY_WIN="$(cygpath -am "$ROOT/tests/tls/fixtures/server-key.pem")"
   printf 'class_path "%s;%s";\n' "$CLASS_DIR_WIN" "$SERVLET_API_WIN"
   printf 'tls_certificate_chain "%s";\n' "$TLS_CERTIFICATE_WIN"
   printf 'tls_private_key "%s";\n' "$TLS_PRIVATE_KEY_WIN"
+  printf 'tls_server_dns_name "localhost";\n'
   printf 'tls_client_auth "none";\n'
 } > "$CONFIG_FILE"
 
@@ -366,6 +367,9 @@ if [[ "$MODE" == "debug" ]]; then
   fi
   grep -Fq 'tls_client_crl "tests/tls/fixtures/client-crl.pem";' "$TLS_CRL_OUTPUT" ||
     fail "main -T did not report the configured client CRL path"
+  grep -Fq 'tls_server_dns_name "localhost";' "$TLS_CRL_OUTPUT" ||
+    fail "main -T did not report the configured TLS server DNS name"
+  printf 'CKARTA_TLS_SERVER_DNS_NAME_CONFIG_OK\n'
   grep -Fq 'tls_client_verify_depth "1";' "$TLS_CRL_OUTPUT" ||
     fail "main -T did not report the configured client verification depth"
   grep -Fq 'tls_private_key "[redacted]";' "$TLS_CRL_OUTPUT" ||

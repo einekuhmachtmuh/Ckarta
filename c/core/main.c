@@ -173,6 +173,13 @@ static int apply_tls_client_verify_depth(void *data, size_t argc,
 			ck_config_set_tls_client_verify_depth, "tls_client_verify_depth");
 }
 
+static int apply_tls_server_dns_name(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_config_path(data, argc, argv, line, error, error_size,
+			ck_config_set_tls_server_dns_name, "tls_server_dns_name");
+}
+
 static int apply_tls_client_auth(void *data, size_t argc,
 		const char *const *argv, size_t line, char *error, size_t error_size)
 {
@@ -228,7 +235,8 @@ int main(int argc, char **argv)
 			{ "tls_client_ca", apply_tls_client_ca },
 			{ "tls_client_crl", apply_tls_client_crl },
 			{ "tls_client_auth", apply_tls_client_auth },
-			{ "tls_client_verify_depth", apply_tls_client_verify_depth }
+			{ "tls_client_verify_depth", apply_tls_client_verify_depth },
+			{ "tls_server_dns_name", apply_tls_server_dns_name }
 		};
 		result = ck_config_load_file(&config, config_path, directives,
 				sizeof(directives) / sizeof(directives[0]),
@@ -243,6 +251,7 @@ int main(int argc, char **argv)
 	memset(&tls_options, 0, sizeof(tls_options));
 	tls_options.certificate_chain_path = config.tls_certificate_chain_path;
 	tls_options.private_key_path = config.tls_private_key_path;
+	tls_options.server_dns_name = config.tls_server_dns_name;
 	tls_options.client_ca_path = config.tls_client_ca_path;
 	tls_options.client_crl_path = config.tls_client_crl_path;
 	tls_options.require_client_certificate = config.tls_client_auth_required;

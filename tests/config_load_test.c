@@ -117,6 +117,22 @@ static int apply_tls_client_auth(void *data, size_t argc,
 	return ck_config_set_tls_client_auth(data, argv[0], error, error_size);
 }
 
+static int apply_tls_server_dns_name(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	(void)line;
+	if (argc != 1)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_server_dns_name requires one value");
+		}
+		return -1;
+	}
+	return ck_config_set_tls_server_dns_name(data, argv[0], error, error_size);
+}
+
 static const ck_config_directive_t directives[] = {
 	{ "class_path", apply_class_path },
 	{ "tls_certificate_chain", apply_tls_certificate_chain },
@@ -124,7 +140,8 @@ static const ck_config_directive_t directives[] = {
 	{ "tls_client_ca", apply_tls_client_ca },
 	{ "tls_client_crl", apply_tls_client_crl },
 	{ "tls_client_auth", apply_tls_client_auth },
-	{ "tls_client_verify_depth", apply_tls_client_verify_depth }
+	{ "tls_client_verify_depth", apply_tls_client_verify_depth },
+	{ "tls_server_dns_name", apply_tls_server_dns_name }
 };
 
 static void assert_config(const ck_config_t *config, const char *class_path,
@@ -170,6 +187,16 @@ static void assert_config(const ck_config_t *config, const char *class_path,
 	}
 }
 
+static void assert_server_dns_name(const ck_config_t *config, const char *expected)
+{
+	assert(config->tls_server_dns_name_configured == (expected != NULL));
+	assert((config->tls_server_dns_name != NULL) == (expected != NULL));
+	if (expected != NULL)
+	{
+		assert(strcmp(config->tls_server_dns_name, expected) == 0);
+	}
+}
+
 static void expect_load_failure(ck_config_t *config, const char *path,
 		char *error, size_t error_size)
 {
@@ -190,21 +217,31 @@ int main(void)
 	memset(error, 0, sizeof(error));
 	assert(ck_config_init(&config) == 0);
 	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&config, NULL);
 
 	memset(&incomplete_config, 0, sizeof(incomplete_config));
 	assert(ck_config_init(&incomplete_config) == 0);
+	assert(ck_config_set_tls_server_dns_name(&incomplete_config,
+			"*.example.com", error, sizeof(error)) != 0);
+	assert(ck_config_set_tls_server_dns_name(&incomplete_config,
+			"127.0.0.1", error, sizeof(error)) != 0);
+	assert_server_dns_name(&incomplete_config, NULL);
 	expect_load_failure(&incomplete_config, "tests/config/missing-tls.conf",
 			error, sizeof(error));
 	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&incomplete_config, NULL);
 	expect_load_failure(&incomplete_config, "tests/config/partial-tls.conf",
 			error, sizeof(error));
 	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&incomplete_config, NULL);
 	expect_load_failure(&incomplete_config,
 			"tests/config/client-auth-missing-ca.conf", error, sizeof(error));
 	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&incomplete_config, NULL);
 	expect_load_failure(&incomplete_config,
 			"tests/config/client-ca-without-auth.conf", error, sizeof(error));
 	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&incomplete_config, NULL);
 	expect_load_failure(&incomplete_config,
 			"tests/config/client-crl-without-auth.conf", error, sizeof(error));
 	expect_load_failure(&incomplete_config,
@@ -219,21 +256,34 @@ int main(void)
 	expect_load_failure(&incomplete_config,
 			"tests/config/client-verify-depth-duplicate.conf",
 			error, sizeof(error));
+	expect_load_failure(&incomplete_config,
+			"tests/config/tls-server-dns-name-invalid.conf",
+			error, sizeof(error));
+	expect_load_failure(&incomplete_config,
+			"tests/config/tls-server-dns-name-duplicate.conf",
+			error, sizeof(error));
+	expect_load_failure(&incomplete_config,
+			"tests/config/tls-server-dns-name-ip.conf",
+			error, sizeof(error));
 	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&incomplete_config, NULL);
 	ck_config_destroy(&incomplete_config);
 
 	/* A valid first directive must not leak through a later unknown one. */
 	expect_load_failure(&config, "tests/config/late-invalid.conf",
 			error, sizeof(error));
 	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&config, NULL);
 
 	/* Syntax and file-open failures must preserve the same configuration. */
 	expect_load_failure(&config, "tests/config/invalid.conf",
 			error, sizeof(error));
 	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&config, NULL);
 	expect_load_failure(&config, "tests/config/missing.conf",
 			error, sizeof(error));
 	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&config, NULL);
 
 	/* A fully valid file commits its new value and configured flag. */
 	assert(ck_config_load_file(&config, "tests/config/valid.conf", directives,
@@ -244,6 +294,7 @@ int main(void)
 			"tests/tls/fixtures/server-key.pem",
 			"tests/tls/fixtures/client-crl-ca.pem",
 			"tests/tls/fixtures/client-crl.pem", 1, 1, 1, 1);
+	assert_server_dns_name(&config, "localhost");
 
 	/* A failed subsequent load cannot damage an already committed snapshot. */
 	expect_load_failure(&config, "tests/config/late-invalid.conf",
@@ -253,6 +304,7 @@ int main(void)
 			"tests/tls/fixtures/server-key.pem",
 			"tests/tls/fixtures/client-crl-ca.pem",
 			"tests/tls/fixtures/client-crl.pem", 1, 1, 1, 1);
+	assert_server_dns_name(&config, "localhost");
 
 	ck_config_destroy(&config);
 	printf("CKARTA_CONFIG_LOAD_TRANSACTION_OK\n");

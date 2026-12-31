@@ -15,6 +15,9 @@
 #define TEST_ENCRYPTED_KEY "tests/tls/fixtures/encrypted-key.pem"
 #define TEST_EXPIRED_CERTIFICATE "tests/tls/fixtures/expired-cert.pem"
 #define TEST_NOT_YET_VALID_CERTIFICATE "tests/tls/fixtures/not-yet-valid-cert.pem"
+#define TEST_CN_ONLY_SERVER_CERTIFICATE "tests/tls/fixtures/cn-only-server-cert.pem"
+#define TEST_WILDCARD_SERVER_CERTIFICATE "tests/tls/fixtures/wildcard-server-cert.pem"
+#define TEST_PARTIAL_WILDCARD_SERVER_CERTIFICATE "tests/tls/fixtures/partial-wildcard-server-cert.pem"
 #define TEST_CLIENT_CA "tests/tls/fixtures/client-ca.pem"
 #define TEST_CLIENT_DEPTH_CA "tests/tls/fixtures/client-depth-ca.pem"
 #define TEST_CLIENT_DEPTH_CHAIN "tests/tls/fixtures/client-depth-chain.pem"
@@ -308,6 +311,20 @@ static void test_context_and_certificate_validation(void)
 	printf("CKARTA_TLS_CERTIFICATE_VALIDATION_OK\n");
 }
 
+static int test_server_init_with_dns_name(ck_tls_server_t *server,
+		const char *certificate_path, const char *server_dns_name)
+{
+	ck_tls_server_options_t options;
+
+	memset(server, 0, sizeof(*server));
+	memset(&options, 0, sizeof(options));
+	options.certificate_chain_path = certificate_path;
+	options.private_key_path = TEST_PRIVATE_KEY;
+	options.server_dns_name = server_dns_name;
+	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	return ck_tls_server_init_with_options(server, &options);
+}
+
 static void test_server_init_with_client_auth(ck_tls_server_t *server,
 		int require_client_certificate, const char *client_ca_path)
 {
@@ -451,6 +468,57 @@ static int test_required_client_certificate_handshake(
 	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
 	test_peer_destroy(&peer);
 	return handshake_result;
+}
+
+static void test_server_dns_name_preflight(void)
+{
+	ck_tls_server_t server;
+	int init_result;
+	const char *diagnostic;
+
+	init_result = test_server_init_with_dns_name(&server, TEST_CERTIFICATE,
+			"localhost");
+	assert(init_result == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	init_result = test_server_init_with_dns_name(&server, TEST_CERTIFICATE,
+			"wrong.example");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "tls_server_dns_name") != NULL);
+	assert(strstr(diagnostic, "wrong.example") != NULL);
+
+	init_result = test_server_init_with_dns_name(&server,
+			TEST_WILDCARD_SERVER_CERTIFICATE, "one.example.com");
+	assert(init_result == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	init_result = test_server_init_with_dns_name(&server,
+			TEST_WILDCARD_SERVER_CERTIFICATE, "deep.one.example.com");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "tls_server_dns_name") != NULL);
+
+	init_result = test_server_init_with_dns_name(&server,
+			TEST_PARTIAL_WILDCARD_SERVER_CERTIFICATE, "www1.example.com");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "subjectAltName dNSName") != NULL);
+
+	init_result = test_server_init_with_dns_name(&server,
+			TEST_CN_ONLY_SERVER_CERTIFICATE, "localhost");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "subjectAltName dNSName") != NULL);
+	assert(strstr(diagnostic, "tls_server_dns_name") != NULL);
+
+	init_result = test_server_init_with_dns_name(&server, TEST_CERTIFICATE,
+			"*.example.com");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_INVALID);
+	assert(strstr(diagnostic, "ASCII DNS name") != NULL);
+
+	printf("CKARTA_TLS_SERVER_DNS_NAME_PREFLIGHT_OK\\n");
 }
 
 static void test_tls_client_certificate_policy(void)
@@ -943,6 +1011,7 @@ int main(void)
 {
 	test_reject_client_only_certificate_as_server();
 	test_context_and_certificate_validation();
+	test_server_dns_name_preflight();
 	test_tls_client_certificate_policy();
 	test_tls_client_certificate_verify_depth();
 	test_tls_client_certificate_chain_depth();

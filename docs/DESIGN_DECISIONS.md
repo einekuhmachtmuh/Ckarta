@@ -140,6 +140,6 @@ Level 1 API、Level 2 semantics、Level 3 timing/concurrency semantics 必須遵
 
 ## 18. 啟動配置
 
-決策：Ckarta 採單一主設定檔 + C directive registry + 驗證後設定快照。core directives 包含 `class_path`、`tls_certificate_chain`、`tls_private_key`、`tls_client_auth`、`tls_client_ca`、可選 `tls_client_crl` 與可選 `tls_client_verify_depth`；server chain/key 必須成對設定，required client auth 必須配置 client CA，CRL 與 verification depth 也只允許在 required mode 使用。server context 在 JVM bootstrap 前準備。此 slice 不啟動 listener，也不宣稱 client principal/authorization；未來模組仍可註冊自身設定指令，但不能使核心知道其協定。未採 Tomcat XML 物件樹，亦不複製 Apache 完整 configuration vector。具體 depth 範圍與 default 語意見 `docs/SECURITY_BASELINE.md`。
+決策：Ckarta 採單一主設定檔 + C directive registry + 驗證後設定快照。core directives 包含 `class_path`、`tls_certificate_chain`、`tls_private_key`、可選 `tls_server_dns_name`、`tls_client_auth`、`tls_client_ca`、可選 `tls_client_crl` 與可選 `tls_client_verify_depth`；server chain/key 必須成對設定，`tls_server_dns_name` 若存在即要求 local leaf 有匹配的 SAN dNSName 且不使用 CN fallback，required client auth 必須配置 client CA，CRL 與 verification depth 也只允許在 required mode 使用。server context 在 JVM bootstrap 前準備。此 slice 不啟動 listener，也不宣稱 client principal/authorization；未來模組仍可註冊自身設定指令，但不能使核心知道其協定。未採 Tomcat XML 物件樹，亦不複製 Apache 完整 configuration vector。具體 depth 範圍與 default 語意見 `docs/SECURITY_BASELINE.md`。
 
 完整研究見 docs/STARTUP_CONFIGURATION_RESEARCH.md。

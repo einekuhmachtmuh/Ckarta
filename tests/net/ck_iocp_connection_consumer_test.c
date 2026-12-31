@@ -566,6 +566,15 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(InterlockedCompareExchange(&dispatch.first_error, 0, 0) == 0);
 	LeaveCriticalSection(&dispatch.lock);
 
+	/* A retry while contention remains must preserve the pending handle. */
+	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch)
+			== -ERROR_BUSY);
+	EnterCriticalSection(&dispatch.lock);
+	assert(dispatch.pending_publish);
+	assert(!dispatch.accept_pending);
+	assert(!dispatch.publish_retry_in_progress);
+	LeaveCriticalSection(&dispatch.lock);
+
 	assert(SetEvent(gate.release_event));
 	assert(WaitForSingleObject(lock_thread, 5000) == WAIT_OBJECT_0);
 	assert(CloseHandle(lock_thread));

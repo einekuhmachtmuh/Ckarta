@@ -405,7 +405,9 @@ int ck_net_iocp_accept_dispatch_retry_publish(
 		LeaveCriticalSection(&dispatch->lock);
 		return -WSAESHUTDOWN;
 	}
-	if (dispatch->publish_retry_in_progress)
+	if (dispatch->publish_retry_in_progress
+			|| InterlockedCompareExchange(
+					&dispatch->active_accept_callbacks, 0, 0) != 0)
 	{
 		LeaveCriticalSection(&dispatch->lock);
 		return -ERROR_BUSY;

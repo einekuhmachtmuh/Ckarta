@@ -44,6 +44,7 @@ CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/iocp-tls-tran
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-engine.exe dll=libcrypto-4-x64.dll source=/ucrt64/bin/libcrypto-4-x64.dll
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-engine.exe dll=libssl-4-x64.dll source=/ucrt64/bin/libssl-4-x64.dll
 CKARTA_CONFIG_LOAD_TRANSACTION_OK
+CKARTA_TLS_CONFIG_FAIL_CLOSED_OK
 CKARTA_FATAL_JAVA_TASK_ERROR request=103
 CKARTA_FATAL_COMPLETION_STATUS request=104 status=7
 CKARTA_SHUTDOWN_JOIN_ERROR wait=4294967295 os_error=6
@@ -120,6 +121,7 @@ CKARTA_JAVA_PARTIAL_START_ROLLBACK_OK
 CKARTA_JAVA_READY
 CKARTA_JAVA_STOP
 CKARTA_RUNTIME_LIFECYCLE_OK
+CKARTA_TLS_CONFIGURATION_OK
 CKARTA_JAVA_READY
 CKARTA_JAVA_STOP
 CKARTA_DISPATCH handle=805498 owner=1 lifetime=11 result=805510 status=0

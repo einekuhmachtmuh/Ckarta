@@ -4,12 +4,13 @@
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/x509_vfy.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#define TEST_CERTIFICATE "tests/tls/fixtures/server-cert.pem"
+#define TEST_CERTIFICATE "tests/tls/fixtures/ip-server-cert.pem"
 #define TEST_PRIVATE_KEY "tests/tls/fixtures/server-key.pem"
 
 typedef struct ck_net_tls_router_test_context
@@ -76,6 +77,41 @@ static int ck_net_tls_router_fallback(
 	return 0;
 }
 
+static int test_server_certificate_matches_ip_id(X509 *certificate,
+		const char *ip_address)
+{
+	X509_STORE *store = NULL;
+	X509_STORE_CTX *verify_context = NULL;
+	X509_VERIFY_PARAM *verify_parameters;
+	int result = 0;
+
+	ERR_clear_error();
+	store = X509_STORE_new();
+	verify_context = X509_STORE_CTX_new();
+	if (store == NULL || verify_context == NULL)
+	{
+		goto done;
+	}
+	if (X509_STORE_add_cert(store, certificate) != 1 ||
+			X509_STORE_CTX_init(verify_context, store, certificate, NULL) != 1)
+	{
+		goto done;
+	}
+	verify_parameters = X509_STORE_CTX_get0_param(verify_context);
+	if (verify_parameters == NULL ||
+			X509_VERIFY_PARAM_set1_ip_asc(verify_parameters, ip_address) != 1 ||
+			X509_VERIFY_PARAM_set_flags(verify_parameters,
+				X509_V_FLAG_PARTIAL_CHAIN) != 1)
+	{
+		goto done;
+	}
+	result = X509_verify_cert(verify_context);
+
+done:
+	X509_STORE_CTX_free(verify_context);
+	X509_STORE_free(store);
+	return result;
+}
 static void wait_for_operations(ck_net_runtime_t *runtime,
 	ck_net_connection_t *connection,
 	ck_net_iocp_tls_transport_t *transport)
@@ -97,7 +133,8 @@ static void wait_for_operations(ck_net_runtime_t *runtime,
 	}
 }
 
-int main(void)
+static void run_tls_transport_loopback(int protocol_version,
+		const char *server_name, int verify_ip_id)
 {
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -122,6 +159,8 @@ int main(void)
 	char diagnostic[256];
 	size_t bytes_read = 0;
 	int result;
+
+	assert((server_name == NULL) == (verify_ip_id != 0));
 
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
@@ -184,15 +223,18 @@ int main(void)
 	client_context = SSL_CTX_new(TLS_client_method());
 	assert(client_context != NULL);
 	assert(SSL_CTX_set_min_proto_version(client_context,
-			TLS1_2_VERSION) == 1);
+			protocol_version) == 1);
 	assert(SSL_CTX_set_max_proto_version(client_context,
-			TLS1_2_VERSION) == 1);
+			protocol_version) == 1);
 	SSL_CTX_set_verify(client_context, SSL_VERIFY_NONE, NULL);
 	SSL_CTX_set_security_level(client_context, 0);
 	client_ssl = SSL_new(client_context);
 	assert(client_ssl != NULL);
 	assert(SSL_set_fd(client_ssl, (int)client_socket) == 1);
-	assert(SSL_set_tlsext_host_name(client_ssl, "localhost") == 1);
+	if (server_name != NULL)
+	{
+		assert(SSL_set_tlsext_host_name(client_ssl, server_name) == 1);
+	}
 	ERR_clear_error();
 	result = SSL_connect(client_ssl);
 	if (result != 1)
@@ -216,6 +258,28 @@ int main(void)
 			sizeof(plaintext), &bytes_read) == 0);
 	assert(bytes_read == sizeof(request) - 1U);
 	assert(memcmp(plaintext, request, bytes_read) == 0);
+	{
+		ck_tls_session_info_t session_info;
+
+		assert(ck_tls_session_get_info(&transport.session, &session_info)
+				== CK_TLS_OK);
+		assert(session_info.protocol_version == protocol_version);
+		if (server_name == NULL)
+		{
+			X509 *server_certificate;
+
+			assert(session_info.server_name[0] == '\0');
+			server_certificate = SSL_get1_peer_certificate(client_ssl);
+			assert(server_certificate != NULL);
+			assert(test_server_certificate_matches_ip_id(server_certificate,
+					"127.0.0.1") == 1);
+			X509_free(server_certificate);
+		}
+		else
+		{
+			assert(strcmp(session_info.server_name, server_name) == 0);
+		}
+	}
 
 	result = SSL_shutdown(client_ssl);
 	assert(result == 0 || result == 1);
@@ -267,6 +331,16 @@ int main(void)
 	assert(CloseHandle(test_context.published_event));
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 
+	if (verify_ip_id)
+	{
+		printf("CKARTA_IOCP_TLS_TRANSPORT_NO_SNI_IP_ID_OK\n");
+	}
+}
+
+int main(void)
+{
+	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", 0);
+	run_tls_transport_loopback(TLS1_3_VERSION, NULL, 1);
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");
 	return 0;
 }

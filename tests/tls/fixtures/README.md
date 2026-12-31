@@ -22,11 +22,12 @@ existing test-only server key and verifies that configuring
 
 `ip-server-cert.pem` has DNS SAN `localhost` and IP SAN values `127.0.0.1`
 and `::1`. It uses the existing test-only server key and verifies exact
-IPv4/IPv6 IP-ID matching and simultaneous DNS-ID/IP-ID preflight. It also supplies the leaf for a
-TLS 1.3 no-SNI handshake regression that verifies the actual presented
-certificate's IPv4 and IPv6 IP SAN values. The
-certificate and key are test-only and MUST NOT be deployed or reused as
-production identities.
+IPv4/IPv6 IP-ID matching and simultaneous DNS-ID/IP-ID preflight. It also supplies the leaf for TLS 1.3 no-SNI regressions in both the
+memory-BIO engine test (IPv4 and IPv6) and the Winsock/IOCP transport loopback
+(IPv4 127.0.0.1). The transport test retrieves the leaf actually presented to
+the client and checks its IP SAN in a leaf-only test verification context; it
+does not establish issuer-chain trust. The certificate and key are test-only
+and MUST NOT be deployed or reused as production identities.
 
 `wildcard-server-cert.pem` has SAN `DNS:*.example.com` and tests a complete
 leftmost wildcard matching exactly one DNS label.

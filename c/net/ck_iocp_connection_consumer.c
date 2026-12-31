@@ -313,6 +313,72 @@ int ck_net_iocp_connection_consumer_accept_next(
 	return 1;
 }
 
+int ck_net_iocp_connection_consumer_take_next(
+		ck_net_iocp_connection_consumer_t *consumer,
+		ck_net_connection_handle_t *handle,
+		ck_net_connection_lease_t *lease)
+{
+	ck_net_connection_consumer_item_t *item;
+	ck_net_connection_t *connection;
+	int valid;
+
+	if (consumer == NULL || !consumer->initialized || handle == NULL
+			|| lease == NULL || lease->active)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	memset(lease, 0, sizeof(*lease));
+	memset(handle, 0, sizeof(*handle));
+	EnterCriticalSection(&consumer->lock);
+	if (consumer->shutting_down)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -WSAESHUTDOWN;
+	}
+	if (consumer->count == 0)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return 0;
+	}
+	item = &consumer->items[consumer->head];
+	connection = item->lease.connection;
+	if (item->cleanup_connection != NULL || !item->lease.active
+			|| item->lease.registry != consumer->registry
+			|| connection == NULL
+			|| item->handle.slot_index != item->lease.slot_index
+			|| item->handle.generation != item->lease.generation)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_INVALID_DATA;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	valid = connection->initialized
+			&& connection->runtime == consumer->runtime
+			&& connection->socket != INVALID_SOCKET
+			&& !connection->closing
+			&& connection->completion_handler == NULL
+			&& InterlockedCompareExchange(
+					&connection->outstanding_operations, 0, 0) == 0
+			&& InterlockedCompareExchange(
+					&connection->active_results, 0, 0) == 0
+			&& InterlockedCompareExchange(
+					&connection->active_completion_dispatches, 0, 0) == 0;
+	LeaveCriticalSection(&connection->lock);
+	if (!valid)
+	{
+		LeaveCriticalSection(&consumer->lock);
+		return -ERROR_BUSY;
+	}
+
+	*handle = item->handle;
+	*lease = item->lease;
+	memset(item, 0, sizeof(*item));
+	ck_net_consumer_remove_queue_head_locked(consumer);
+	LeaveCriticalSection(&consumer->lock);
+	return 1;
+}
+
 int ck_net_iocp_connection_consumer_completion(
 		void *context, const ck_net_iocp_completion_t *completion)
 {

@@ -335,21 +335,32 @@ static void ck_net_tls_transport_pump_locked(
 	}
 }
 
-int ck_net_iocp_tls_transport_init(
+int ck_net_iocp_tls_transport_init_with_lease(
 		ck_net_iocp_tls_transport_t *transport,
 		ck_tls_server_t *server,
-		ck_net_connection_registry_t *registry,
-		const ck_net_connection_handle_t *handle)
+		ck_net_connection_lease_t *lease)
 {
+	ck_net_connection_t *connection;
+	ck_net_connection_registry_t *registry;
 	DWORD error;
-	int acquire_result;
+	int result;
 
 	if (transport == NULL || server == NULL || !server->initialized
-			|| registry == NULL || !registry->initialized || handle == NULL
-			|| transport->initialized)
+			|| lease == NULL || !lease->active || lease->registry == NULL
+			|| lease->connection == NULL || transport->initialized)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
+	registry = lease->registry;
+	connection = lease->connection;
+	if (!registry->initialized || registry->runtime == NULL
+			|| lease->slot_index >= registry->capacity
+			|| connection->runtime != registry->runtime
+			|| !connection->initialized)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+
 	memset(transport, 0, sizeof(*transport));
 	if (!InitializeCriticalSectionEx(&transport->lock, 0, 0))
 	{
@@ -373,41 +384,64 @@ int ck_net_iocp_tls_transport_init(
 		memset(transport, 0, sizeof(*transport));
 		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
-	acquire_result = ck_net_connection_registry_acquire(registry, handle,
-			&transport->lease);
-	if (acquire_result != 0)
-	{
-		CloseHandle(transport->plaintext_event);
-		free(transport->plaintext);
-		DeleteCriticalSection(&transport->lock);
-		memset(transport, 0, sizeof(*transport));
-		return acquire_result;
-	}
 	if (ck_tls_session_init(&transport->session, server) != CK_TLS_OK)
 	{
-		(void)ck_net_connection_registry_release(&transport->lease);
 		CloseHandle(transport->plaintext_event);
 		free(transport->plaintext);
 		DeleteCriticalSection(&transport->lock);
 		memset(transport, 0, sizeof(*transport));
 		return -ERROR_INVALID_DATA;
 	}
-	acquire_result = ck_net_connection_set_completion_handler(
-			transport->lease.connection,
+	result = ck_net_connection_set_completion_handler(connection,
 			ck_net_iocp_tls_transport_completion, transport);
-	if (acquire_result != 0)
+	if (result != 0)
 	{
 		(void)ck_tls_session_destroy(&transport->session);
-		(void)ck_net_connection_registry_release(&transport->lease);
 		CloseHandle(transport->plaintext_event);
 		free(transport->plaintext);
 		DeleteCriticalSection(&transport->lock);
 		memset(transport, 0, sizeof(*transport));
-		return acquire_result;
+		return result;
 	}
+	transport->lease = *lease;
+	memset(lease, 0, sizeof(*lease));
 	transport->state = CK_NET_TLS_TRANSPORT_READY;
 	transport->initialized = 1;
 	return 0;
+}
+
+int ck_net_iocp_tls_transport_init(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_tls_server_t *server,
+		ck_net_connection_registry_t *registry,
+		const ck_net_connection_handle_t *handle)
+{
+	ck_net_connection_lease_t lease;
+	int result;
+
+	if (transport == NULL || server == NULL || !server->initialized
+			|| registry == NULL || !registry->initialized || handle == NULL
+			|| transport->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	memset(&lease, 0, sizeof(lease));
+	result = ck_net_connection_registry_acquire(registry, handle, &lease);
+	if (result != 0)
+	{
+		return result;
+	}
+	result = ck_net_iocp_tls_transport_init_with_lease(
+			transport, server, &lease);
+	if (lease.active)
+	{
+		int release_result = ck_net_connection_registry_release(&lease);
+		if (result == 0 && release_result != 0)
+		{
+			return release_result;
+		}
+	}
+	return result;
 }
 
 int ck_net_iocp_tls_transport_start(
@@ -639,14 +673,17 @@ int ck_net_iocp_tls_transport_abort(
 		ck_net_iocp_tls_transport_t *transport, DWORD error,
 		const char *detail)
 {
+	int result;
+
 	if (transport == NULL || !transport->initialized)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
 	EnterCriticalSection(&transport->lock);
 	ck_net_tls_transport_fail_locked(transport, error, detail);
+	result = transport->socket_close_started ? 0 : -ERROR_BUSY;
 	LeaveCriticalSection(&transport->lock);
-	return 0;
+	return result;
 }
 
 int ck_net_iocp_tls_transport_destroy(

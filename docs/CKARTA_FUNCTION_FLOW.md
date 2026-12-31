@@ -31,7 +31,7 @@ C main
 
 If `ck_call_start()` has entered Java `CkartaRuntime.start()` and that call throws after partial initialization, the bootstrap owner still calls Java `stop()`, closes the native completion queue, drains active JNI submission workers, and calls `awaitStopped()`. The callback binding remains installed while the closed queue returns the closed result to late publishers. It is removed only after `DestroyJavaVM()` returns `JNI_OK`; stop, await, or destroy failure pins the VM, queue, binding, and runtime storage. A failure before the Java `start()` entry point is invoked does not require Java executor rollback.
 
-This is the current JNI/software completion smoke path. The IOCP created for this queue is **not associated with a Winsock SOCKET**.
+This is the current JNI/software completion smoke path. The IOCP created for this queue is **not associated with a Winsock SOCKET**. Separate socket-associated IOCP/Winsock components exist below; they are exercised by their own loopback tests and are not started by this executable smoke path.
 
 ## Current native modules in the smoke build
 
@@ -52,9 +52,15 @@ The build also compiles the Java product source set against Jakarta Servlet API 
 
 Debug build includes config/error/request lifecycle and races, including a deterministic `request-failing-state` barrier regression at the real RUNNING→FAILING boundary; completion queue concurrency/backpressure/close; HTTP parser/chunked/input/body/response tests; and Java AsyncContext/Servlet async semantic tests. The failure-publication test proves that the error record remains unreadable while FAILING, that cancel/finish/duplicate failure cannot win, and that the winning error becomes observable after FAILED. A dedicated native/JVM integration test saturates the real Java executor, submits a native request through the JNI worker, asserts FAILED/RESOURCE/RESOURCE_EXHAUSTED/503 and verifies that rejection publishes no completion record; it releases the test task and shuts down the JVM before reporting success.
 
-## Explicitly not implemented
+## Standalone network components (not part of the executable smoke path)
 
-Winsock initialization, SOCKET owner, listener, AcceptEx, WSARecv, WSASend, socket-attached IOCP, OVERLAPPED operation records, partial network transfer, cancellation/final completion drain, TLS, production connection pipeline, static/proxy service and full Servlet container/TCK.
+The native `net/` subsystem has independent Windows loopbacks for listener/connection ownership, AcceptEx-to-registry dispatch, the bounded {handle, lease} consumer queue, shared multi-listener ACCEPT/RECEIVE/SEND routing, HTTP ingress, per-connection TLS 1.2 ingress, and retryable process-level shutdown. The TLS path transfers an accepted queued lease before the HTTP consumer posts WSARecv, installs the per-connection TLS handler, and routes its completions through the shared router. During shutdown, detached TLS transports must be registered before the first run; the coordinator aborts and drains their completions while workers remain alive, then detaches the handler, destroys the session, releases the lease, retires the registry handle and destroys the connection before draining remaining consumer entries.
+
+These components remain standalone: `c/core/main.c` does not start the network listener/router/worker pool, and the JNI/software completion smoke IOCP remains a separate handle. Production listener/TLS configuration, peer trust and reference-identity policy, SNI/HTTP authority binding, HTTP response-to-request dispatch, Servlet routing/TCK, and Java/JNI/JVM coordinated network shutdown are not yet integrated.
+
+## Production integration not yet implemented
+
+Production network startup/rollback and listener configuration, end-to-end production request/connection identity binding, HTTP response status/close policy and response facade, authenticated TLS peer policy, static/proxy service and full Servlet container/TCK.
 
 The Java bootstrap ABI is explicitly tested: start()V, stop()V, awaitStopped()Z and dispatchAsync(JJJLjava/nio/ByteBuffer;Ljava/nio/ByteBuffer;)I must be public static methods; publishCompletion(JJJJJI)I remains private static native. An accepted task RuntimeException publishes APPLICATION status -1; an accepted task Error attempts a dedicated INT32_MIN fatal completion, then rethrows the original Error. Native polling treats that sentinel as process-fatal and requests controlled shutdown rather than assigning an HTTP 500 to the request. The Java test covers the injected Error and publisher-failure precedence; the C completion test covers fatal sentinel classification.
 

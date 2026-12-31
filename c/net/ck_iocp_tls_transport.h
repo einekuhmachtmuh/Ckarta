@@ -59,6 +59,16 @@ int ck_net_iocp_tls_transport_init(
 		ck_net_connection_registry_t *registry,
 		const ck_net_connection_handle_t *handle);
 
+/*
+ * Initialize from a lease transferred by a protocol-specific accept path.
+ * Ownership of the lease moves into transport only on success; on failure
+ * the caller retains the active lease and must release or retire it.
+ */
+int ck_net_iocp_tls_transport_init_with_lease(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_tls_server_t *server,
+		ck_net_connection_lease_t *lease);
+
 /* Start the TLS handshake and submit the first tracked WSARecv as required. */
 int ck_net_iocp_tls_transport_start(
 		ck_net_iocp_tls_transport_t *transport);
@@ -94,7 +104,11 @@ int ck_net_iocp_tls_transport_get_error(
 		ck_net_iocp_tls_transport_t *transport,
 		char *buffer, size_t capacity);
 
-/* Fail closed and initiate socket cancellation. Retire all resulting packets. */
+/*
+ * Fail closed and initiate socket cancellation. Returns -ERROR_BUSY if
+ * closesocket could not yet be initiated; retry before treating abort as done.
+ * Retire all resulting packets before destruction.
+ */
 int ck_net_iocp_tls_transport_abort(
 		ck_net_iocp_tls_transport_t *transport, DWORD error,
 		const char *detail);

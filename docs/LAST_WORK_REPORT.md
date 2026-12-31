@@ -1,32 +1,41 @@
-# Ckarta per-connection IOCP completion routing — 2026-12-31
+# Ckarta process-level IOCP TLS shutdown ownership — 2026-12-31
 
-## Branch and implementation
+## Slice
 
-- Branch: `UCRT64-dev`.
-- Starting HEAD: `c1e7073ddf78d52164e25c4f39ccdf4981996828`.
-- Added `ck_net_connection_set_completion_handler()`, `clear_completion_handler()` and `dispatch_completion()`; callbacks are pinned under the connection lock and invoked after releasing it. Handler removal is rejected until the SOCKET is closed, even if no I/O reference remains.
-- Connection destruction now rejects an installed handler or active callback pin. The router dispatches RECEIVE/SEND to the per-connection handler when installed, otherwise to the existing shared consumer.
-- The TLS ingress adapter installs its handler before posting its first WSARecv and removes it before session teardown.
-- Reworked `tests/net/ck_iocp_tls_transport_test.c` so AcceptEx is owned by the accept dispatcher and all subsequent TLS I/O is routed through the sealed shared router and two-worker pool. The test requires the consumer fallback not to receive that connection's completions.
-- Added `tests/net/ck_iocp_connection_handler_test.c`, which gates a real dequeued WSARecv callback and verifies clear/destroy remain busy until callback return and result retirement.
-- Updated canonical connection, event, thread, cancellation, TLS security, build, working-tree and reference-source documentation, including the closed-SOCKET requirement for handler removal. A follow-up consistency pass also removed stale pre-router descriptions from EVENT_BACKEND and SECURITY_BASELINE. `DOCUMENT_MAP.md` routing did not change.
+Integrate detached per-connection TLS transports into the existing retryable process-level IOCP network shutdown coordinator. This does not wire the network stack into production `main()`, add listener/TLS configuration, or lift the peer-authentication gate.
 
-## Starting baseline evidence
+## Baseline and startup
 
-- Exact-head Windows UCRT64 Actions run [#1323 / ID 52897213746](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52897213746) passed for the starting commit `c1e7073ddf78d52164e25c4f39ccdf4981996828`: UCRT64/JDK verification, Debug Build/test, Release build, Clean and post-job cleanup.
-- Starting `log/compile.log` was read and includes the earlier direct-callback TLS ingress marker, multi-listener router markers, TLS engine markers, Debug/Release build markers and PE import-closure/mitigation audit. It does not validate this new slice.
-- `log/debug.log` is absent from the tracked tree.
+- Repository: `einekuhmachtmuh/Ckarta`, branch `UCRT64-dev`.
+- Baseline HEAD: `5611a56a62b14a3026d231dca5f0242a0e8fb79d`.
+- The exact baseline Windows UCRT64 Actions run #1330 passed; it is not verification of the new slice.
+- Completed the mandatory repository startup: root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, recent commit/branch/tree/PR/CI review, and the applicable event, ownership, cancellation, thread, security, build and reference owners.
+- No open PR was found. This editing environment cannot run the Windows MSYS2 UCRT64 toolchain or Winsock tests locally.
 
-## Verification status
+## Implementation
 
-- Run #1324 / ID 52899417505 on `d6bb5f3d32d73e1f4f6267e49c292b8d063b2cc8` failed compiling the new handler test: MSYS2 UCRT64 `<process.h>` expects `unsigned int *` for `_beginthreadex` argument 6, but the test declared `DWORD thread_id`. Release build and Clean were skipped.
-- Intermediate run #1325 / ID 52899637136 on `5ab8d66f335484b09d085fed52dc81a6b560be73` failed for the same issue because that intermediate commit did not yet include the thread-id correction.
-- Corrected source commit `71cfc6967bab00f1e9d61280f058c64954409a99` passed exact-head Windows UCRT64 run [#1326 / ID 52899731823](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52899731823): UCRT64/JDK verification, Debug Build/test, Release build, Clean and post-job cleanup all succeeded. The log contains exactly one each of `CKARTA_IOCP_CONNECTION_COMPLETION_HANDLER_PIN_OK`, `CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK`, `CKARTA_IOCP_COMPLETION_ROUTER_MULTI_LISTENER_OK` and `CKARTA_IOCP_COMPLETION_ROUTER_SEND_FALLBACK_OK`; Debug and Release build markers each appear once, along with PE import-closure and mitigation audit markers.
-- Documentation consistency commit `5baa7210a9b02798028c8ed0ddaf1b45a686c3f4` passed exact-head run [#1327 / ID 52899922155](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52899922155). Final canonical teardown wording commit `06ee58199ea03e2b8966fd19596a8815d5c1c96c` passed exact-head run [#1328 / ID 52900185402](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52900185402): environment verification, Debug Build/test, Release build, Clean and post-job cleanup all succeeded. The final run log also contains each of the four IOCP markers exactly once and both Debug/Release build markers exactly once.
-- No local MSYS2 UCRT64 build/test, sanitizer or fuzz run was performed in this editing environment. Starting `log/compile.log` contains prior local test evidence only, not evidence for this slice; `log/debug.log` is absent from the tracked tree.
-- Still out of scope: custom TLS transport ownership in the process-level network shutdown coordinator, production `main()` startup, HTTP/Servlet dispatch and peer authentication. Peer trust chain, certificate time/revocation, DNS/IP reference identity, SNI/Host binding and mTLS remain PENDING/BLOCKED.
-- Upstream review: Nginx 1.30.4 pinned IOCP/event/AcceptEx sources and Tomcat 11.0.25 NioEndpoint/SocketWrapperBase lifecycle sources; references and applicability limits are in `docs/REFERENCE_SOURCES.md`.
+- Added consumer queued-lease handoff without HTTP input initialization or first WSARecv. The operation checks registry/handle identity and requires an open, idle connection with no handler, operation, result or callback pin.
+- Added TLS transport initialization from a transferred lease. Ownership moves only after session initialization and exact completion-handler installation succeed; on failure the caller retains the lease.
+- Extended the process shutdown coordinator with a registry-capacity-bounded TLS-owner table and an explicit registration API. It validates the runtime/registry, exact handler/context and unique generation handle. A persistent first-run barrier rejects registration after shutdown has begun, even when a run must be retried. Successful registration transfers exclusive teardown responsibility.
+- Added a retryable TLS drain phase after acceptors stop and before ordinary consumer drain: retry abort initiation until socket close starts; then keep workers alive for cancellation completions; wait for result/operation/dispatch/callback references; clear the handler; destroy the TLS session; release the lease; retire the saved registry handle; destroy/free the connection. Busy owner phases remain recorded for safe retry.
+- Extended the Windows loopback test with a real TLS 1.2 handshake and encrypted request-data decryption, followed by coordinator-triggered abort, while one HTTP body borrow, another pending RECEIVE and a fourth queued connection exercise the existing consumer drain.
 
-## Next slice
+## Files
 
-Integrate custom per-connection TLS transports into the process-level shutdown owner's explicit owner set and retryable drain order without weakening the existing consumer-only validation; keep production startup and peer-identity gates separate.
+Native: `ck_iocp_connection_consumer.[ch]`, `ck_iocp_tls_transport.[ch]`, `ck_iocp_network_shutdown.[ch]`, `tests/net/ck_iocp_network_shutdown_test.c`, `scripts/build.sh`.
+
+Docs: `WORKING_TREE.md`, `CKARTA_FUNCTION_FLOW.md`, `EVENT_BACKEND.md`, `CONNECTION_OWNERSHIP.md`, `CANCELLATION_MODEL.md`, `THREAD_MODEL.md`, `SECURITY_BASELINE.md`, `BUILD_SYSTEM.md`, `WORK_STATE.md`, `WORK_LOG.md`, this report.
+
+## Contracts retained
+
+- Workers remain alive until TLS cancellation completions, callback pins, operations and results are drained.
+- A TLS transport moved from the consumer queue must be registered before the first shutdown run; otherwise it remains an external owner and the active-connection gate blocks completion.
+- No connection/lease/session is reclaimed by guessing. The TLS session/handler and lease are released before registry retirement and connection destruction.
+- RFC 9112 HTTP framing, production main wiring, peer trust/time/revocation/reference-identity/SNI-Host/mTLS policy, and Java/JNI/JVM lifetime contracts are unchanged.
+- Existing pinned Nginx 1.30.4 and Tomcat 11.0.25 TLS pump/endpoint-shutdown references remain the bounded upstream baseline. No upstream source was copied. DOCUMENT_MAP remains unchanged because ownership stays within existing canonical domains.
+
+## Verification
+
+Exact-head Windows UCRT64 CI: PENDING.
+
+The new `CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_TRANSPORT_DRAIN_OK` marker, Debug test suite, Release build, PE audits, Clean and post-job cleanup must be confirmed on the exact implementation commit. No local MSYS2/Winsock execution, sanitizer run or fuzz run is claimed.

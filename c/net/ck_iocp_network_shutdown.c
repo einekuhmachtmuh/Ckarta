@@ -130,6 +130,16 @@ int ck_net_iocp_network_shutdown_init(
 		}
 	}
 
+	shutdown->tls_owners =
+			(ck_net_iocp_network_shutdown_tls_owner_t *)calloc(
+					registry->capacity, sizeof(*shutdown->tls_owners));
+	if (shutdown->tls_owners == NULL)
+	{
+		free(shutdown->routes);
+		memset(shutdown, 0, sizeof(*shutdown));
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+	shutdown->tls_owner_capacity = registry->capacity;
 	shutdown->runtime = runtime;
 	shutdown->workers = workers;
 	shutdown->router = router;
@@ -292,6 +302,179 @@ static int ck_net_network_shutdown_destroy_routes(
 	return 0;
 }
 
+int ck_net_iocp_network_shutdown_register_tls_transport(
+		ck_net_iocp_network_shutdown_t *shutdown,
+		ck_net_iocp_tls_transport_t *transport)
+{
+	ck_net_connection_t *connection;
+	DWORD index;
+	int valid;
+
+	if (shutdown == NULL || transport == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (InterlockedCompareExchange(&shutdown->active_calls, 1, 0) != 0)
+	{
+		return -ERROR_BUSY;
+	}
+	if (!shutdown->initialized || shutdown->run_started
+			|| shutdown->acceptors_stopped || shutdown->admission_closed
+			|| shutdown->acceptors_drained
+			|| shutdown->tls_transports_drained || shutdown->complete
+			|| shutdown->tls_owners == NULL
+			|| shutdown->tls_owner_count >= shutdown->tls_owner_capacity)
+	{
+		InterlockedExchange(&shutdown->active_calls, 0);
+		return -ERROR_INVALID_STATE;
+	}
+	if (!transport->initialized)
+	{
+		InterlockedExchange(&shutdown->active_calls, 0);
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&transport->lock);
+	connection = transport->lease.connection;
+	valid = transport->initialized && transport->lease.active
+			&& transport->lease.registry == shutdown->registry
+			&& connection != NULL
+			&& transport->lease.slot_index < shutdown->registry->capacity
+			&& transport->lease.generation != 0
+			&& transport->state != CK_NET_TLS_TRANSPORT_READY
+			&& transport->session.initialized
+			&& connection->initialized
+			&& connection->runtime == shutdown->runtime;
+	if (valid)
+	{
+		EnterCriticalSection(&connection->lock);
+		valid = connection->completion_handler
+					== ck_net_iocp_tls_transport_completion
+				&& connection->completion_handler_context == transport;
+		LeaveCriticalSection(&connection->lock);
+	}
+	if (valid)
+	{
+		for (index = 0; index < shutdown->tls_owner_count; index++)
+		{
+			ck_net_iocp_network_shutdown_tls_owner_t *existing =
+					&shutdown->tls_owners[index];
+			if (existing->transport == transport
+					|| (existing->handle.slot_index
+							== transport->lease.slot_index
+					&& existing->handle.generation
+							== transport->lease.generation))
+			{
+					valid = 0;
+					break;
+			}
+		}
+	}
+	if (valid)
+	{
+		ck_net_iocp_network_shutdown_tls_owner_t *owner =
+				&shutdown->tls_owners[shutdown->tls_owner_count];
+		memset(owner, 0, sizeof(*owner));
+		owner->transport = transport;
+		owner->handle.slot_index = transport->lease.slot_index;
+		owner->handle.generation = transport->lease.generation;
+		shutdown->tls_owner_count++;
+	}
+	LeaveCriticalSection(&transport->lock);
+	InterlockedExchange(&shutdown->active_calls, 0);
+	return valid ? 0 : -ERROR_INVALID_STATE;
+}
+
+static int ck_net_network_shutdown_drain_tls_transports(
+		ck_net_iocp_network_shutdown_t *shutdown)
+{
+	DWORD index;
+	int pending = 0;
+
+	for (index = 0; index < shutdown->tls_owner_count; index++)
+	{
+		ck_net_iocp_network_shutdown_tls_owner_t *owner =
+				&shutdown->tls_owners[index];
+		int result;
+
+		if (owner->connection_destroyed)
+		{
+			continue;
+		}
+		if (!owner->abort_requested)
+		{
+			result = ck_net_iocp_tls_transport_abort(owner->transport,
+					ERROR_OPERATION_ABORTED,
+					"network shutdown cancelled TLS transport");
+			if (result == -ERROR_BUSY)
+			{
+				pending = 1;
+				continue;
+			}
+			if (result != 0)
+			{
+				ck_net_network_shutdown_record_error(shutdown,
+						(DWORD)(-result));
+				return result;
+			}
+			owner->abort_requested = 1;
+		}
+		if (!owner->transport_destroyed)
+		{
+			result = ck_net_iocp_tls_transport_destroy(owner->transport);
+			if (result == -ERROR_BUSY)
+			{
+				pending = 1;
+				continue;
+			}
+			if (result != 0)
+			{
+				ck_net_network_shutdown_record_error(shutdown,
+						(DWORD)(-result));
+				return result;
+			}
+			owner->transport_destroyed = 1;
+		}
+		if (owner->cleanup_connection == NULL)
+		{
+			result = ck_net_connection_registry_retire(shutdown->registry,
+					&owner->handle, &owner->cleanup_connection);
+			if (result == -ERROR_BUSY)
+			{
+				pending = 1;
+				continue;
+			}
+			if (result != 0)
+			{
+				ck_net_network_shutdown_record_error(shutdown,
+						(DWORD)(-result));
+				return result;
+			}
+		}
+		result = ck_net_connection_destroy(owner->cleanup_connection);
+		if (result == -ERROR_BUSY)
+		{
+			pending = 1;
+			continue;
+		}
+		if (result != 0)
+		{
+			ck_net_network_shutdown_record_error(shutdown,
+					(DWORD)(-result));
+			return result;
+		}
+		free(owner->cleanup_connection);
+		owner->cleanup_connection = NULL;
+		owner->connection_destroyed = 1;
+	}
+	if (pending)
+	{
+		return -ERROR_BUSY;
+	}
+	shutdown->tls_transports_drained = 1;
+	return 0;
+}
+
 int ck_net_iocp_network_shutdown_run(
 		ck_net_iocp_network_shutdown_t *shutdown)
 {
@@ -318,6 +501,7 @@ int ck_net_iocp_network_shutdown_run(
 		return first_error == 0 ? 0 : -(int)first_error;
 	}
 
+	shutdown->run_started = 1;
 	if (!shutdown->acceptors_stopped)
 	{
 		result = ck_net_network_shutdown_stop_acceptor_admission(shutdown);
@@ -346,6 +530,15 @@ int ck_net_iocp_network_shutdown_run(
 			goto shutdown_exit;
 		}
 		shutdown->acceptors_drained = 1;
+	}
+
+	if (!shutdown->tls_transports_drained)
+	{
+		result = ck_net_network_shutdown_drain_tls_transports(shutdown);
+		if (result != 0)
+		{
+			goto shutdown_exit;
+		}
 	}
 
 	if (!shutdown->consumer_drained)
@@ -474,6 +667,7 @@ int ck_net_iocp_network_shutdown_destroy(
 		return -ERROR_BUSY;
 	}
 	free(shutdown->routes);
+	free(shutdown->tls_owners);
 	memset(shutdown, 0, sizeof(*shutdown));
 	return 0;
 }

@@ -1,8 +1,15 @@
 #include "../../c/net/ck_iocp_network_shutdown.h"
+#include "../../c/net/ck_iocp_tls_transport.h"
+
+#include <openssl/err.h>
+#include <openssl/ssl.h>
 
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+#define TEST_CERTIFICATE "tests/tls/fixtures/server-cert.pem"
+#define TEST_PRIVATE_KEY "tests/tls/fixtures/server-key.pem"
 
 static SOCKET ck_net_network_shutdown_connect(
 		const SOCKADDR_IN *address)
@@ -131,13 +138,24 @@ static void ck_net_network_shutdown_global_drain(void)
 	ck_net_iocp_completion_router_t router;
 	ck_net_iocp_worker_pool_t workers;
 	ck_net_iocp_network_shutdown_t shutdown;
+	ck_net_iocp_tls_transport_t tls_transport;
+	ck_tls_server_t tls_server;
+	ck_net_connection_lease_t tls_lease;
+	ck_net_connection_handle_t tls_handle;
 	ck_net_connection_handle_t handle_one;
 	ck_net_connection_handle_t handle_two;
 	SOCKADDR_IN address_one;
 	SOCKADDR_IN address_two;
 	SOCKET client_one = INVALID_SOCKET;
 	SOCKET client_two = INVALID_SOCKET;
-	SOCKET client_three = INVALID_SOCKET;
+	SOCKET tls_client = INVALID_SOCKET;
+	SOCKET client_four = INVALID_SOCKET;
+	SSL_CTX *tls_client_context = NULL;
+	SSL *tls_client_ssl = NULL;
+	static const char tls_request[] =
+			"GET /shutdown-tls HTTP/1.1\r\nHost: localhost\r\n\r\n";
+	char tls_plaintext[256];
+	size_t tls_bytes_read = 0;
 	const ck_http_request_t *request = NULL;
 	const unsigned char *body_data = NULL;
 	size_t body_length = 0;
@@ -156,6 +174,10 @@ static void ck_net_network_shutdown_global_drain(void)
 	memset(&router, 0, sizeof(router));
 	memset(&workers, 0, sizeof(workers));
 	memset(&shutdown, 0, sizeof(shutdown));
+	memset(&tls_transport, 0, sizeof(tls_transport));
+	memset(&tls_server, 0, sizeof(tls_server));
+	memset(&tls_lease, 0, sizeof(tls_lease));
+	memset(&tls_handle, 0, sizeof(tls_handle));
 	memset(&handle_one, 0, sizeof(handle_one));
 	memset(&handle_two, 0, sizeof(handle_two));
 	memset(&address_one, 0, sizeof(address_one));
@@ -163,6 +185,8 @@ static void ck_net_network_shutdown_global_drain(void)
 
 	assert(ck_net_runtime_init(&runtime) == 0);
 	assert(ck_net_connection_registry_init(&registry, &runtime, 4) == 0);
+	assert(ck_tls_server_init(&tls_server, TEST_CERTIFICATE,
+			TEST_PRIVATE_KEY, CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_OK);
 	assert(ck_net_iocp_connection_consumer_init(&consumer, &registry,
 			ck_net_network_shutdown_send_fallback, NULL) == 0);
 	ck_net_network_shutdown_open_listener(&runtime, &listener_one,
@@ -212,8 +236,74 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(consumer.entries[handle_two.slot_index].receive_pending);
 	LeaveCriticalSection(&consumer.lock);
 
-	/* Keep a third accepted connection lease queued but not dequeued. */
-	client_three = ck_net_network_shutdown_connect(&address_one);
+	/*
+	 * Transfer the third queued lease to the TLS transport before any HTTP
+	 * consumer slot can post its first WSARecv.
+	 */
+	tls_client = ck_net_network_shutdown_connect(&address_one);
+	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
+	assert(ck_net_iocp_connection_consumer_take_next(
+			&consumer, &tls_handle, &tls_lease) == 1);
+	assert(tls_lease.active);
+	assert(ck_net_iocp_tls_transport_init_with_lease(
+			&tls_transport, NULL, &tls_lease) == -ERROR_INVALID_PARAMETER);
+	assert(tls_lease.active);
+	assert(ck_net_iocp_tls_transport_init_with_lease(
+			&tls_transport, &tls_server, &tls_lease) == 0);
+	assert(!tls_lease.active);
+	assert(ck_net_iocp_tls_transport_start(&tls_transport) == 0);
+
+	{
+		DWORD socket_timeout = 5000U;
+		assert(setsockopt(tls_client, SOL_SOCKET, SO_RCVTIMEO,
+				(const char *)&socket_timeout,
+				(int)sizeof(socket_timeout)) == 0);
+		assert(setsockopt(tls_client, SOL_SOCKET, SO_SNDTIMEO,
+				(const char *)&socket_timeout,
+				(int)sizeof(socket_timeout)) == 0);
+	}
+	tls_client_context = SSL_CTX_new(TLS_client_method());
+	assert(tls_client_context != NULL);
+	assert(SSL_CTX_set_min_proto_version(tls_client_context,
+			TLS1_2_VERSION) == 1);
+	assert(SSL_CTX_set_max_proto_version(tls_client_context,
+			TLS1_2_VERSION) == 1);
+	SSL_CTX_set_verify(tls_client_context, SSL_VERIFY_NONE, NULL);
+	SSL_CTX_set_security_level(tls_client_context, 0);
+	tls_client_ssl = SSL_new(tls_client_context);
+	assert(tls_client_ssl != NULL);
+	assert(SSL_set_fd(tls_client_ssl, (int)tls_client) == 1);
+	assert(SSL_set_tlsext_host_name(tls_client_ssl, "localhost") == 1);
+	ERR_clear_error();
+	result = SSL_connect(tls_client_ssl);
+	if (result != 1)
+	{
+		int ssl_error = SSL_get_error(tls_client_ssl, result);
+		unsigned long openssl_error = ERR_get_error();
+		char diagnostic[256];
+		ERR_error_string_n(openssl_error, diagnostic, sizeof(diagnostic));
+		(void)fprintf(stderr,
+				"shutdown TLS client handshake failed: SSL_get_error=%d %s\n",
+				ssl_error, diagnostic);
+	}
+	assert(result == 1);
+	assert(SSL_write(tls_client_ssl, tls_request,
+			(int)(sizeof(tls_request) - 1U))
+			== (int)(sizeof(tls_request) - 1U));
+	assert(WaitForSingleObject(
+			ck_net_iocp_tls_transport_event(&tls_transport), 5000)
+			== WAIT_OBJECT_0);
+	memset(tls_plaintext, 0, sizeof(tls_plaintext));
+	assert(ck_net_iocp_tls_transport_read_plaintext(&tls_transport,
+			tls_plaintext, sizeof(tls_plaintext), &tls_bytes_read) == 0);
+	assert(tls_bytes_read == sizeof(tls_request) - 1U);
+	assert(memcmp(tls_plaintext, tls_request, tls_bytes_read) == 0);
+	EnterCriticalSection(&tls_transport.lock);
+	assert(tls_transport.receive_pending);
+	LeaveCriticalSection(&tls_transport.lock);
+
+	/* Keep a fourth accepted connection lease queued but not dequeued. */
+	client_four = ck_net_network_shutdown_connect(&address_one);
 	for (attempt = 0; attempt < 5000U; attempt++)
 	{
 		if (ck_net_network_shutdown_queue_count(&consumer) == 1U)
@@ -227,6 +317,10 @@ static void ck_net_network_shutdown_global_drain(void)
 
 	assert(ck_net_iocp_network_shutdown_init(&shutdown, &runtime, &workers,
 			&router, &consumer, &registry) == 0);
+	assert(ck_net_iocp_network_shutdown_register_tls_transport(
+			&shutdown, &tls_transport) == 0);
+	assert(ck_net_iocp_network_shutdown_register_tls_transport(
+			&shutdown, &tls_transport) == -ERROR_INVALID_STATE);
 
 	/*
 	 * Let the coordinator stop acceptors and close runtime admission. It must
@@ -236,6 +330,7 @@ static void ck_net_network_shutdown_global_drain(void)
 	for (attempt = 0; attempt < 5000U; attempt++)
 	{
 		result = ck_net_iocp_network_shutdown_run(&shutdown);
+		assert(shutdown.run_started);
 		if (result == 0)
 		{
 			break;
@@ -253,6 +348,7 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(workers.initialized);
 	assert(InterlockedCompareExchange(&runtime.active_workers, 0, 0) == 2);
 	assert(ck_net_network_shutdown_queue_count(&consumer) == 0);
+	assert(shutdown.tls_owner_count == 1U);
 
 	/* Existing body borrowers may acknowledge after drain admission closes. */
 	assert(ck_net_iocp_connection_consumer_ack_body(
@@ -262,12 +358,18 @@ static void ck_net_network_shutdown_global_drain(void)
 	 * Client SOCKETs are external to the runtime and must close before the
 	 * coordinator reaches its final WSACleanup.
 	 */
+	SSL_free(tls_client_ssl);
+	tls_client_ssl = NULL;
+	SSL_CTX_free(tls_client_context);
+	tls_client_context = NULL;
+	assert(closesocket(tls_client) == 0);
+	tls_client = INVALID_SOCKET;
 	assert(closesocket(client_one) == 0);
 	assert(closesocket(client_two) == 0);
-	assert(closesocket(client_three) == 0);
+	assert(closesocket(client_four) == 0);
 	client_one = INVALID_SOCKET;
 	client_two = INVALID_SOCKET;
-	client_three = INVALID_SOCKET;
+	client_four = INVALID_SOCKET;
 
 	for (attempt = 0; attempt < 5000U; attempt++)
 	{
@@ -281,6 +383,13 @@ static void ck_net_network_shutdown_global_drain(void)
 	}
 	assert(result == 0);
 	assert(shutdown.complete);
+	assert(shutdown.tls_transports_drained);
+	assert(shutdown.tls_owner_count == 1U);
+	assert(shutdown.tls_owners[0].abort_requested);
+	assert(shutdown.tls_owners[0].transport_destroyed);
+	assert(shutdown.tls_owners[0].connection_destroyed);
+	assert(!tls_transport.initialized);
+	assert(!tls_lease.active);
 	assert(ck_net_iocp_network_shutdown_error(&shutdown) == ERROR_SUCCESS);
 	assert(ck_net_iocp_network_shutdown_destroy(&shutdown) == 0);
 	assert(!runtime.initialized);
@@ -290,6 +399,8 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(!registry.initialized);
 	assert(!dispatch_one.initialized && !dispatch_two.initialized);
 	assert(!listener_one.initialized && !listener_two.initialized);
+	assert(ck_tls_server_destroy(&tls_server) == CK_TLS_OK);
+	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_TRANSPORT_DRAIN_OK");
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK");
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK");
 }

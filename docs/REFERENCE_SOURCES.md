@@ -143,6 +143,26 @@ Pinned Tomcat 11.0.25 (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`):
 
 The implementations are comparison evidence, not normative authority. Ckarta follows RFC 9112 §3.2.2 for an origin server: the received Host field is still required and validated, but absolute-form authority comes from the request-target and a valid Host mismatch does not replace it or cause this parser to reject the request. Tomcat's comparison/rejection path is not copied. Ckarta also rejects userinfo in HTTP(S) target URIs as recommended by RFC 9110 §4.2.4. This parser slice extracts a raw borrowed authority span; it does not normalize it or bind it to TLS/SNI, virtual-host routing or production dispatch.
 
+### HTTP framing, response semantics and lifecycle review
+
+Normative HTTP requirements:
+- RFC 9112 §6.3 defines response message-body length precedence, including the bodyless handling of responses to HEAD and statuses 1xx, 204 and 304: https://www.rfc-editor.org/rfc/rfc9112.html#section-6.3
+- RFC 9110 §8.6 prohibits Content-Length on 1xx and 204, and permits it on 304 only when it equals the content length of the selected representation that would have been sent in a 200 response: https://www.rfc-editor.org/rfc/rfc9110.html#section-8.6
+- RFC 9110 §15.3.6 requires a 205 response not to generate content; Ckarta explicitly delimits its empty 205 response with Content-Length zero: https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.6
+
+Pinned Nginx 1.30.4 (`017cf98dcce217946572a896f0992370475e189f`):
+- `src/http/ngx_http_request.c`, `ngx_http_process_connection()`: Connection tokens are parsed as connection-management state independently of request body framing.
+- `src/http/ngx_http_parse.c`, `ngx_http_parse_chunked()`: incremental chunk framing and bounded trailer parsing.
+- `src/http/ngx_http_header_filter_module.c`, `ngx_http_header_filter()`: 204 response handling clears Content-Length, while 304 remains header-only and can retain the eligible representation length.
+- Fixed sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_parse.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_header_filter_module.c
+
+Pinned Tomcat 11.0.25 (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`):
+- `java/org/apache/coyote/http11/filters/ChunkedInputFilter.java`: bounded trailer parsing and size accounting.
+- `java/org/apache/coyote/http11/Http11Processor.java`, `prepareResponse()`: 204, 205 and 304 use a void output filter; 205 explicitly sets Content-Length zero; HEAD is handled separately.
+- Fixed sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/filters/ChunkedInputFilter.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java
+
+These are comparison references, not normative authority. Ckarta follows RFC semantics and preserves its own bounded component/lifetime contracts; no upstream code was copied. The request parser, chunked decoder and response transaction remain separate from production request dispatch and connection reuse policy.
+
 ### OpenJDK 21u / HotSpot
 
 目前 CI 的 Windows JDK baseline 為 Temurin HotSpot 21.0.13；OpenJDK upstream source review 使用下列固定 tag 作為可核對的 21u source baseline：

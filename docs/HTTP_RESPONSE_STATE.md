@@ -15,9 +15,15 @@ NEW → COMMITTED → FINISHED
 
 - Status and framing metadata are mutable only before commit.
 - First body write may implicitly commit.
-- If Content-Length is set, finish validates the staged body length.
-- Buffer overflow or framing mismatch transitions to FAILED.
+- If Content-Length is set, finish validates the staged body length, except that a 304 Content-Length describes the selected representation that a corresponding 200 response would have carried, not bytes in the 304 response.
+- Status 204 forbids response content and Content-Length; Status 205 forbids content and uses `Content-Length: 0` to explicitly delimit the empty response; Status 304 forbids response content and emits no Content-Length by default. A caller may set Content-Length on 304 only when it knows the exact representation length that would have been sent in a corresponding 200 response. This transaction has no request method or selected-representation metadata and therefore cannot verify that caller-supplied 304 value.
+- A non-empty body write for 204, 205 or 304 transitions the transaction to FAILED. Buffer overflow or framing mismatch also transitions to FAILED.
+- HEAD-specific body suppression and the corresponding GET representation length are not handled here because the response transaction does not receive the request method; they remain an HTTP-to-response integration requirement.
 - FINISHED means the response transaction is internally complete; it does not mean network bytes have been sent.
+
+## Status-specific response semantics
+
+`c/output/ck_http_response.c` enforces bodyless status semantics before the response is serialized. A rejected body write is terminal (`FAILED`), preventing later serialization of an internally inconsistent response. For 204, the serializer omits Content-Length entirely. For 205, the empty response is delimited with Content-Length zero. For 304, no response body is staged and no Content-Length is generated automatically; an explicit value is retained only as caller-supplied metadata for the hypothetical 200 representation. The caller is responsible for supplying that value only when it is accurate. HEAD is not inferable by this component and is deferred to the request-aware response layer.
 
 ## Standalone output transport adapter
 

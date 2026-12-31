@@ -50,7 +50,9 @@ typedef struct ck_net_iocp_tls_transport
 	char error[256];
 } ck_net_iocp_tls_transport_t;
 
-/* Acquire a registry lease and initialize a server-side TLS session. */
+/* Acquire a registry lease, initialize a server-side TLS session, and
+ * register this transport as the connection's native RECEIVE/SEND handler.
+ */
 int ck_net_iocp_tls_transport_init(
 		ck_net_iocp_tls_transport_t *transport,
 		ck_tls_server_t *server,
@@ -62,8 +64,8 @@ int ck_net_iocp_tls_transport_start(
 		ck_net_iocp_tls_transport_t *transport);
 
 /*
- * Use as the callback for the worker pool handling this connection's RECEIVE
- * and SEND completions. Every accepted completion is retired and its
+ * Registered with the connection owner and invoked by the shared completion
+ * router for this connection's RECEIVE/SEND completions. Every accepted
  * move-only result released exactly once. The callback never invokes JNI,
  * HTTP application code, or Servlet code.
  */
@@ -99,7 +101,8 @@ int ck_net_iocp_tls_transport_abort(
 
 /*
  * Requires a terminal state, no pending RECEIVE/SEND/result/callback, a closed
- * SOCKET, and external API/event-waiter quiescence. Releases the TLS session,
+ * SOCKET, and external API/event-waiter quiescence. Removes the connection
+ * completion handler before releasing the TLS session,
  * registry lease, event and plaintext storage; it does not destroy the
  * connection or registry.
  */

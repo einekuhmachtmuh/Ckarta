@@ -266,6 +266,8 @@ if [[ "$MODE" == "debug" ]]; then
     c/completion/ck_completion_queue.c
   compile_test iocp-connection-registry tests/net/ck_iocp_connection_registry_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection_registry.c
+  compile_test iocp-connection-handler tests/net/ck_iocp_connection_handler_test.c \
+    c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c
   compile_test iocp-worker tests/net/ck_iocp_worker_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_worker.c
@@ -295,6 +297,9 @@ if [[ "$MODE" == "debug" ]]; then
   compile_test iocp-tls-transport tests/net/ck_iocp_tls_transport_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_connection_registry.c c/net/ck_iocp_worker.c \
+    c/net/ck_iocp_accept_dispatch.c c/net/ck_iocp_connection_consumer.c \
+    c/net/ck_iocp_completion_router.c c/net/ck_iocp_http_input.c \
+    c/http/ck_http_input.c c/http/ck_http_parser.c c/http/ck_http_chunked.c \
     c/net/ck_iocp_tls_transport.c c/tls/ck_tls_engine.c
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
@@ -340,6 +345,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/request-terminal-race.exe"
   "$TEST_DIR/completion-queue.exe"
   "$TEST_DIR/iocp-connection-registry.exe"
+  "$TEST_DIR/iocp-connection-handler.exe"
   "$TEST_DIR/iocp-listener.exe"
   "$TEST_DIR/iocp-worker.exe"
   "$TEST_DIR/iocp-accept-dispatch.exe"

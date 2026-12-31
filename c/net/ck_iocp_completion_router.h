@@ -50,9 +50,11 @@ int ck_net_iocp_completion_router_seal(
 
 /*
  * Use as the single network worker-pool callback. ACCEPT is routed by the
- * listener pointer retained in its AcceptEx operation; RECEIVE and SEND are
- * routed through the shared connection consumer (SEND uses its required
- * fallback). All completion owners remain live until workers are joined.
+ * listener pointer retained in its AcceptEx operation. RECEIVE/SEND first go
+ * to a registered per-connection native transport handler under a connection
+ * lifetime pin; when no handler is registered, the shared connection consumer
+ * path and its required SEND fallback remain in force. All owners remain live
+ * until workers are joined.
  */
 int ck_net_iocp_completion_router_completion(
 		void *context, const ck_net_iocp_completion_t *completion);

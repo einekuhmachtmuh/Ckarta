@@ -1,4 +1,5 @@
 #include "ck_iocp_completion_router.h"
+#include "ck_iocp_connection.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -248,8 +249,14 @@ int ck_net_iocp_completion_router_completion(
 	else if (kind == CK_NET_OPERATION_RECEIVE
 			|| kind == CK_NET_OPERATION_SEND)
 	{
-		result = ck_net_iocp_connection_consumer_completion(
-				router->consumer, completion);
+		int handled = 0;
+
+		result = ck_net_connection_dispatch_completion(completion, &handled);
+		if (result == 0 && !handled)
+		{
+			result = ck_net_iocp_connection_consumer_completion(
+					router->consumer, completion);
+		}
 	}
 	else
 	{

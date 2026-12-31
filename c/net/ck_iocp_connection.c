@@ -126,6 +126,146 @@ int ck_net_connection_init(ck_net_runtime_t *runtime,
 	return result;
 }
 
+int ck_net_connection_set_completion_handler(
+	ck_net_connection_t *connection,
+	ck_net_connection_completion_fn handler, void *context)
+{
+	int result = 0;
+
+	if (connection == NULL || !connection->initialized
+			|| handler == NULL || context == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	if (connection->closing || connection->socket == INVALID_SOCKET)
+	{
+		result = -ERROR_BUSY;
+	}
+	else if (connection->completion_handler != NULL)
+	{
+		result = -ERROR_ALREADY_EXISTS;
+	}
+	else if (InterlockedCompareExchange(
+				&connection->outstanding_operations, 0, 0) != 0
+				|| InterlockedCompareExchange(
+						&connection->active_results, 0, 0) != 0
+				|| InterlockedCompareExchange(
+						&connection->active_completion_dispatches, 0, 0) != 0)
+	{
+		result = -ERROR_BUSY;
+	}
+	else
+	{
+		connection->completion_handler = handler;
+		connection->completion_handler_context = context;
+	}
+	LeaveCriticalSection(&connection->lock);
+	return result;
+}
+
+int ck_net_connection_clear_completion_handler(
+	ck_net_connection_t *connection,
+	ck_net_connection_completion_fn handler, void *context)
+{
+	int result = 0;
+
+	if (connection == NULL || !connection->initialized
+			|| handler == NULL || context == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	if (connection->completion_handler != handler
+			|| connection->completion_handler_context != context)
+	{
+		result = -ERROR_INVALID_DATA;
+	}
+	else if (InterlockedCompareExchange(
+				&connection->active_completion_dispatches, 0, 0) != 0
+				|| InterlockedCompareExchange(
+						&connection->outstanding_operations, 0, 0) != 0
+				|| InterlockedCompareExchange(
+						&connection->active_results, 0, 0) != 0)
+	{
+		result = -ERROR_BUSY;
+	}
+	else
+	{
+		connection->completion_handler = NULL;
+		connection->completion_handler_context = NULL;
+	}
+	LeaveCriticalSection(&connection->lock);
+	return result;
+}
+
+int ck_net_connection_dispatch_completion(
+	const ck_net_iocp_completion_t *completion, int *handled)
+{
+	ck_net_operation_header_t *header;
+	ck_net_io_operation_t *operation;
+	ck_net_connection_t *connection;
+	ck_net_connection_completion_fn handler;
+	void *handler_context;
+
+	if (handled != NULL)
+	{
+		*handled = 0;
+	}
+	if (completion == NULL || completion->overlapped == NULL
+			|| handled == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	header = (ck_net_operation_header_t *)completion->overlapped;
+	if (header->kind != CK_NET_OPERATION_RECEIVE
+			&& header->kind != CK_NET_OPERATION_SEND)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+	operation = (ck_net_io_operation_t *)header;
+	connection = operation->connection;
+	if (connection == NULL)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	if (!connection->initialized || connection->runtime == NULL
+			|| completion->completion_key != (ULONG_PTR)connection->runtime
+			|| operation->generation != connection->generation
+			|| operation->base.kind != header->kind)
+	{
+		LeaveCriticalSection(&connection->lock);
+		return -ERROR_INVALID_DATA;
+	}
+	handler = connection->completion_handler;
+	if (handler == NULL)
+	{
+		LeaveCriticalSection(&connection->lock);
+		return 0;
+	}
+	handler_context = connection->completion_handler_context;
+	if (handler_context == NULL)
+	{
+		LeaveCriticalSection(&connection->lock);
+		return -ERROR_INVALID_DATA;
+	}
+	InterlockedIncrement(&connection->active_completion_dispatches);
+	*handled = 1;
+	LeaveCriticalSection(&connection->lock);
+
+	/* Keep owner/context pinned through callback return, after result release. */
+	{
+		int result = handler(handler_context, completion);
+		InterlockedDecrement(&connection->active_completion_dispatches);
+		return result;
+	}
+}
+
 
 #if defined(CKARTA_TEST_BUILD)
 int ck_net_connection_test_set_max_send_chunk_size(
@@ -505,7 +645,11 @@ int ck_net_connection_destroy(ck_net_connection_t *connection)
 	if (connection->socket != INVALID_SOCKET
 			|| InterlockedCompareExchange(&connection->outstanding_operations,
 				0, 0) != 0
-			|| InterlockedCompareExchange(&connection->active_results, 0, 0) != 0)
+			|| InterlockedCompareExchange(&connection->active_results, 0, 0) != 0
+			|| InterlockedCompareExchange(
+					&connection->active_completion_dispatches, 0, 0) != 0
+			|| connection->completion_handler != NULL
+			|| connection->completion_handler_context != NULL)
 	{
 		LeaveCriticalSection(&connection->lock);
 		return -ERROR_BUSY;

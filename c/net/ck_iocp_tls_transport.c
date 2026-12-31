@@ -392,6 +392,19 @@ int ck_net_iocp_tls_transport_init(
 		memset(transport, 0, sizeof(*transport));
 		return -ERROR_INVALID_DATA;
 	}
+	acquire_result = ck_net_connection_set_completion_handler(
+			transport->lease.connection,
+			ck_net_iocp_tls_transport_completion, transport);
+	if (acquire_result != 0)
+	{
+		(void)ck_tls_session_destroy(&transport->session);
+		(void)ck_net_connection_registry_release(&transport->lease);
+		CloseHandle(transport->plaintext_event);
+		free(transport->plaintext);
+		DeleteCriticalSection(&transport->lock);
+		memset(transport, 0, sizeof(*transport));
+		return acquire_result;
+	}
 	transport->state = CK_NET_TLS_TRANSPORT_READY;
 	transport->initialized = 1;
 	return 0;
@@ -669,6 +682,13 @@ int ck_net_iocp_tls_transport_destroy(
 	{
 		LeaveCriticalSection(&transport->lock);
 		return -ERROR_BUSY;
+	}
+	result = ck_net_connection_clear_completion_handler(connection,
+			ck_net_iocp_tls_transport_completion, transport);
+	if (result != 0)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return result;
 	}
 	result = ck_tls_session_destroy(&transport->session);
 	if (result != CK_TLS_OK)

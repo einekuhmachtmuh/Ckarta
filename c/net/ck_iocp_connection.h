@@ -9,6 +9,9 @@
 #define CK_NET_RECEIVE_BUFFER_SIZE 16384U
 #define CK_NET_MAX_SEND_SIZE 1048576U
 
+typedef int (*ck_net_connection_completion_fn)(
+		void *context, const ck_net_iocp_completion_t *completion);
+
 typedef struct ck_net_connection
 {
 	ck_net_runtime_t *runtime;
@@ -16,6 +19,9 @@ typedef struct ck_net_connection
 	SOCKET socket;
 	volatile LONG outstanding_operations;
 	volatile LONG active_results;
+	volatile LONG active_completion_dispatches;
+	ck_net_connection_completion_fn completion_handler;
+	void *completion_handler_context;
 	LONG64 generation;
 	int initialized;
 	int closing;
@@ -91,6 +97,29 @@ int ck_net_connection_test_set_max_send_chunk_size(
 #endif
 
 /*
+ * Install one native transport-level completion handler before the first
+ * RECEIVE/SEND is posted. Registration requires an open, idle connection.
+ * The handler is called outside the connection lock while an owner pin keeps
+ * the connection and callback context alive until it returns.
+ */
+int ck_net_connection_set_completion_handler(
+		ck_net_connection_t *connection,
+		ck_net_connection_completion_fn handler, void *context);
+
+/* Remove the exact handler/context pair after socket close and I/O drain.
+ * Returns ERROR_BUSY while a completion callback, operation or result remains.
+ */
+int ck_net_connection_clear_completion_handler(
+		ck_net_connection_t *connection,
+		ck_net_connection_completion_fn handler, void *context);
+
+/* Called by the shared router for RECEIVE/SEND. handled is set only after a
+ * registered handler has been pinned; zero means use the consumer fallback.
+ */
+int ck_net_connection_dispatch_completion(
+		const ck_net_iocp_completion_t *completion, int *handled);
+
+/*
  * Route only RECEIVE/SEND completions here. Returns 0 when a partial WSASend
  * was continued, 1 when a final result is ready, and a negative API misuse
  * error otherwise. I/O failures are returned in result.error, not as a
@@ -107,8 +136,9 @@ int ck_net_connection_retire(const ck_net_iocp_completion_t *completion,
 void ck_net_io_result_release(ck_net_io_result_t *result);
 
 /* Close initiates cancellation; pending operations still require retirement.
- * Destroy requires close, zero operations/results, and external API-call
- * quiescence. A result holds a connection reference until released. */
+ * Destroy requires close, zero operations/results, no registered handler or
+ * active callback pin, and external API-call quiescence. A result holds a
+ * connection reference until released. */
 int ck_net_connection_close(ck_net_connection_t *connection);
 int ck_net_connection_destroy(ck_net_connection_t *connection);
 

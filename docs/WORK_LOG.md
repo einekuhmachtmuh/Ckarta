@@ -978,3 +978,40 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Corrected source/header commit `1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310` passed Windows UCRT64 Actions run #1312 with exact matching `head_sha`. UCRT64/JDK verification, Debug Build and test, Release build, Clean and post-job cleanup all succeeded.
 - The Debug log contains `CKARTA_TLS_CERTIFICATE_VALIDATION_OK` and `CKARTA_TLS_ENGINE_TEST_OK`, as well as TLS 1.2/1.3 round-trip, minimum protocol, backpressure, ALPN, malformed/truncated input, close_notify and abrupt EOF markers. Debug/Release PE import-closure and mitigation audits passed.
 - The follow-up documentation synchronization is run #1313 on commit `3d6f0908e31fb773b2cbc87ed3c4a9e38f2bdd3d`, still in progress at this entry. No local MSYS2 UCRT64 build/test was run.
+
+
+## 2026-12-31 — TLS regression compile-failure record and NGINX advisory review
+
+- Failed workflow command: Windows Actions step `Build and test` ran `make test`; root Makefile target `test` delegates to `bash scripts/build.sh debug`. The first failing subcommand was the `tls-engine` `compile_test` invocation in `scripts/build.sh`, before the TLS executable or any TLS regression test ran.
+- The compile argv is assembled by `compile_test()`: `gcc` + `COMMON_FLAGS` + `-DCKARTA_TEST_BUILD tests/tls/ck_tls_engine_test.c c/tls/ck_tls_engine.c` + `LINK_FLAGS` + `-Wl,-Bdynamic -lssl -lcrypto -o build/debug/tests/tls-engine.exe`. For Debug, `COMMON_FLAGS` are `-std=c11 -Wall -Wextra -Wpedantic -Werror -fstack-protector-strong -D_WIN32_WINNT=0x0602 -DWIN32_LEAN_AND_MEAN -DUNICODE -D_UNICODE -I"$JAVA_HOME_UNIX/include" -I"$JAVA_HOME_UNIX/include/win32" -O0 -g3 -DCKARTA_DEBUG`; `LINK_FLAGS` are `-static-libgcc -Wl,--dynamicbase -Wl,--high-entropy-va -Wl,--nxcompat -lmswsock -lws2_32`. The workflow log does not print the fully expanded compiler argv or resolved JDK include paths; those path values are UNKNOWN, and the command structure above is reconstructed directly from the current build script.
+- Toolchain observed in the same Windows runner: MSYS2 package `mingw-w64-ucrt-x86_64-gcc 16.2.0-9`, `mingw-w64-ucrt-x86_64-openssl 4.1.1-3`, and `javac 21.0.13.1`. UCRT64/JDK environment verification and earlier PE/OpenSSL app-local-load checks succeeded before the first failing test compile.
+- Complete GCC diagnostic from run #1309 (runs #1310 and #1311 emitted the same diagnostics):
+```text
+tests/tls/ck_tls_engine_test.c: In function 'test_reject_server_certificate_time':
+tests/tls/ck_tls_engine_test.c:177:33: error: missing terminating " character [-Werror]
+  177 |                                 "TLS invalid certificate time was not rejected: result=%d diagnostic=%s
+      |                                 ^
+tests/tls/ck_tls_engine_test.c:177:33: error: missing terminating " character
+  177 |                                 "TLS invalid certificate time was not rejected: result=%d diagnostic=%s
+      |                                 ^~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+tests/tls/ck_tls_engine_test.c:178:1: error: missing terminating " character [-Werror]
+  178 | ",
+      | ^
+tests/tls/ck_tls_engine_test.c:178:1: error: missing terminating " character
+  178 | ",
+      | ^~
+tests/tls/ck_tls_engine_test.c:179:33: error: passing argument 2 of 'fprintf' makes pointer from integer without a cast [-Wint-conversion]
+  179 |                                 init_result, diagnostic);
+      |                                 ^~~~~~~~~~~
+      |                                 |
+      |                                 int
+In file included from D:/a/_temp/msys64/ucrt64/include/openssl/err.h:26,
+                 from tests/tls/ck_tls_engine_test.c:3:
+D:/a/_temp/msys64/ucrt64/include/stdio.h:398:75: note: expected 'const char * restrict' but argument is of type 'int'
+  398 | int __cdecl fprintf(FILE * __restrict__ _File,const char * __restrict__ _Format,...);
+      |                                               ~~~~~~~~~~~~~~~~~~~~~~~~~~^~~~~~~
+cc1.exe: all warnings being treated as errors
+make: *** [Makefile:10: test] Error 1
+```
+- GCC emitted no stdout for the failed compile invocation; the diagnostics above and Make failure were stderr. The exact cause was the raw newline inserted into the new C string literal. The literal was corrected in commit `1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310`; exact-commit run #1312 then passed the TLS regression, Release and Clean.
+- NGINX advisory review: the official index lists CVE-2026-132779 and CVE-2026-120967 with affected ranges that include pinned Nginx 1.30.4. The linked F5 CVE-2026-120967 detail page did not render; only the NGINX index and official HTTPS configuration documentation were used. No Ckarta exposure is inferred. The derived regression ideas are recorded in SECURITY_BASELINE §8 and REFERENCE_SOURCES.md.

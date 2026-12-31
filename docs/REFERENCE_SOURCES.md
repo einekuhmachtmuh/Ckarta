@@ -296,10 +296,22 @@ The implementation review was restricted to relevant lifecycle and nonblocking p
   https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/SSLHostConfigCertificate.java
   https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/AbstractEndpoint.java
 
-Nginx security-advisory index reviewed on 2026-12-31:
+### NGINX TLS security-advisory regression prompts
+
+NGINX, *nginx security advisories*, accessed 2026-12-31:
 https://nginx.org/en/security_advisories.html
 
-The TLS 1.3 state-transition, early-data and request/body-lifetime themes in the advisories were used only to design future regression cases. An upstream advisory is not evidence that Ckarta contains the same defect; no Ckarta vulnerability finding is inferred from this review.
+The official index lists:
+
+- CVE-2026-132779, “Excessive CPU usage in TLS 1.3 with ssl_early_data”: vulnerable 1.21.4–1.31.9; not vulnerable 1.30.8+ and 1.31.10+.
+- CVE-2026-120967, “SNI bypass when using client certificate validation in stream”: vulnerable 1.25.5–1.31.8; not vulnerable 1.30.7+ and 1.31.9+.
+
+The pinned Nginx 1.30.4 reference is within both listed affected ranges. This is a limitation of that reference revision, not a Ckarta vulnerability finding. Ckarta's current TLS engine sets maximum early data to zero and leaves client-certificate verification disabled; it does not implement the feature combinations described by these advisories. The resulting Ckarta-specific regression prompts are: explicitly assert the early-data limit remains zero; when mTLS is introduced, test absent/unknown SNI, certificate-selection and client-auth policy binding, and effective HTTP Host/authority co-binding. The linked F5 advisory detail page for CVE-2026-120967 did not render during this review; the affected/fixed ranges above are taken only from the NGINX official advisory index.
+
+NGINX, *Configuring HTTPS servers*, accessed 2026-12-31:
+https://nginx.org/en/docs/http/configuring_https_servers.html
+
+The NGINX documentation describes the no-SNI case where the default server's SSL configuration is used to establish the connection and HTTP virtual-server selection may occur later. This is a concrete design warning for Ckarta's future SNI/client-certificate/HTTP authority binding. It is not a normative Windows, TLS or Servlet contract; those remain governed by the applicable specifications and Ckarta's security policy.
 
 ### Composite protocol state machines
 

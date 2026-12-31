@@ -18,7 +18,7 @@ bash scripts/build.sh clean
 
 `make test`、`make debug`、`make release`、`make clean` 是 thin compatibility aliases；root Makefile 只呼叫 `scripts/build.sh`，不得自行維護 compiler flags 或 source list。
 
-- `debug`：編譯 smoke executable、standalone Winsock listener/connection、bounded connection registry、IOCP worker、AcceptEx-to-registry dispatch、HTTP ingress/egress adapters、standalone OpenSSL TLS session engine、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以獨立 OpenSSL probe 驗證 app-local direct-import resolution.
+- `debug`：編譯 smoke executable、standalone Winsock listener/connection、bounded connection registry、IOCP worker、AcceptEx-to-registry dispatch、HTTP ingress/egress adapters、standalone OpenSSL TLS session engine and per-connection IOCP TLS ingress adapter、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以獨立 OpenSSL probe 驗證 app-local direct-import resolution.
 - `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並檢查 product EXE 的 static PE import closure.
 - `clean`：只刪除 repository-local `build/`；不要求 JDK、GCC 或 network。
 
@@ -83,7 +83,7 @@ This is an application-local deployment policy that keeps the product independen
 
 The TLS engine uses `X509_check_certificate_times()`, introduced in OpenSSL 4.0, so the UCRT64 OpenSSL headers and runtime DLLs must be version 4.0 or later; the current recorded CI package baseline is 4.1.1. A lower OpenSSL version is unsupported and must fail compilation rather than silently omit the local leaf validity check.
 
-The product source set now includes `c/tls/ck_tls_engine.c`; the standalone session engine uses the selected OpenSSL shared DLLs and bounded BIO pairs but is not yet wired to Winsock/IOCP or production `main()`. The debug build separately compiles and runs `tests/tls/ck_tls_engine_test.c` against that engine. It also retains `tests/build/openssl_import_probe.c`, which imports `libssl`, stages both DLLs, checks the probe's direct imports resolve to the app-local pair without traversing those DLLs' own imports, and starts with child `PATH` restricted to `System32`. The probe validates deployment/load behavior, not a TLS handshake; the session-engine test validates an in-memory BIO-pair handshake, not Windows socket integration or production listener behavior.
+The product source set includes `c/tls/ck_tls_engine.c` and `c/net/ck_iocp_tls_transport.c`. The per-connection ingress adapter uses the existing connection owner/registry lease and bounded BIO-pair session, but is not routed through the shared multi-listener completion router or started by production `main()`. The debug build separately runs both the in-memory TLS engine regression and a Windows Winsock/IOCP TLS ingress loopback. It also retains `tests/build/openssl_import_probe.c`, which imports `libssl`, stages both DLLs, checks the probe's direct imports resolve to the app-local pair without traversing those DLLs' own imports, and starts with child `PATH` restricted to `System32`. The probe validates deployment/load behavior, not a TLS handshake; the session-engine test validates an in-memory BIO-pair handshake, not Windows socket integration or production listener behavior.
 
 ## 6. Current product source set
 
@@ -109,7 +109,8 @@ UCRT64 smoke executable 編譯：
 - `c/http/ck_http_chunked.c`
 - `c/http/ck_http_input.c`
 - `c/output/ck_http_response.c`
-- `c/tls/ck_tls_engine.c` (standalone bounded-BIO OpenSSL TLS server-session engine; no SOCKET ownership or production IOCP integration)
+- `c/tls/ck_tls_engine.c` (standalone bounded-BIO OpenSSL TLS server-session engine; no SOCKET ownership)
+- `c/net/ck_iocp_tls_transport.c` (per-connection IOCP TLS ingress adapter; not registered in the shared completion router or production `main()`)
 
 Java product source set 由 `java/` 編譯。
 
@@ -135,6 +136,7 @@ Native tests：
 - completion queue（concurrent producer、capacity、blocked producer wakeup、close）。
 - JNI completion runtime lifecycle：closed-queue callbacks remain bound through rollback; successful DestroyJavaVM unbinds, failed DestroyJavaVM preserves the callback binding and queue.
 - JNI executor-rejection integration：a native test executable starts the real Windows JVM, a test-only Java helper blocks the executor worker and fills its bounded queue, then a native JNI dispatch verifies the request reaches `FAILED` with RESOURCE / RESOURCE_EXHAUSTED / HTTP 503 and no completion record; the helper is released before orderly runtime shutdown.
+- Per-connection IOCP TLS ingress loopback (`iocp-tls-transport`): one accepted socket is published through the registry, a dedicated two-worker pool drives the transport callback, a TLS 1.2 client performs the handshake and sends an HTTP-like byte sequence, the test reads the decrypted bytes from the bounded queue, then checks reciprocal `close_notify` and drains all connection operation/results before lease and connection retirement. This covers one connection/worker-pool callback directly; it does not cover shared-router dispatch, application TLS writes, HTTP parser/Servlet integration, peer identity validation or production startup.
 The `iocp-listener` test executable links `c/jni/ck_request.c` and `c/error/ck_error.c` because its HTTP output adapter regression exercises the real `ck_request_t` lifecycle and state accessors; do not replace these with test-only stubs.
 
 - Winsock IOCP listener/connection plus HTTP ingress/egress loopback（WSAStartup、bind/listen、AcceptEx、SO_UPDATE_ACCEPT_CONTEXT、tracked WSARecv data、256 KiB WSASend transfer、peer EOF、確認 submission 為 WSA_IO_PENDING 後的 closesocket cancellation、原始 completion status 與 `cancelled_by_close` 分類、result/connection lifetime guards、pending AcceptEx drain）；ingress 測 Content-Length body 跨 receive、fragmented header、pipelined request、chunked CRLF split carry、body ack/result release 與 incomplete-request EOF；egress 測 finished response header/body wire bytes、copied WSASend submission、RUNNING request/connection binding、request ID/owner/lifetime tuple capture and mismatch rejection、final SEND result release、Interlocked state transition、duplicate submit rejection 與 close-after-send intent。Egress loopback 使用 60,000-byte response body 與 `CKARTA_TEST_BUILD`-only per-connection WSASend chunk limit（4 KiB）；每次仍執行真實 Winsock WSASend/IOCP completion，但提交的 `WSABUF.len` 被測試控制限制，確定性要求同一 logical SEND 經多次 completion continuation。測試驗證 completion byte count 不超過該次 submitted length、最低 continuation 次數、完整 wire bytes、request identity mismatch rejection 與 result release。該欄位及測試 API 不存在於 product build；此測試不宣稱模擬 provider 對單次 WSABUF 的 short completion 或 production queue backpressure。

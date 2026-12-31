@@ -165,6 +165,7 @@ PRODUCT_SOURCES=(
   c/net/ck_iocp_worker.c
   c/net/ck_iocp_accept_dispatch.c
   c/net/ck_iocp_connection_consumer.c
+  c/net/ck_iocp_tls_transport.c
   c/net/ck_iocp_completion_router.c
   c/net/ck_iocp_network_shutdown.c
   c/net/ck_iocp_http_input.c
@@ -291,6 +292,10 @@ if [[ "$MODE" == "debug" ]]; then
     c/net/ck_iocp_completion_router.c c/net/ck_iocp_network_shutdown.c \
     c/net/ck_iocp_http_input.c c/http/ck_http_input.c \
     c/http/ck_http_parser.c c/http/ck_http_chunked.c
+  compile_test iocp-tls-transport tests/net/ck_iocp_tls_transport_test.c \
+    c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
+    c/net/ck_iocp_connection_registry.c c/net/ck_iocp_worker.c \
+    c/net/ck_iocp_tls_transport.c c/tls/ck_tls_engine.c
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_http_input.c c/net/ck_iocp_http_output.c \
@@ -341,6 +346,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/iocp-connection-consumer.exe"
   "$TEST_DIR/iocp-completion-router.exe"
   "$TEST_DIR/iocp-network-shutdown.exe"
+  "$TEST_DIR/iocp-tls-transport.exe"
   "$TEST_DIR/http-parser.exe"
   "$TEST_DIR/http-chunked.exe"
   "$TEST_DIR/http-input.exe"
@@ -365,4 +371,4 @@ if [[ "$MODE" == "debug" ]]; then
 fi
 
 printf 'CKARTA_BUILD_OK mode=%s target=x86_64-w64-mingw32 jdk=21\n' "$MODE"
-printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke, standalone IPv4 IOCP loopback tests, and OpenSSL TLS session-engine regression; production listener/main/Servlet integration pending\n'
+printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke, standalone IPv4 IOCP loopback and TLS-ingress tests, OpenSSL TLS session engine; production main/HTTP/Servlet integration pending

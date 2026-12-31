@@ -1,0 +1,691 @@
+#include "ck_iocp_tls_transport.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CK_NET_TLS_PUMP_LIMIT 64U
+#define CK_NET_TLS_CIPHERTEXT_CHUNK 16384U
+#define CK_NET_TLS_PLAINTEXT_CHUNK 4096U
+
+static void ck_net_tls_transport_signal_locked(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	if (transport->plaintext_size != 0
+			|| transport->state == CK_NET_TLS_TRANSPORT_PEER_CLOSED
+			|| transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+	{
+		(void)SetEvent(transport->plaintext_event);
+	}
+	else
+	{
+		(void)ResetEvent(transport->plaintext_event);
+	}
+}
+
+static void ck_net_tls_transport_fail_locked(
+		ck_net_iocp_tls_transport_t *transport, DWORD error,
+		const char *detail)
+{
+	char previous_error[sizeof(transport->error)];
+	int close_result;
+
+	if (error == ERROR_SUCCESS)
+	{
+		error = ERROR_GEN_FAILURE;
+	}
+	if (transport->state != CK_NET_TLS_TRANSPORT_FAILED)
+	{
+		transport->state = CK_NET_TLS_TRANSPORT_FAILED;
+		transport->last_error = error;
+		(void)snprintf(transport->error, sizeof(transport->error),
+				"%s (Win32 error %lu)", detail == NULL
+				? "TLS transport failed" : detail, (unsigned long)error);
+	}
+	if (!transport->socket_close_started)
+	{
+		close_result = ck_net_connection_close(transport->lease.connection);
+		if (close_result == 0)
+		{
+			transport->socket_close_started = 1;
+		}
+		else
+		{
+			(void)memcpy(previous_error, transport->error,
+					sizeof(previous_error));
+			previous_error[sizeof(previous_error) - 1U] = '\0';
+			(void)snprintf(transport->error, sizeof(transport->error),
+					"%.150s; connection close failed (Win32 error %lu)",
+					previous_error, (unsigned long)(-close_result));
+		}
+	}
+	ck_net_tls_transport_signal_locked(transport);
+}
+
+static void ck_net_tls_transport_append_plaintext_locked(
+		ck_net_iocp_tls_transport_t *transport,
+		const unsigned char *data, size_t size)
+{
+	size_t tail = (transport->plaintext_head + transport->plaintext_size)
+			% CK_NET_TLS_PLAINTEXT_CAPACITY;
+	size_t first = CK_NET_TLS_PLAINTEXT_CAPACITY - tail;
+
+	if (first > size)
+	{
+		first = size;
+	}
+	memcpy(transport->plaintext + tail, data, first);
+	if (size > first)
+	{
+		memcpy(transport->plaintext, data + first, size - first);
+	}
+	transport->plaintext_size += size;
+	ck_net_tls_transport_signal_locked(transport);
+}
+
+static void ck_net_tls_transport_pump_locked(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	unsigned int iteration;
+
+	for (iteration = 0; iteration < CK_NET_TLS_PUMP_LIMIT; iteration++)
+	{
+		int progressed = 0;
+		ck_tls_result_t tls_result;
+
+		if (transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+		{
+			break;
+		}
+
+		if (transport->ciphertext_offset < transport->ciphertext_size)
+		{
+			size_t accepted = 0;
+			size_t remaining = transport->ciphertext_size
+					- transport->ciphertext_offset;
+			tls_result = ck_tls_session_feed_ciphertext(&transport->session,
+					transport->ciphertext + transport->ciphertext_offset,
+					remaining, &accepted);
+			transport->ciphertext_offset += accepted;
+			if (accepted != 0)
+			{
+				progressed = 1;
+			}
+			if (tls_result != CK_TLS_OK && tls_result != CK_TLS_AGAIN)
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						ck_tls_session_error(&transport->session));
+				break;
+			}
+			if (transport->ciphertext_offset
+					== transport->ciphertext_size)
+			{
+				transport->ciphertext_offset = 0;
+				transport->ciphertext_size = 0;
+			}
+		}
+
+		if (transport->transport_eof_pending
+				&& transport->ciphertext_size == 0
+				&& !transport->transport_eof_signalled)
+		{
+			tls_result = ck_tls_session_notify_transport_eof(
+					&transport->session);
+			if (tls_result != CK_TLS_OK)
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						ck_tls_session_error(&transport->session));
+				break;
+			}
+			transport->transport_eof_signalled = 1;
+			progressed = 1;
+		}
+
+		if (transport->state == CK_NET_TLS_TRANSPORT_HANDSHAKING)
+		{
+			tls_result = ck_tls_session_handshake(&transport->session);
+			if (tls_result == CK_TLS_COMPLETE)
+			{
+				transport->state = CK_NET_TLS_TRANSPORT_OPEN;
+				transport->want_read = 0;
+				progressed = 1;
+			}
+			else if (tls_result == CK_TLS_WANT_READ)
+			{
+				transport->want_read = 1;
+			}
+			else if (tls_result == CK_TLS_WANT_WRITE)
+			{
+				transport->want_read = 0;
+			}
+			else
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						ck_tls_session_error(&transport->session));
+			}
+		}
+
+		if (transport->state == CK_NET_TLS_TRANSPORT_OPEN)
+		{
+			while (transport->plaintext_size
+					< CK_NET_TLS_PLAINTEXT_CAPACITY)
+			{
+				unsigned char plaintext[CK_NET_TLS_PLAINTEXT_CHUNK];
+				size_t capacity = CK_NET_TLS_PLAINTEXT_CAPACITY
+						- transport->plaintext_size;
+				size_t received = 0;
+
+				if (capacity > sizeof(plaintext))
+				{
+					capacity = sizeof(plaintext);
+				}
+				tls_result = ck_tls_session_read_plaintext(
+						&transport->session, plaintext, capacity,
+						&received);
+				if (tls_result == CK_TLS_OK)
+				{
+					if (received == 0)
+					{
+						break;
+					}
+					ck_net_tls_transport_append_plaintext_locked(
+							transport, plaintext, received);
+					progressed = 1;
+					continue;
+				}
+				if (tls_result == CK_TLS_PEER_CLOSED)
+				{
+					transport->state = CK_NET_TLS_TRANSPORT_PEER_CLOSED;
+					transport->close_after_send = 1;
+					transport->want_read = 0;
+					progressed = 1;
+					break;
+				}
+				if (tls_result == CK_TLS_WANT_READ)
+				{
+					transport->want_read = 1;
+					break;
+				}
+				if (tls_result == CK_TLS_WANT_WRITE)
+				{
+					transport->want_read = 0;
+					break;
+				}
+				if (tls_result == CK_TLS_AGAIN)
+				{
+					break;
+				}
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						ck_tls_session_error(&transport->session));
+				break;
+			}
+		}
+
+		if (transport->state == CK_NET_TLS_TRANSPORT_PEER_CLOSED
+				&& !transport->shutdown_complete)
+		{
+			tls_result = ck_tls_session_shutdown(&transport->session);
+			if (tls_result == CK_TLS_COMPLETE)
+			{
+				transport->shutdown_complete = 1;
+				transport->want_read = 0;
+				progressed = 1;
+			}
+			else if (tls_result == CK_TLS_WANT_READ)
+			{
+				transport->want_read = 1;
+			}
+			else if (tls_result == CK_TLS_WANT_WRITE)
+			{
+				transport->want_read = 0;
+			}
+			else
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						ck_tls_session_error(&transport->session));
+				break;
+			}
+		}
+
+		if (ck_tls_session_pending_ciphertext(&transport->session) != 0
+				&& !transport->send_pending)
+		{
+			unsigned char encrypted[CK_NET_TLS_CIPHERTEXT_CHUNK];
+			size_t produced = 0;
+
+			tls_result = ck_tls_session_pull_ciphertext(
+					&transport->session, encrypted,
+					sizeof(encrypted), &produced);
+			if (tls_result != CK_TLS_OK || produced == 0)
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						ck_tls_session_error(&transport->session));
+				break;
+			}
+			transport->send_pending = 1;
+			{
+				int submit_result = ck_net_connection_post_send(
+						transport->lease.connection, NULL,
+						encrypted, produced);
+				if (submit_result < 0)
+				{
+					transport->send_pending = 0;
+					ck_net_tls_transport_fail_locked(transport,
+							(DWORD)(-submit_result),
+							"WSASend submission failed");
+					break;
+				}
+			}
+			progressed = 1;
+		}
+
+		if (transport->state != CK_NET_TLS_TRANSPORT_FAILED
+				&& transport->want_read
+				&& transport->ciphertext_size == 0
+				&& !transport->receive_pending
+				&& !transport->transport_eof_pending
+				&& transport->plaintext_size
+						< CK_NET_TLS_PLAINTEXT_CAPACITY)
+		{
+			int submit_result;
+			transport->receive_pending = 1;
+			submit_result = ck_net_connection_post_receive(
+					transport->lease.connection);
+			if (submit_result < 0)
+			{
+				transport->receive_pending = 0;
+				ck_net_tls_transport_fail_locked(transport,
+						(DWORD)(-submit_result),
+						"WSARecv submission failed");
+				break;
+			}
+			progressed = 1;
+		}
+
+		if (transport->close_after_send
+				&& transport->shutdown_complete
+				&& !transport->send_pending
+				&& ck_tls_session_pending_ciphertext(&transport->session) == 0
+				&& !transport->socket_close_started)
+		{
+			int close_result = ck_net_connection_close(
+					transport->lease.connection);
+			if (close_result != 0)
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						(DWORD)(-close_result),
+						"closesocket after TLS shutdown failed");
+				break;
+			}
+			transport->socket_close_started = 1;
+			progressed = 1;
+		}
+
+		ck_net_tls_transport_signal_locked(transport);
+		if (!progressed)
+		{
+			break;
+		}
+	}
+}
+
+int ck_net_iocp_tls_transport_init(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_tls_server_t *server,
+		ck_net_connection_registry_t *registry,
+		const ck_net_connection_handle_t *handle)
+{
+	DWORD error;
+	int acquire_result;
+
+	if (transport == NULL || server == NULL || !server->initialized
+			|| registry == NULL || !registry->initialized || handle == NULL
+			|| transport->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	memset(transport, 0, sizeof(*transport));
+	if (!InitializeCriticalSectionEx(&transport->lock, 0, 0))
+	{
+		error = GetLastError();
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
+	transport->plaintext = (unsigned char *)malloc(
+			CK_NET_TLS_PLAINTEXT_CAPACITY);
+	if (transport->plaintext == NULL)
+	{
+		DeleteCriticalSection(&transport->lock);
+		memset(transport, 0, sizeof(*transport));
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+	transport->plaintext_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	if (transport->plaintext_event == NULL)
+	{
+		error = GetLastError();
+		free(transport->plaintext);
+		DeleteCriticalSection(&transport->lock);
+		memset(transport, 0, sizeof(*transport));
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
+	acquire_result = ck_net_connection_registry_acquire(registry, handle,
+			&transport->lease);
+	if (acquire_result != 0)
+	{
+		CloseHandle(transport->plaintext_event);
+		free(transport->plaintext);
+		DeleteCriticalSection(&transport->lock);
+		memset(transport, 0, sizeof(*transport));
+		return acquire_result;
+	}
+	if (ck_tls_session_init(&transport->session, server) != CK_TLS_OK)
+	{
+		(void)ck_net_connection_registry_release(&transport->lease);
+		CloseHandle(transport->plaintext_event);
+		free(transport->plaintext);
+		DeleteCriticalSection(&transport->lock);
+		memset(transport, 0, sizeof(*transport));
+		return -ERROR_INVALID_DATA;
+	}
+	transport->state = CK_NET_TLS_TRANSPORT_READY;
+	transport->initialized = 1;
+	return 0;
+}
+
+int ck_net_iocp_tls_transport_start(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	if (transport == NULL || !transport->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&transport->lock);
+	if (transport->state != CK_NET_TLS_TRANSPORT_READY)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return -ERROR_INVALID_STATE;
+	}
+	transport->state = CK_NET_TLS_TRANSPORT_HANDSHAKING;
+	transport->want_read = 1;
+	ck_net_tls_transport_pump_locked(transport);
+	{
+		int result = transport->state == CK_NET_TLS_TRANSPORT_FAILED
+				? -(int)transport->last_error : 0;
+		LeaveCriticalSection(&transport->lock);
+		return result;
+	}
+}
+
+int ck_net_iocp_tls_transport_completion(
+		void *context, const ck_net_iocp_completion_t *completion)
+{
+	ck_net_iocp_tls_transport_t *transport =
+			(ck_net_iocp_tls_transport_t *)context;
+	ck_net_io_result_t io_result;
+	ck_net_operation_kind_t kind;
+	int retire_result;
+	int callback_result = 0;
+
+	if (transport == NULL || !transport->initialized
+			|| completion == NULL || completion->overlapped == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	InterlockedIncrement(&transport->active_callbacks);
+	if (ck_net_iocp_completion_kind(completion, &kind) != 0
+			|| (kind != CK_NET_OPERATION_RECEIVE
+					&& kind != CK_NET_OPERATION_SEND))
+	{
+		callback_result = -ERROR_INVALID_DATA;
+		goto callback_exit;
+	}
+	retire_result = ck_net_connection_retire(completion, &io_result);
+	if (retire_result < 0)
+	{
+		callback_result = retire_result;
+		goto callback_exit;
+	}
+	if (retire_result == 0)
+	{
+		goto callback_exit;
+	}
+
+	EnterCriticalSection(&transport->lock);
+	if (io_result.connection_generation
+			!= transport->lease.connection->generation
+			|| io_result.kind != kind)
+	{
+		ck_net_tls_transport_fail_locked(transport, ERROR_INVALID_DATA,
+				"IOCP completion connection identity mismatch");
+		callback_result = -ERROR_INVALID_DATA;
+	}
+	else if (kind == CK_NET_OPERATION_SEND)
+	{
+		transport->send_pending = 0;
+		if (io_result.error != ERROR_SUCCESS)
+		{
+			if (!(io_result.cancelled_by_close
+					&& transport->state == CK_NET_TLS_TRANSPORT_FAILED))
+			{
+				ck_net_tls_transport_fail_locked(transport, io_result.error,
+						"encrypted socket send failed");
+				callback_result = -(int)io_result.error;
+			}
+		}
+	}
+	else
+	{
+		transport->receive_pending = 0;
+		if (io_result.error != ERROR_SUCCESS)
+		{
+			if (!(io_result.cancelled_by_close
+					&& transport->state == CK_NET_TLS_TRANSPORT_FAILED))
+			{
+				ck_net_tls_transport_fail_locked(transport, io_result.error,
+						"encrypted socket receive failed");
+				callback_result = -(int)io_result.error;
+			}
+		}
+		else if (io_result.peer_eof)
+		{
+			transport->transport_eof_pending = 1;
+			transport->want_read = 0;
+		}
+		else if (io_result.bytes_transferred != 0)
+		{
+			if (transport->ciphertext_size != 0
+					|| io_result.buffer == NULL
+					|| io_result.bytes_transferred
+							> io_result.buffer_capacity
+					|| io_result.bytes_transferred
+							> sizeof(transport->ciphertext))
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						"invalid encrypted receive buffer range");
+				callback_result = -ERROR_INVALID_DATA;
+			}
+			else
+			{
+				memcpy(transport->ciphertext, io_result.buffer,
+						io_result.bytes_transferred);
+				transport->ciphertext_offset = 0;
+				transport->ciphertext_size =
+						io_result.bytes_transferred;
+				transport->want_read = 0;
+			}
+		}
+	}
+	ck_net_io_result_release(&io_result);
+	if (transport->state != CK_NET_TLS_TRANSPORT_FAILED)
+	{
+		ck_net_iocp_tls_transport_pump_locked(transport);
+	}
+	LeaveCriticalSection(&transport->lock);
+
+callback_exit:
+	InterlockedDecrement(&transport->active_callbacks);
+	return callback_result;
+}
+
+int ck_net_iocp_tls_transport_read_plaintext(
+		ck_net_iocp_tls_transport_t *transport,
+		void *buffer, size_t capacity, size_t *bytes_read)
+{
+	size_t first;
+	int result = 0;
+
+	if (bytes_read != NULL)
+	{
+		*bytes_read = 0;
+	}
+	if (transport == NULL || !transport->initialized || bytes_read == NULL
+			|| (buffer == NULL && capacity != 0))
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (capacity == 0)
+	{
+		return 0;
+	}
+	EnterCriticalSection(&transport->lock);
+	if (transport->plaintext_size != 0)
+	{
+		size_t amount = capacity < transport->plaintext_size
+				? capacity : transport->plaintext_size;
+		first = CK_NET_TLS_PLAINTEXT_CAPACITY - transport->plaintext_head;
+		if (first > amount)
+		{
+			first = amount;
+		}
+		memcpy(buffer, transport->plaintext + transport->plaintext_head,
+				first);
+		if (amount > first)
+		{
+			memcpy((unsigned char *)buffer + first, transport->plaintext,
+					amount - first);
+		}
+		transport->plaintext_head = (transport->plaintext_head + amount)
+				% CK_NET_TLS_PLAINTEXT_CAPACITY;
+		transport->plaintext_size -= amount;
+		*bytes_read = amount;
+		ck_net_iocp_tls_transport_pump_locked(transport);
+	}
+	else if (transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+	{
+		result = -(int)(transport->last_error == ERROR_SUCCESS
+				? ERROR_GEN_FAILURE : transport->last_error);
+	}
+	ck_net_tls_transport_signal_locked(transport);
+	LeaveCriticalSection(&transport->lock);
+	return result;
+}
+
+HANDLE ck_net_iocp_tls_transport_event(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	return transport == NULL || !transport->initialized
+			? NULL : transport->plaintext_event;
+}
+
+ck_net_tls_transport_state_t ck_net_iocp_tls_transport_state(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	ck_net_tls_transport_state_t state;
+	if (transport == NULL || !transport->initialized)
+	{
+		return CK_NET_TLS_TRANSPORT_FAILED;
+	}
+	EnterCriticalSection(&transport->lock);
+	state = transport->state;
+	LeaveCriticalSection(&transport->lock);
+	return state;
+}
+
+int ck_net_iocp_tls_transport_get_error(
+		ck_net_iocp_tls_transport_t *transport,
+		char *buffer, size_t capacity)
+{
+	if (transport == NULL || !transport->initialized
+			|| buffer == NULL || capacity == 0)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&transport->lock);
+	(void)snprintf(buffer, capacity, "%s", transport->error);
+	LeaveCriticalSection(&transport->lock);
+	return 0;
+}
+
+int ck_net_iocp_tls_transport_abort(
+		ck_net_iocp_tls_transport_t *transport, DWORD error,
+		const char *detail)
+{
+	if (transport == NULL || !transport->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&transport->lock);
+	ck_net_tls_transport_fail_locked(transport, error, detail);
+	LeaveCriticalSection(&transport->lock);
+	return 0;
+}
+
+int ck_net_iocp_tls_transport_destroy(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	ck_net_connection_t *connection;
+	int socket_open;
+	int result;
+
+	if (transport == NULL || !transport->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	connection = transport->lease.connection;
+	EnterCriticalSection(&transport->lock);
+	if ((transport->state != CK_NET_TLS_TRANSPORT_PEER_CLOSED
+			&& transport->state != CK_NET_TLS_TRANSPORT_FAILED)
+			|| transport->receive_pending || transport->send_pending
+			|| InterlockedCompareExchange(&transport->active_callbacks,
+					0, 0) != 0
+			|| InterlockedCompareExchange(
+					&connection->outstanding_operations, 0, 0) != 0
+			|| InterlockedCompareExchange(&connection->active_results,
+					0, 0) != 0)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return -ERROR_BUSY;
+	}
+	EnterCriticalSection(&connection->lock);
+	socket_open = connection->socket != INVALID_SOCKET;
+	LeaveCriticalSection(&connection->lock);
+	if (socket_open)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return -ERROR_BUSY;
+	}
+	result = ck_tls_session_destroy(&transport->session);
+	if (result != CK_TLS_OK)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return -ERROR_BUSY;
+	}
+	result = ck_net_connection_registry_release(&transport->lease);
+	if (result != 0)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return result;
+	}
+	LeaveCriticalSection(&transport->lock);
+	(void)CloseHandle(transport->plaintext_event);
+	free(transport->plaintext);
+	DeleteCriticalSection(&transport->lock);
+	memset(transport, 0, sizeof(*transport));
+	return 0;
+}

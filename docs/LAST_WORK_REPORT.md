@@ -7,7 +7,7 @@ Documentation-only cleanup of `UCRT64-dev`. No native/Java source, tests, build 
 ## Baseline and mandatory startup
 
 - Baseline HEAD: `d9ed8754289c563f944febb8c8c675727717fe88`.
-- Re-read root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/tree/PR/CI, latest handoff and all 49 documentation files by headings.
+- Re-read root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/tree/PR/CI, latest handoff and the complete documentation tree by headings.
 - Exact source/test baseline Actions run #1335 / ID `52916411532` passed on the baseline HEAD: UCRT64/JDK 21 setup, environment verification, Debug Build/test, Release build, Clean and post-job cleanup. This run verifies the baseline source/test commit, not the subsequent documentation-only commit.
 
 ## Changes

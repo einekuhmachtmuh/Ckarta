@@ -1132,3 +1132,8 @@ make: *** [Makefile:10: test] Error 1
 - Updated THREAD_MODEL to distinguish the tested component-level network shutdown coordinator (including registered TLS-owner drain) from production main() startup and Java/JNI/JVM-coordinated shutdown, which remain pending.
 - Corrected SECURITY_BASELINE heading numbering and DOCUMENT_MAP's verification/evidence section title. No product source, tests, build scripts or runtime behavior changed.
 - Re-read the modified paragraphs against EVENT_BACKEND, CONNECTION_OWNERSHIP, THREAD_MODEL, SECURITY_BASELINE, JNI_ABI and WORK_STATE to ensure the same component/production boundary is stated consistently.
+
+
+## 2026-12-31 — Correct documentation inventory wording
+
+- Removed an unsupported numeric file-count claim from LAST_WORK_REPORT. The mandatory heading inventory covered the full documentation tree; the verified final tree contains 48 files under docs/ and DOCUMENT_MAP maps all 48 exactly once.

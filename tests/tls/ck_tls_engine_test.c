@@ -16,6 +16,9 @@
 #define TEST_EXPIRED_CERTIFICATE "tests/tls/fixtures/expired-cert.pem"
 #define TEST_NOT_YET_VALID_CERTIFICATE "tests/tls/fixtures/not-yet-valid-cert.pem"
 #define TEST_CLIENT_CA "tests/tls/fixtures/client-ca.pem"
+#define TEST_CLIENT_DEPTH_CA "tests/tls/fixtures/client-depth-ca.pem"
+#define TEST_CLIENT_DEPTH_CHAIN "tests/tls/fixtures/client-depth-chain.pem"
+#define TEST_CLIENT_DEPTH_PRIVATE_KEY "tests/tls/fixtures/client-depth-key.pem"
 #define TEST_CLIENT_CERTIFICATE "tests/tls/fixtures/client-cert.pem"
 #define TEST_CLIENT_PRIVATE_KEY "tests/tls/fixtures/client-key.pem"
 #define TEST_UNTRUSTED_CLIENT_CERTIFICATE "tests/tls/fixtures/untrusted-client-cert.pem"
@@ -385,7 +388,7 @@ static void test_tls_client_certificate_verify_depth(void)
 	assert(test_server_init_with_verify_depth(&server, 1, 2, 1) ==
 			CK_TLS_INVALID);
 	assert(server.native_context == NULL && !server.initialized);
-	printf("CKARTA_TLS_CLIENT_CERT_VERIFY_DEPTH_OK\\n");
+	printf("CKARTA_TLS_CLIENT_CERT_VERIFY_DEPTH_OK\n");
 }
 
 static int test_required_client_certificate_handshake(
@@ -551,6 +554,60 @@ static void test_tls_client_certificate_crl_policy(void)
 	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
 	assert(ck_tls_server_init_with_options(&server, &options) == CK_TLS_INVALID);
 	printf("CKARTA_TLS_CLIENT_CERT_CRL_CHECK_OK\n");
+}
+
+static int test_client_certificate_chain_depth_handshake(int depth,
+		long expected_verify_result)
+{
+	ck_tls_server_t server;
+	ck_tls_server_options_t options;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	unsigned char alpn[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+	int handshake_result;
+	long verify_result;
+
+	memset(&server, 0, sizeof(server));
+	memset(&options, 0, sizeof(options));
+	memset(&tls_session, 0, sizeof(tls_session));
+	options.certificate_chain_path = TEST_CERTIFICATE;
+	options.private_key_path = TEST_PRIVATE_KEY;
+	options.client_ca_path = TEST_CLIENT_DEPTH_CA;
+	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	options.require_client_certificate = 1;
+	options.client_verify_depth = depth;
+	options.client_verify_depth_configured = 1;
+	assert(ck_tls_server_init_with_options(&server, &options) == CK_TLS_OK);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init_with_identity(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn), TEST_CLIENT_DEPTH_CHAIN,
+			TEST_CLIENT_DEPTH_PRIVATE_KEY);
+
+	handshake_result = test_complete_handshake(&peer, &tls_session);
+	verify_result = SSL_get_verify_result((SSL *)tls_session.native_ssl);
+	assert(verify_result == expected_verify_result);
+	if (expected_verify_result == X509_V_OK)
+	{
+		assert(handshake_result == 0);
+	}
+	else
+	{
+		assert(handshake_result == -1);
+	}
+
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	return handshake_result;
+}
+
+static void test_tls_client_certificate_chain_depth(void)
+{
+	assert(test_client_certificate_chain_depth_handshake(
+			0, X509_V_ERR_CERT_CHAIN_TOO_LONG) == -1);
+	assert(test_client_certificate_chain_depth_handshake(
+			1, X509_V_OK) == 0);
+	printf("CKARTA_TLS_CLIENT_CERT_CHAIN_DEPTH_OK\n");
 }
 
 static void test_tls_round_trip(int protocol_version, const char *expected_name,
@@ -865,6 +922,7 @@ int main(void)
 	test_context_and_certificate_validation();
 	test_tls_client_certificate_policy();
 	test_tls_client_certificate_verify_depth();
+	test_tls_client_certificate_chain_depth();
 	test_tls_client_certificate_crl_policy();
 	test_tls_early_data_policy_disabled();
 	test_tls_round_trip(TLS1_2_VERSION, "localhost", 1);

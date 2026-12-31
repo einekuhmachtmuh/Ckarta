@@ -22,3 +22,10 @@ while `foreign-client-crl.pem` is a valid CRL issued by an unrelated CA.
 `invalid-client-crl.pem` is deliberately malformed. The CRL issuer key is not
 stored in the repository. All included client keys and certificates are test
 fixtures only and MUST NOT be deployed or reused as production identities.
+
+The `client-depth-*` fixtures form a separate test-only hierarchy: `client-depth-ca.pem`
+is the root trust anchor; `client-depth-chain.pem` contains a client leaf followed by
+one intermediate CA; and `client-depth-key.pem` is the leaf key. The TLS engine
+handshake regression requires depth 0 to reject this chain with
+`X509_V_ERR_CERT_CHAIN_TOO_LONG` and depth 1 to accept it. These credentials are
+test-only and MUST NOT be deployed or reused as production identities.

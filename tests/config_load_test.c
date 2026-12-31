@@ -133,7 +133,7 @@ static void assert_config(const ck_config_t *config, const char *class_path,
 		int client_auth_configured, int client_auth_required,
 		int client_verify_depth_configured, int client_verify_depth)
 {
-	assert(config->class_path != NULL, 0, 0);
+	assert(config->class_path != NULL);
 	assert(strcmp(config->class_path, class_path) == 0);
 	assert(config->class_path_configured == configured);
 	assert((config->tls_certificate_chain_path != NULL) ==

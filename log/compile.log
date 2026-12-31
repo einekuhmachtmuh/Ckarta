@@ -82,7 +82,9 @@ CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK
 CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK
 CKARTA_TLS_CERTIFICATE_VALIDATION_OK
 CKARTA_TLS_CLIENT_CERT_AUTH_REQUIRED_OK
-CKARTA_TLS_CLIENT_CERT_VERIFY_DEPTH_OK\nCKARTA_TLS_CLIENT_CERT_CRL_CHECK_OK
+CKARTA_TLS_CLIENT_CERT_VERIFY_DEPTH_OK
+CKARTA_TLS_CLIENT_CERT_CHAIN_DEPTH_OK
+CKARTA_TLS_CLIENT_CERT_CRL_CHECK_OK
 CKARTA_TLS_EARLY_DATA_DISABLED_OK
 CKARTA_TLS_ROUND_TRIP_OK protocol=0x303 alpn=1
 CKARTA_TLS_ROUND_TRIP_OK protocol=0x304 alpn=0
@@ -99,8 +101,8 @@ CKARTA_JAVA_TASK_REJECTED request=805500 type=java.util.concurrent.RejectedExecu
 CKARTA_JAVA_EXECUTOR_RELEASED
 CKARTA_FATAL_JAVA_TASK_ERROR request=805504
 Exception in thread "pool-1-thread-1" java.lang.AssertionError: injected end-to-end task Error
-CKARTA_JAVA_STOP
 	at org.ckarta.bootstrap.CkartaRuntimeTestSupport.lambda$submitFatalErrorTask$2(CkartaRuntimeTestSupport.java:160)
+CKARTA_JAVA_STOP
 	at org.ckarta.bootstrap.CkartaRuntime.executeTask(CkartaRuntime.java:163)
 	at org.ckarta.bootstrap.CkartaRuntimeTestSupport.lambda$submitFatalErrorTask$3(CkartaRuntimeTestSupport.java:156)
 	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)

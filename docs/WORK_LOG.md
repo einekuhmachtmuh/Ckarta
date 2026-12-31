@@ -1123,3 +1123,12 @@ make: *** [Makefile:10: test] Error 1
 - Preserved `secure_advice.txt` as a historical review input, but removed its old issue-by-issue status snapshot from SECURITY_BASELINE; its baseline finding count is not a current vulnerability count. Git history retains the retired audit files and previous text.
 - Updated DOCUMENT_MAP, DOCUMENT_CONTROL and REFERENCE_SOURCES so canonical routing has one owner. No product source, test, build script or runtime contract was changed.
 - Verification is documentation-focused: re-read every changed file and the final diff; scan changed documents for local links and retired-file references; compare the final branch tree and commit contents. The exact-source/test baseline CI result above is retained as evidence, not reported as a test of these documentation edits.
+
+
+## 2026-12-31 — Correct final documentation readback and status distinctions
+
+- Final readback found remaining stale run-number references and pre-network-implementation wording in EVENT_BACKEND, plus THREAD_MODEL still described process-level network drain as pending. Removed dated Actions run numbers from current technical owners while retaining operation/result semantics, exact test scope and WORK_LOG provenance.
+- Clarified the two separate concepts in JNI_ABI: the socket-associated IOCP router handles AcceptEx/RECEIVE/SEND I/O; application request-level multi-worker completion ownership and Java native-winner notification remain incomplete.
+- Updated THREAD_MODEL to distinguish the tested component-level network shutdown coordinator (including registered TLS-owner drain) from production main() startup and Java/JNI/JVM-coordinated shutdown, which remain pending.
+- Corrected SECURITY_BASELINE heading numbering and DOCUMENT_MAP's verification/evidence section title. No product source, tests, build scripts or runtime behavior changed.
+- Re-read the modified paragraphs against EVENT_BACKEND, CONNECTION_OWNERSHIP, THREAD_MODEL, SECURITY_BASELINE, JNI_ABI and WORK_STATE to ensure the same component/production boundary is stated consistently.

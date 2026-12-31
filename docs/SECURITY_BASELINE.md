@@ -283,7 +283,7 @@ Ckarta 只有在以下證據完成後，才能對外宣稱達到相應安全基�
 CGI/FastCGI is optional and is not part of the core security boundary by default. If enabled, require executable/upstream allowlists, bounded child-process counts and stdin/stdout/stderr buffers, CPU/wall-clock limits, controlled environment and working directory, client-disconnect cancellation, and reliable child reaping. Never pass a request URI or query string to a shell interpreter. When the module is disabled, the core must not initialize its execution state. The module design and threat model belong to [`CGI_FASTCGI_RESEARCH.md`](CGI_FASTCGI_RESEARCH.md).
 
 
-## Response splitting and future response-header APIs
+## 15. Response splitting and future response-header APIs
 
 The current response serializer emits only core-generated status/framing fields and has no arbitrary application-controlled response-header setter. The reviewed source does not establish a current response-splitting vulnerability. Treat every future response-header, reason-phrase or redirect-header API as a security boundary:
 

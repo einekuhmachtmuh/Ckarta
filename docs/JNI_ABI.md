@@ -183,7 +183,7 @@ This software/JNI completion IOCP is not associated with a Winsock SOCKET and mu
 
 目前 completion record 已包含 request_id、owner_token、lifetime_token、cycle_id、terminal status；native queue 只保存 value-only record。這是 executable routing slice，不是 public plugin ABI。
 
-正式多 worker completion routing 仍必須定義 owner worker selection、shutdown drain、cancellation、duplicate/late completion 與 owner teardown 的完整 lifecycle contract；不得因目前單一 executable notification path 已存在，就把這些未完成事項視為已解決。
+Application request-level completion routing remains incomplete: before multiple request workers/Servlet requests are dispatched, define request-owner selection, request identity issue/reuse, duplicate/late completion arbitration, cancellation, terminal-winner notification, exactly-once owner teardown and coordinated drain. The socket-associated network router in `c/net` routes AcceptEx/RECEIVE/SEND I/O completions; it is not the application request-level completion-owner or Java native-winner notification path. Do not treat implementation of the socket completion router as completion of the request/Servlet lifecycle.
 
 ## 20. Container-internal native async capability
 

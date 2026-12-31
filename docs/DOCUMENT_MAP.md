@@ -85,7 +85,7 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/JNI_COST_MODEL.md` | JNI transition/objectification cost model and OpenJDK HotSpot implementation observations. |
 | `docs/OPENJDK_21U_SOURCE_AUDIT.md` | OpenJDK 21u tag-difference audit for JNI/HotSpot conclusions. |
 
-## 7. Verification plans and historical audits
+## 7. Verification plans and retained historical evidence
 
 | Document | Sole responsibility |
 |---|---|

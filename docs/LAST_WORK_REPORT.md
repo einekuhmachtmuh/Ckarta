@@ -30,3 +30,8 @@ See the commit diff and the updated DOCUMENT_MAP. Key affected owners: README; D
 - Re-read changed documents against the source/current state and cross-checked their references, indexes and local links.
 - Confirmed the retired files are no longer referenced by active indexes or current documents; historical references in append-only WORK_LOG are intentional provenance.
 - No product build/test was run because this change does not alter source, tests or build inputs. The last exact source/test baseline CI result is run #1335 above.
+
+
+## Final readback corrections
+
+A final cross-document readback corrected remaining stale run numbers and pre-implementation wording in EVENT_BACKEND/THREAD_MODEL, and explicitly distinguished socket I/O completion routing from application request-level completion routing in JNI_ABI. The component-level process network shutdown coordinator is implemented/tested (including registered TLS owners); production main() startup and Java/JNI/JVM-coordinated shutdown remain pending. SECURITY_BASELINE heading numbering and the DOCUMENT_MAP evidence section title were also corrected. These follow-ups remain documentation-only.

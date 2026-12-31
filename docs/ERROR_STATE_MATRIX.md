@@ -156,3 +156,12 @@ An executor-accepted task that throws RuntimeException is an APPLICATION complet
 If native completion publication itself fails while an Error is already being propagated, that publication failure is attached as suppressed where possible and the original Error remains the one rethrown to the executor. This preserves the primary failure identity without claiming that the native fatal notification was delivered.
 
 The native/JVM integration regression also exercises the real private JNI callback rather than a fake publisher or manually inserted queue record: an injected Java AssertionError publishes the fatal sentinel, native polling identifies the matching RUNNING request, requests shutdown, and the test joins and cleans up the JVM. It does not claim an HTTP response for that fatal request.
+
+
+## 14. IOCP accept notifier contention
+
+The network accept notifier is a bounded, nonblocking publication callback executed inside a runtime submission reservation. In the current consumer implementation, `-ERROR_BUSY` can mean either the consumer queue lock or the registry lock could not be acquired by a try-lock. The accept dispatcher treats this value as transient contention: it retains the accepted generation handle as its sole owner and posts no further AcceptEx for that listener until retry succeeds or shutdown cleanup retires the handle. This is bounded to one deferred handle per dispatcher.
+
+`ck_net_iocp_accept_dispatch_retry_publish()` returns zero when there is no pending handle or when the notifier accepts it; `-ERROR_BUSY` leaves the same handle pending (including when a retry/ACCEPT callback is still active); `-WSAESHUTDOWN` means the dispatcher is no longer accepting publication and the caller must follow stop, wait-idle and cleanup ordering. Other nontransient publication errors move the handle into the dispatcher's retryable cleanup owner and mark the dispatcher failed. The retry callback itself never waits for a consumer or registry lock while holding runtime admission.
+
+This is a component-level retry API, not an automatic scheduler. Production integration must arrange retry attempts when the consumer/registry contention clears. Queue capacity exhaustion (`-ERROR_NOT_ENOUGH_MEMORY`) is not reclassified as lock contention and continues through the existing rejection/cleanup path. The deterministic `iocp-connection-consumer` regression covers both consumer-lock and registry-lock contention, a repeated busy retry, successful one-time transfer, and shutdown retirement of an untransferred handle.

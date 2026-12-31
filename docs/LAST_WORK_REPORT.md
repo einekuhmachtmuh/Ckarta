@@ -1,37 +1,36 @@
-# Ckarta documentation consolidation — 2026-12-31
+# Ckarta transactional configuration loading — 2026-12-31
 
 ## Scope
 
-Documentation-only cleanup of `UCRT64-dev`. No native/Java source, tests, build scripts, product behavior or public ABI were changed.
+Implemented transactional loading for the existing C-owned startup configuration. A config file is now applied to a private staging copy and replaces the caller's current value only when the entire read/parse/handler/close sequence succeeds. No new public directive, TLS configuration, hot reload, runtime listener startup, network behavior, Java/JNI behavior or ABI was introduced.
 
-## Baseline and mandatory startup
+## Mandatory startup and baseline
 
-- Baseline HEAD: `d9ed8754289c563f944febb8c8c675727717fe88`.
-- Re-read root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/tree/PR/CI, latest handoff and the complete documentation tree by headings.
-- Exact source/test baseline Actions run #1335 / ID `52916411532` passed on the baseline HEAD: UCRT64/JDK 21 setup, environment verification, Debug Build/test, Release build, Clean and post-job cleanup. This run verifies the baseline source/test commit, not the subsequent documentation-only commit.
+- Completed root WORKING_RULES MANDATORY STARTUP in order: WORKING_RULES, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, live UCRT64-dev branch/tree/branches/PRs/CI, canonical owners, RFC/security/lifetime applicability, and bounded reference-gap review.
+- Baseline HEAD was 213d5f6462f6a5fcd3dfee7a8c4c963fe3be51bc; exact-head Windows UCRT64 Actions run [#1339 / ID 52920035369](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52920035369) passed.
+- New source/test commit: bd8f528392634b42c99d2ed4890d3fc98a16d08e.
+- Exact-head Windows UCRT64 Actions run [#1340 / ID 52920978296](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52920978296) was IN PROGRESS when this report was prepared. The new source/test slice is not yet reported as verified.
 
-## Changes
+## Implementation
 
-- Shortened and reconciled README, ARCHITECTURE, HOT_PATH_REVIEW and WORKING_TREE around the actual boundary: JNI/software-completion executable smoke versus standalone tested Winsock/IOCP/HTTP/TLS components that are not started by production `main()`.
-- Replaced the 40-section WORK_STATE chronology with a current snapshot of product/build state, component boundaries, verified source/test baseline and pending gates. Historical detail remains in append-only WORK_LOG.
-- Simplified CONCURRENCY_MODEL into a high-level map that routes lock/thread details to THREAD_MODEL, CONNECTION_OWNERSHIP and EVENT_BACKEND. Removed dated CI run details from specialist contracts while preserving technical invariants and test scope.
-- Updated BUILD_SYSTEM, HTTP_FRAMING_POLICY, HTTP_RESPONSE_STATE, SECURITY_BASELINE and JNI_ABI to remove stale/duplicated status statements and retain current limitations. Updated REFERENCE_SOURCES, DOCUMENT_CONTROL and DOCUMENT_MAP so document ownership and external-source evidence have a single routing authority.
-- Retired `docs/COMPLETION_NOTIFICATION_RESEARCH.md`; its software queue contract already belongs to THREAD_MODEL and network IOCP contract to EVENT_BACKEND.
-- Retired `docs/CONSISTENCY_AUDIT_2026-09-10.md`, `docs/CONSISTENCY_AUDIT_2026-09-10_FOLLOWUP.md` and `docs/WIN32_SOURCE_AUDIT_2026-09-10.md`. Their old Linux/main-era source paths and implementation status are no longer current; valid platform principles are in PROJECT_CONTRACTS/REFERENCE_SOURCES and commit history retains the original audits.
-- Kept `secure_advice.txt` as a historical source review. SECURITY_BASELINE now warns that its old 32-finding count is not a current vulnerability count; current disposition is determined from the present source/tests and canonical owners.
-- Appended this session to WORK_LOG and updated DOCUMENT_MAP/WORK_STATE.
+- c/config/ck_config.c: clone the existing core-owned config fields into a staging object; direct every registered handler to the staging object; check read and close errors; commit by replacing the caller's config only after full success; discard staging on any failure.
+- c/config/ck_config.h: document the rollback guarantee and prohibit directive-handler external side effects.
+- tests/config_load_test.c, tests/config/valid.conf, tests/config/late-invalid.conf: verify failed partial parse/unknown directive preserves the previous config, malformed syntax and open errors preserve it, successful load commits a changed value, and a later failed load does not damage a committed value.
+- scripts/build.sh: run the consolidated configuration transaction regression.
+- docs/STARTUP_CONFIGURATION_RESEARCH.md: record the actual staging/commit invariant and current limitations.
 
-## Files changed
+## Reference and contract review
 
-See the commit diff and the updated DOCUMENT_MAP. Key affected owners: README; DOCUMENT_MAP; REFERENCE_SOURCES; WORK_STATE; WORK_LOG; LAST_WORK_REPORT; WORKING_TREE; ARCHITECTURE; HOT_PATH_REVIEW; CONCURRENCY_MODEL; CANCELLATION_MODEL; CONNECTION_OWNERSHIP; EVENT_BACKEND; JNI_ABI; HTTP_FRAMING_POLICY; HTTP_RESPONSE_STATE; BUILD_SYSTEM; SECURITY_BASELINE; DOCUMENT_CONTROL.
+Pinned Nginx 1.30.4 ngx_conf_parse() cleans up token/handler errors; ngx_init_cycle() constructs a separate cycle pool and module configuration, destroying the new pools on parse/init failure while leaving the old cycle un-replaced. Pinned Tomcat 11.0.25 Catalina.load() follows a server-lifecycle path, parses server.xml before calling Server.init(), and explicitly does not retry after load failure. Ckarta adopts only the prepare-then-commit invariant; no upstream implementation was copied.
 
-## Verification
+RFC 9112 parser/framing, network I/O, socket ownership, and Java/JNI/JVM paths were not changed. The new staging allocation is freed on all error paths; the previous configuration is freed only after a successful commit. This is synchronous startup-time transaction behavior, not thread-safe publication or hot reload.
 
-- Re-read changed documents against the source/current state and cross-checked their references, indexes and local links.
-- Confirmed the retired files are no longer referenced by active indexes or current documents; historical references in append-only WORK_LOG are intentional provenance.
-- No product build/test was run because this change does not alter source, tests or build inputs. The last exact source/test baseline CI result is run #1335 above.
+## Verification and limitations
 
+The new test suite is wired into the Windows UCRT64 debug build. Its exact-head Actions result remained pending when this report was written; do not infer success from the prior baseline run. No local MSYS2/UCRT64 build or test was executed in this environment. The user's previous local test result predates this commit and does not verify this change.
 
-## Final readback corrections
+The GitHub branch/tree and conditional ref update were checked. This environment has no access to the user's local Git checkout, so local uncommitted changes or git status cannot be reported.
 
-A final cross-document readback corrected remaining stale run numbers and pre-implementation wording in EVENT_BACKEND/THREAD_MODEL, and explicitly distinguished socket I/O completion routing from application request-level completion routing in JNI_ABI. The component-level process network shutdown coordinator is implemented/tested (including registered TLS owners); production main() startup and Java/JNI/JVM-coordinated shutdown remain pending. SECURITY_BASELINE heading numbering and the DOCUMENT_MAP evidence section title were also corrected. These follow-ups remain documentation-only.
+## Documentation
+
+Updated STARTUP_CONFIGURATION_RESEARCH, BUILD_SYSTEM, WORK_STATE, WORK_LOG and this handoff. DOCUMENT_MAP was not changed because existing canonical ownership and routing remain correct.

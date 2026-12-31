@@ -1216,3 +1216,15 @@ Verification:
 
 Limits retained:
 - No CRL/OCSP, explicit verification-depth configuration, certificate-to-application-principal mapping, client reference-identity verification, SNI selection/co-binding, HTTP Host/authority binding or production listener/request-dispatch integration. A successful component handshake is not an application authorization identity.
+
+
+### 2026-12-31 — Opt-in TLS client-certificate CRL checking
+
+- Baseline branch/head: `UCRT64-dev` at `cb63efcedfdb9b4604dace64a1442c48a8e55b4d`.
+- Implementation commit: `91c6caddd5090ae427cf67390b13ebb8b54f4c2e`; CRL fixture correction: `b5caaa627eac0ff72b36dee2afa06b469da4050f`.
+- Added optional `tls_client_crl` PEM configuration, accepted only with `tls_client_auth "required"`. The TLS engine loads the CRL into the `SSL_CTX`-owned `X509_STORE` and enables leaf plus full-chain CRL checking. Unconfigured behavior is unchanged; configured verification fails on revoked peers, expired CRLs or absent applicable CRLs. CRLs are loaded at context initialization and are not automatically refreshed.
+- Extended transactional configuration clone/destroy/rollback, main startup handoff and `-T` reporting; the server private-key path remains redacted.
+- Added test-only client CA/identity/CRL fixtures and tests for valid, revoked, expired, foreign-issuer, malformed and missing CRLs; added a CRL-without-required-auth negative configuration and a main-level CRL smoke.
+- First exact-head UCRT64 run #1354 / ID 52946156761 failed at the `main -T` smoke because the original test CRL fixture had a malformed PEM footer (`PEM routines::bad end line`). Replaced the complete test-only CRL PKI fixture set; local OpenSSL 3.5.5 CLI and TLS socket probes then confirmed the expected pass/fail outcomes.
+- Final exact-head Windows UCRT64/OpenSSL 4.1.1/JDK 21 run #1355 / ID 52946832519 passed environment verification, Debug build/test, Release build, clean and post-job cleanup. Its log contains `CKARTA_TLS_CLIENT_CRL_CONFIG_OK`, `CKARTA_TLS_CLIENT_CERT_CRL_CHECK_OK`, config fail-closed/transaction markers, TLS configuration marker, and Debug/Release `CKARTA_BUILD_OK`.
+- No local MSYS2 UCRT64 execution, sanitizer run, fuzz campaign, or production listener integration is claimed. CRL rotation/reload, OCSP, identity mapping and production TLS integration remain open gates.

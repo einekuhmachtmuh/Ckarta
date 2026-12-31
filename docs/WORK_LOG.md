@@ -1396,3 +1396,11 @@ Limits retained:
 - Documentation ownership: updated THREAD_MODEL.md, CONCURRENCY_MODEL.md, EVENT_BACKEND.md, ERROR_STATE_MATRIX.md, BUILD_SYSTEM.md, REFERENCE_SOURCES.md, WORK_STATE.md; appended this log and replaced LAST_WORK_REPORT.md. DOCUMENT_MAP.md remains unchanged because canonical ownership and task routing did not move. CANCELLATION_MODEL.md remains unchanged because the slice changes notification backpressure/ownership, not I/O cancellation semantics.
 - Final source/test HEAD: 17d8ac1c52bea031c5e2de8f00b3dcec931009cb. Source/test HEAD 17d8ac1c52bea031c5e2de8f00b3dcec931009cb exact-head workflow #1402 / ID 53014949394: completed / failure (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53014949394).
 - No local MSYS2 UCRT64 checkout/toolchain was available; no local product build/test, sanitizer, fuzz, TSan, Servlet TCK or benchmark is claimed. A successful component test does not establish production main() integration.
+
+
+## 2027-01-01 — Correct the registry-contention regression schedule
+
+- The first registry-lock regression held `registry.lock` before the accepted connection was published. That prevented `ck_net_connection_registry_publish()` from completing, so the consumer's later `try_acquire_admitted()` was never reached; the old test timed out in `ck_net_consumer_wait_pending_publish()` (CI #1402 and the docs-only replay #1403 used that same pre-fix source/test parent).
+- Corrected the schedule with a `CKARTA_TEST_BUILD`-only pair of Win32 event hooks in `ck_net_connection_registry_t`. The hook is placed after the registry entry is published and immediately before `TryEnterCriticalSection(&registry->lock)` in `ck_net_connection_registry_try_acquire_admitted()`. The test waits for this exact phase, starts a helper that acquires the registry lock, then releases the hook so the intended try-lock must fail. Product builds do not compile the fields or hook.
+- Updated the consumer test to clear the hook pointers and close both event handles after the schedule. Re-read the final patch; no registry lock is held across the earlier registry publish anymore.
+- Corrective source/test commit: `00975a5bd66ef28b1ac71e27784bbaa1aa08199c`. Exact-head UCRT64 workflow #1404 / ID 53015825761 was still running when this correction note was written; no success is claimed here.

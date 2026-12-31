@@ -59,3 +59,5 @@ The Linux/POSIX socket/readiness transport and Linux-only JNI benchmark harness 
 ## 6. Next-work rule
 
 Choose the next implementation slice only after checking the relevant canonical owners, current callers/tests, Windows API contracts and applicable upstream reference gaps. Do not infer production integration from component-test success. Keep the current status here; put dated implementation/verification history in `docs/WORK_LOG.md`.
+
+- Corrective source/test HEAD: `00975a5bd66ef28b1ac71e27784bbaa1aa08199c`. The #1402/#1403 failures were caused by the regression holding registry.lock before registry_publish(), not by the product try-lock path. The test now gates immediately before the admitted try-lock after publish; the gate is compiled only under CKARTA_TEST_BUILD. Exact-head UCRT64 workflow #1404 / ID 53015825761 was in progress at the last status read; no pass is yet claimed.

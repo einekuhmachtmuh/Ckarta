@@ -70,6 +70,21 @@ static int apply_tls_client_ca(void *data, size_t argc,
 	return ck_config_set_tls_client_ca(data, argv[0], error, error_size);
 }
 
+static int apply_tls_client_crl(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	(void)line;
+	if (argc != 1)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size, "tls_client_crl requires one value");
+		}
+		return -1;
+	}
+	return ck_config_set_tls_client_crl(data, argv[0], error, error_size);
+}
+
 static int apply_tls_client_auth(void *data, size_t argc,
 		const char *const *argv, size_t line, char *error, size_t error_size)
 {
@@ -90,13 +105,14 @@ static const ck_config_directive_t directives[] = {
 	{ "tls_certificate_chain", apply_tls_certificate_chain },
 	{ "tls_private_key", apply_tls_private_key },
 	{ "tls_client_ca", apply_tls_client_ca },
+	{ "tls_client_crl", apply_tls_client_crl },
 	{ "tls_client_auth", apply_tls_client_auth }
 };
 
 static void assert_config(const ck_config_t *config, const char *class_path,
 		int configured, const char *certificate_chain, const char *private_key,
-		const char *client_ca, int client_auth_configured,
-		int client_auth_required)
+		const char *client_ca, const char *client_crl,
+		int client_auth_configured, int client_auth_required)
 {
 	assert(config->class_path != NULL);
 	assert(strcmp(config->class_path, class_path) == 0);
@@ -105,10 +121,12 @@ static void assert_config(const ck_config_t *config, const char *class_path,
 			(certificate_chain != NULL));
 	assert((config->tls_private_key_path != NULL) == (private_key != NULL));
 	assert((config->tls_client_ca_path != NULL) == (client_ca != NULL));
+	assert((config->tls_client_crl_path != NULL) == (client_crl != NULL));
 	assert(config->tls_certificate_chain_configured ==
 			(certificate_chain != NULL));
 	assert(config->tls_private_key_configured == (private_key != NULL));
 	assert(config->tls_client_ca_configured == (client_ca != NULL));
+	assert(config->tls_client_crl_configured == (client_crl != NULL));
 	assert(config->tls_client_auth_configured == client_auth_configured);
 	assert(config->tls_client_auth_required == client_auth_required);
 	if (certificate_chain != NULL)
@@ -123,6 +141,10 @@ static void assert_config(const ck_config_t *config, const char *class_path,
 	if (client_ca != NULL)
 	{
 		assert(strcmp(config->tls_client_ca_path, client_ca) == 0);
+	}
+	if (client_crl != NULL)
+	{
+		assert(strcmp(config->tls_client_crl_path, client_crl) == 0);
 	}
 }
 
@@ -145,36 +167,39 @@ int main(void)
 	memset(&config, 0, sizeof(config));
 	memset(error, 0, sizeof(error));
 	assert(ck_config_init(&config) == 0);
-	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, 0, 0);
+	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
 
 	memset(&incomplete_config, 0, sizeof(incomplete_config));
 	assert(ck_config_init(&incomplete_config) == 0);
 	expect_load_failure(&incomplete_config, "tests/config/missing-tls.conf",
 			error, sizeof(error));
-	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, 0, 0);
+	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
 	expect_load_failure(&incomplete_config, "tests/config/partial-tls.conf",
 			error, sizeof(error));
-	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, 0, 0);
+	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
 	expect_load_failure(&incomplete_config,
 			"tests/config/client-auth-missing-ca.conf", error, sizeof(error));
-	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, 0, 0);
+	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
 	expect_load_failure(&incomplete_config,
 			"tests/config/client-ca-without-auth.conf", error, sizeof(error));
-	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, 0, 0);
+	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
+	expect_load_failure(&incomplete_config,
+			"tests/config/client-crl-without-auth.conf", error, sizeof(error));
+	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
 	ck_config_destroy(&incomplete_config);
 
 	/* A valid first directive must not leak through a later unknown one. */
 	expect_load_failure(&config, "tests/config/late-invalid.conf",
 			error, sizeof(error));
-	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, 0, 0);
+	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
 
 	/* Syntax and file-open failures must preserve the same configuration. */
 	expect_load_failure(&config, "tests/config/invalid.conf",
 			error, sizeof(error));
-	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, 0, 0);
+	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
 	expect_load_failure(&config, "tests/config/missing.conf",
 			error, sizeof(error));
-	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, 0, 0);
+	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0);
 
 	/* A fully valid file commits its new value and configured flag. */
 	assert(ck_config_load_file(&config, "tests/config/valid.conf", directives,
@@ -183,7 +208,8 @@ int main(void)
 	assert_config(&config, "configured/classes", 1,
 			"tests/tls/fixtures/server-cert.pem",
 			"tests/tls/fixtures/server-key.pem",
-			"tests/tls/fixtures/client-ca.pem", 1, 1);
+			"tests/tls/fixtures/client-crl-ca.pem",
+			"tests/tls/fixtures/client-crl.pem", 1, 1);
 
 	/* A failed subsequent load cannot damage an already committed snapshot. */
 	expect_load_failure(&config, "tests/config/late-invalid.conf",
@@ -191,7 +217,8 @@ int main(void)
 	assert_config(&config, "configured/classes", 1,
 			"tests/tls/fixtures/server-cert.pem",
 			"tests/tls/fixtures/server-key.pem",
-			"tests/tls/fixtures/client-ca.pem", 1, 1);
+			"tests/tls/fixtures/client-crl-ca.pem",
+			"tests/tls/fixtures/client-crl.pem", 1, 1);
 
 	ck_config_destroy(&config);
 	printf("CKARTA_CONFIG_LOAD_TRANSACTION_OK\n");

@@ -88,7 +88,18 @@ static int ck_config_clone(ck_config_t *destination,
 			goto failed;
 		}
 	}
+	if (source->tls_client_crl_path != NULL)
+	{
+		destination->tls_client_crl_path = ck_config_copy_string(
+				source->tls_client_crl_path,
+				strlen(source->tls_client_crl_path));
+		if (destination->tls_client_crl_path == NULL)
+		{
+			goto failed;
+		}
+	}
 	destination->tls_client_ca_configured = source->tls_client_ca_configured;
+	destination->tls_client_crl_configured = source->tls_client_crl_configured;
 	destination->tls_client_auth_required = source->tls_client_auth_required;
 	destination->tls_client_auth_configured = source->tls_client_auth_configured;
 	destination->tls_certificate_chain_configured =
@@ -219,6 +230,18 @@ int ck_config_set_tls_client_ca(ck_config_t *config,
 			"tls_client_ca", error, error_size);
 }
 
+int ck_config_set_tls_client_crl(ck_config_t *config,
+		const char *value, char *error, size_t error_size)
+{
+	if (config == NULL)
+	{
+		return -1;
+	}
+	return ck_config_set_unique_path(&config->tls_client_crl_path,
+			&config->tls_client_crl_configured, value,
+			"tls_client_crl", error, error_size);
+}
+
 int ck_config_set_tls_client_auth(ck_config_t *config,
 		const char *value, char *error, size_t error_size)
 {
@@ -282,6 +305,18 @@ static int ck_config_validate_tls_paths(const ck_config_t *config,
 		}
 		return -1;
 	}
+	if ((config->tls_client_crl_configured &&
+			config->tls_client_crl_path == NULL) ||
+			(!config->tls_client_crl_configured &&
+			config->tls_client_crl_path != NULL))
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"inconsistent tls_client_crl configuration");
+		}
+		return -1;
+	}
 	if (!config->tls_client_auth_required &&
 			(config->tls_client_ca_configured ||
 			config->tls_client_ca_path != NULL))
@@ -290,6 +325,17 @@ static int ck_config_validate_tls_paths(const ck_config_t *config,
 		{
 			(void)snprintf(error, error_size,
 					"tls_client_ca requires tls_client_auth required");
+		}
+		return -1;
+	}
+	if (!config->tls_client_auth_required &&
+			(config->tls_client_crl_configured ||
+			config->tls_client_crl_path != NULL))
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_client_crl requires tls_client_auth required");
 		}
 		return -1;
 	}
@@ -416,6 +462,8 @@ int ck_config_init(ck_config_t *config)
 	config->tls_private_key_configured = 0;
 	config->tls_client_ca_path = NULL;
 	config->tls_client_ca_configured = 0;
+	config->tls_client_crl_path = NULL;
+	config->tls_client_crl_configured = 0;
 	config->tls_client_auth_required = 0;
 	config->tls_client_auth_configured = 0;
 	config->class_path = ck_config_copy_string(
@@ -667,6 +715,10 @@ int ck_config_dump(const ck_config_t *config)
 	{
 		printf("tls_client_ca \"%s\";\n", config->tls_client_ca_path);
 	}
+	if (config->tls_client_crl_path != NULL)
+	{
+		printf("tls_client_crl \"%s\";\n", config->tls_client_crl_path);
+	}
 	return 0;
 }
 
@@ -681,6 +733,7 @@ void ck_config_destroy(ck_config_t *config)
 	free(config->tls_certificate_chain_path);
 	free(config->tls_private_key_path);
 	free(config->tls_client_ca_path);
+	free(config->tls_client_crl_path);
 	config->class_path = NULL;
 	config->class_path_configured = 0;
 	config->tls_certificate_chain_path = NULL;
@@ -689,6 +742,8 @@ void ck_config_destroy(ck_config_t *config)
 	config->tls_private_key_configured = 0;
 	config->tls_client_ca_path = NULL;
 	config->tls_client_ca_configured = 0;
+	config->tls_client_crl_path = NULL;
+	config->tls_client_crl_configured = 0;
 	config->tls_client_auth_required = 0;
 	config->tls_client_auth_configured = 0;
 }

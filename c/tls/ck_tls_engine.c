@@ -155,6 +155,42 @@ static int ck_tls_validate_server_certificate_time(ck_tls_server_t *server,
 	return 1;
 }
 
+static int ck_tls_load_client_crl(ck_tls_server_t *server, SSL_CTX *context,
+		const char *client_crl_path)
+{
+	X509_STORE *store;
+	X509_LOOKUP *lookup;
+	int loaded_count;
+
+	store = SSL_CTX_get_cert_store(context);
+	if (store == NULL)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"SSL_CTX_get_cert_store returned no verification store");
+		return 0;
+	}
+	lookup = X509_STORE_add_lookup(store, X509_LOOKUP_file());
+	if (lookup == NULL)
+	{
+		ck_tls_format_context_error(server, "X509_STORE_add_lookup");
+		return 0;
+	}
+	loaded_count = X509_LOOKUP_load_file(lookup, client_crl_path,
+			X509_FILETYPE_PEM);
+	if (loaded_count <= 0)
+	{
+		ck_tls_format_context_error(server, "X509_LOOKUP_load_file");
+		return 0;
+	}
+	if (X509_STORE_set_flags(store,
+			X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL) != 1)
+	{
+		ck_tls_format_context_error(server, "X509_STORE_set_flags(CRL_CHECK)");
+		return 0;
+	}
+	return 1;
+}
+
 static void ck_tls_release_session_reservation(ck_tls_server_t *server)
 {
 	EnterCriticalSection(&server->lock);
@@ -173,6 +209,7 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	const char *certificate_chain_path;
 	const char *private_key_path;
 	const char *client_ca_path;
+	const char *client_crl_path;
 	size_t bio_buffer_size;
 	int require_client_certificate;
 	unsigned long required_options;
@@ -185,6 +222,7 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	certificate_chain_path = options->certificate_chain_path;
 	private_key_path = options->private_key_path;
 	client_ca_path = options->client_ca_path;
+	client_crl_path = options->client_crl_path;
 	bio_buffer_size = options->bio_buffer_size;
 	require_client_certificate = options->require_client_certificate;
 	if (certificate_chain_path == NULL || private_key_path == NULL ||
@@ -193,8 +231,10 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 			(require_client_certificate != 0 && require_client_certificate != 1) ||
 			(require_client_certificate &&
 				(client_ca_path == NULL || client_ca_path[0] == '\0')) ||
-			(!require_client_certificate && client_ca_path != NULL &&
-				client_ca_path[0] != '\0'))
+			(client_crl_path != NULL && client_crl_path[0] == '\0') ||
+			(!require_client_certificate &&
+				((client_ca_path != NULL && client_ca_path[0] != '\0') ||
+				(client_crl_path != NULL && client_crl_path[0] != '\0'))))
 	{
 		(void)snprintf(server->error, sizeof(server->error),
 				"invalid TLS server options or client-certificate policy");
@@ -252,6 +292,11 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 		{
 			ck_tls_format_context_error(server,
 					"SSL_CTX_load_verify_locations");
+			goto failed;
+		}
+		if (client_crl_path != NULL &&
+				!ck_tls_load_client_crl(server, context, client_crl_path))
+		{
 			goto failed;
 		}
 		client_ca_names = SSL_load_client_CA_file(client_ca_path);

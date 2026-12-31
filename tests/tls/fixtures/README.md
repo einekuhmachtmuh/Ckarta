@@ -14,3 +14,11 @@ non-interactive server initializer rejects encrypted private keys.
 `expired-cert.pem` and `not-yet-valid-cert.pem` use the same test key and
 verify that the initializer rejects a leaf certificate outside its validity
 period.
+
+The `client-crl-*` fixtures use a separate test-only CA. The valid client
+certificate is absent from `client-crl.pem`; the revoked client certificate
+is listed in it. `expired-client-crl.pem` has an expired validity interval,
+while `foreign-client-crl.pem` is a valid CRL issued by an unrelated CA.
+`invalid-client-crl.pem` is deliberately malformed. The CRL issuer key is not
+stored in the repository. All included client keys and certificates are test
+fixtures only and MUST NOT be deployed or reused as production identities.

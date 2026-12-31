@@ -42,6 +42,7 @@ typedef struct ck_tls_server_options
 	const char *certificate_chain_path;
 	const char *private_key_path;
 	const char *client_ca_path;
+	const char *client_crl_path;
 	size_t bio_buffer_size;
 	int require_client_certificate;
 } ck_tls_server_options_t;
@@ -94,8 +95,11 @@ typedef struct ck_tls_session_info
  * client that omits ALPN is accepted as HTTP/1.1; an ALPN list with no
  * http/1.1 overlap is rejected. When require_client_certificate is nonzero,
  * client certificates must chain to client_ca_path and are mandatory. The CA
- * file is a PEM bundle; revocation and application-principal mapping are not
- * provided by this engine API.
+ * file is a PEM bundle. An optional client_crl_path is accepted only with
+ * required client authentication; it names a PEM CRL bundle and enables
+ * fail-closed CRL checking for the verified chain. CRLs are loaded into the
+ * context at initialization and are not refreshed. OCSP and application-
+ * principal mapping are not provided by this engine API.
  */
 int ck_tls_server_init_with_options(ck_tls_server_t *server,
 		const ck_tls_server_options_t *options);

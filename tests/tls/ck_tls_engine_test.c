@@ -2,6 +2,7 @@
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/x509_vfy.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +19,16 @@
 #define TEST_CLIENT_PRIVATE_KEY "tests/tls/fixtures/client-key.pem"
 #define TEST_UNTRUSTED_CLIENT_CERTIFICATE "tests/tls/fixtures/untrusted-client-cert.pem"
 #define TEST_UNTRUSTED_CLIENT_PRIVATE_KEY "tests/tls/fixtures/untrusted-client-key.pem"
+#define TEST_CLIENT_CRL_CA "tests/tls/fixtures/client-crl-ca.pem"
+#define TEST_CLIENT_CRL "tests/tls/fixtures/client-crl.pem"
+#define TEST_CLIENT_CRL_VALID_CERT "tests/tls/fixtures/client-crl-valid-cert.pem"
+#define TEST_CLIENT_CRL_VALID_KEY "tests/tls/fixtures/client-crl-valid-key.pem"
+#define TEST_CLIENT_CRL_REVOKED_CERT "tests/tls/fixtures/client-crl-revoked-cert.pem"
+#define TEST_CLIENT_CRL_REVOKED_KEY "tests/tls/fixtures/client-crl-revoked-key.pem"
+#define TEST_EXPIRED_CLIENT_CRL "tests/tls/fixtures/expired-client-crl.pem"
+#define TEST_FOREIGN_CLIENT_CRL "tests/tls/fixtures/foreign-client-crl.pem"
+#define TEST_INVALID_CLIENT_CRL "tests/tls/fixtures/invalid-client-crl.pem"
+#define TEST_MISSING_CLIENT_CRL "tests/tls/fixtures/missing-client-crl.pem"
 #define TEST_TRANSFER_SIZE (16U * 1024U)
 
 typedef struct test_peer
@@ -344,6 +355,11 @@ static void test_tls_client_certificate_policy(void)
 	options.client_ca_path = TEST_CLIENT_CA;
 	assert(ck_tls_server_init_with_options(&server, &options) == CK_TLS_INVALID);
 
+	memset(&server, 0, sizeof(server));
+	options.client_ca_path = NULL;
+	options.client_crl_path = TEST_CLIENT_CRL;
+	assert(ck_tls_server_init_with_options(&server, &options) == CK_TLS_INVALID);
+
 	assert(test_required_client_certificate_handshake(NULL, NULL) == -1);
 	assert(test_required_client_certificate_handshake(
 			TEST_CLIENT_CERTIFICATE, TEST_CLIENT_PRIVATE_KEY) == 0);
@@ -351,6 +367,99 @@ static void test_tls_client_certificate_policy(void)
 			TEST_UNTRUSTED_CLIENT_CERTIFICATE,
 			TEST_UNTRUSTED_CLIENT_PRIVATE_KEY) == -1);
 	printf("CKARTA_TLS_CLIENT_CERT_AUTH_REQUIRED_OK\n");
+}
+
+static int test_client_certificate_crl_handshake(const char *certificate_path,
+		const char *private_key_path, const char *crl_path,
+		long expected_verify_result)
+{
+	ck_tls_server_t server;
+	ck_tls_server_options_t options;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	unsigned char alpn[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+	int handshake_result;
+	long verify_result;
+
+	memset(&server, 0, sizeof(server));
+	memset(&options, 0, sizeof(options));
+	memset(&tls_session, 0, sizeof(tls_session));
+	options.certificate_chain_path = TEST_CERTIFICATE;
+	options.private_key_path = TEST_PRIVATE_KEY;
+	options.client_ca_path = TEST_CLIENT_CRL_CA;
+	options.client_crl_path = crl_path;
+	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	options.require_client_certificate = 1;
+	assert(ck_tls_server_init_with_options(&server, &options) == CK_TLS_OK);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init_with_identity(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn), certificate_path, private_key_path);
+	handshake_result = test_complete_handshake(&peer, &tls_session);
+	verify_result = SSL_get_verify_result((SSL *)tls_session.native_ssl);
+	assert(verify_result == expected_verify_result);
+	if (expected_verify_result == X509_V_OK)
+	{
+		assert(handshake_result == 0);
+	}
+	else
+	{
+		assert(handshake_result == -1);
+	}
+
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	return handshake_result;
+}
+
+static void test_reject_client_crl_file(const char *crl_path)
+{
+	ck_tls_server_t server;
+	ck_tls_server_options_t options;
+	int result;
+
+	memset(&server, 0, sizeof(server));
+	memset(&options, 0, sizeof(options));
+	options.certificate_chain_path = TEST_CERTIFICATE;
+	options.private_key_path = TEST_PRIVATE_KEY;
+	options.client_ca_path = TEST_CLIENT_CRL_CA;
+	options.client_crl_path = crl_path;
+	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	options.require_client_certificate = 1;
+	result = ck_tls_server_init_with_options(&server, &options);
+	assert(result == CK_TLS_ERROR);
+	assert(server.initialized == 0 && server.native_context == NULL);
+	assert(strstr(ck_tls_server_error(&server), "X509_LOOKUP_load_file") != NULL);
+}
+
+static void test_tls_client_certificate_crl_policy(void)
+{
+	ck_tls_server_t server;
+	ck_tls_server_options_t options;
+
+	assert(test_client_certificate_crl_handshake(TEST_CLIENT_CRL_VALID_CERT,
+			TEST_CLIENT_CRL_VALID_KEY, TEST_CLIENT_CRL, X509_V_OK) == 0);
+	assert(test_client_certificate_crl_handshake(TEST_CLIENT_CRL_REVOKED_CERT,
+			TEST_CLIENT_CRL_REVOKED_KEY, TEST_CLIENT_CRL,
+			X509_V_ERR_CERT_REVOKED) == -1);
+	assert(test_client_certificate_crl_handshake(TEST_CLIENT_CRL_VALID_CERT,
+			TEST_CLIENT_CRL_VALID_KEY, TEST_EXPIRED_CLIENT_CRL,
+			X509_V_ERR_CRL_HAS_EXPIRED) == -1);
+	assert(test_client_certificate_crl_handshake(TEST_CLIENT_CRL_VALID_CERT,
+			TEST_CLIENT_CRL_VALID_KEY, TEST_FOREIGN_CLIENT_CRL,
+			X509_V_ERR_UNABLE_TO_GET_CRL) == -1);
+
+	test_reject_client_crl_file(TEST_INVALID_CLIENT_CRL);
+	test_reject_client_crl_file(TEST_MISSING_CLIENT_CRL);
+
+	memset(&server, 0, sizeof(server));
+	memset(&options, 0, sizeof(options));
+	options.certificate_chain_path = TEST_CERTIFICATE;
+	options.private_key_path = TEST_PRIVATE_KEY;
+	options.client_crl_path = TEST_CLIENT_CRL;
+	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	assert(ck_tls_server_init_with_options(&server, &options) == CK_TLS_INVALID);
+	printf("CKARTA_TLS_CLIENT_CERT_CRL_CHECK_OK\n");
 }
 
 static void test_tls_round_trip(int protocol_version, const char *expected_name,
@@ -664,6 +773,7 @@ int main(void)
 {
 	test_context_and_certificate_validation();
 	test_tls_client_certificate_policy();
+	test_tls_client_certificate_crl_policy();
 	test_tls_early_data_policy_disabled();
 	test_tls_round_trip(TLS1_2_VERSION, "localhost", 1);
 	test_tls_round_trip(TLS1_3_VERSION, "localhost", 0);

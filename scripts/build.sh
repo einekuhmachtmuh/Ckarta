@@ -356,6 +356,19 @@ if [[ "$MODE" == "debug" ]]; then
     fail "JVM started after TLS certificate/key validation failed"
   fi
   printf 'CKARTA_TLS_CONFIG_FAIL_CLOSED_OK\n'
+
+  TLS_CRL_CONFIG_WIN="$(cygpath -am "$ROOT/tests/config/valid.conf")"
+  TLS_CRL_OUTPUT="$MODE_DIR/tls-client-crl-config.log"
+  if ! MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$TLS_CRL_CONFIG_WIN" -T \
+      >"$TLS_CRL_OUTPUT" 2>&1; then
+    cat "$TLS_CRL_OUTPUT" >&2
+    fail "valid client CRL configuration failed in main -T"
+  fi
+  grep -Fq 'tls_client_crl "tests/tls/fixtures/client-crl.pem";' "$TLS_CRL_OUTPUT" ||
+    fail "main -T did not report the configured client CRL path"
+  grep -Fq 'tls_private_key "[redacted]";' "$TLS_CRL_OUTPUT" ||
+    fail "main -T did not redact the server private-key path"
+  printf 'CKARTA_TLS_CLIENT_CRL_CONFIG_OK\n'
   "$TEST_DIR/error.exe"
   "$TEST_DIR/request-lifecycle.exe"
   "$TEST_DIR/jni-completion-status.exe"

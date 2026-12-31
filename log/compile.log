@@ -119,3 +119,26 @@ CKARTA_DISPATCH handle=805499 owner=2 lifetime=22 result=805511 status=0
 CKARTA_SMOKE_OK
 CKARTA_BUILD_OK mode=debug target=x86_64-w64-mingw32 jdk=21
 CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke, standalone IPv4 IOCP loopback tests, and OpenSSL TLS session-engine regression; production listener/main/Servlet integration pending
+CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=libcrypto-4-x64.dll source=/ucrt64/bin/libcrypto-4-x64.dll
+CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=libssl-4-x64.dll source=/ucrt64/bin/libssl-4-x64.dll
+CKARTA_PE_AUDIT_ROOT=/e/coding/Ckarta/build/release/bin/ckarta.exe
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-environment-l1-1-0.dll
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-heap-l1-1-0.dll
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-locale-l1-1-0.dll
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-math-l1-1-0.dll
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-private-l1-1-0.dll
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-runtime-l1-1-0.dll
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-stdio-l1-1-0.dll
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-string-l1-1-0.dll
+CKARTA_PE_AUDIT_API_SET image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=api-ms-win-crt-utility-l1-1-0.dll
+CKARTA_PE_AUDIT_IMPORT image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=KERNEL32.dll resolved=/c/WINDOWS/System32/KERNEL32.dll
+CKARTA_PE_AUDIT_IMPORT image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=libcrypto-4-x64.dll resolved=/e/coding/Ckarta/build/release/bin/libcrypto-4-x64.dll
+CKARTA_PE_AUDIT_EXTERNAL_LEAF image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=libcrypto-4-x64.dll resolved=/e/coding/Ckarta/build/release/bin/libcrypto-4-x64.dll policy=app-local
+CKARTA_PE_AUDIT_IMPORT image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=libssl-4-x64.dll resolved=/e/coding/Ckarta/build/release/bin/libssl-4-x64.dll
+CKARTA_PE_AUDIT_EXTERNAL_LEAF image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=libssl-4-x64.dll resolved=/e/coding/Ckarta/build/release/bin/libssl-4-x64.dll policy=app-local
+CKARTA_PE_AUDIT_IMPORT image=/e/coding/Ckarta/build/release/bin/ckarta.exe dll=WS2_32.dll resolved=/c/WINDOWS/System32/WS2_32.dll
+CKARTA_PE_AUDIT_ROOT_OK=/e/coding/Ckarta/build/release/bin/ckarta.exe
+CKARTA_PE_MITIGATIONS_OK flags=00000160 required=HIGH_ENTROPY_VA,DYNAMIC_BASE,NX_COMPAT
+CKARTA_PE_IMPORT_CLOSURE_OK roots=1
+CKARTA_BUILD_OK mode=release target=x86_64-w64-mingw32 jdk=21
+CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke, standalone IPv4 IOCP loopback tests, and OpenSSL TLS session-engine regression; production listener/main/Servlet integration pending

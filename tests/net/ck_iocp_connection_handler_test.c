@@ -140,6 +140,8 @@ int main(void)
 			ck_net_connection_handler_gate, &context) == 0);
 	assert(ck_net_connection_set_completion_handler(&connection,
 			ck_net_connection_handler_gate, &context) == -ERROR_ALREADY_EXISTS);
+	assert(ck_net_connection_clear_completion_handler(&connection,
+			ck_net_connection_handler_gate, &context) == -ERROR_BUSY);
 	assert(ck_net_connection_post_receive(&connection) >= 0);
 	assert(send(client_socket, "PINOK", 5, 0) == 5);
 	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);

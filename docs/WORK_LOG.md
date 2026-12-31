@@ -1066,3 +1066,5 @@ make: *** [Makefile:10: test] Error 1
 - Updated EVENT_BACKEND, CONNECTION_OWNERSHIP, THREAD_MODEL, CANCELLATION_MODEL, SECURITY_BASELINE, BUILD_SYSTEM, WORKING_TREE, REFERENCE_SOURCES, WORK_STATE and LAST_WORK_REPORT. DOCUMENT_MAP routing is unchanged.
 - Bounded upstream review: Nginx 1.30.4 pinned commit `017cf98dcce217946572a896f0992370475e189f` IOCP/event/AcceptEx modules; Tomcat 11.0.25 pinned commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009` NioEndpoint attachment dispatch and atomic socket close. These inform callback selection and lifetime review only; no code copied.
 - CI status at authoring time: PENDING exact-head Windows UCRT64 Actions. The starting HEAD's run #1323 is prior-baseline evidence only. No local MSYS2 build/test or sanitizer run is claimed.
+
+- Post-commit contract review tightened `clear_completion_handler()`: removal now also requires the SOCKET to be closed, not merely zero operations/results/callback pins. The callback-pin test explicitly verifies an idle but still-open connection cannot detach its handler; this matches the API comment and TLS adapter destruction order.

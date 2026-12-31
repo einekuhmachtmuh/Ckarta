@@ -4,7 +4,7 @@
 
 - Branch: `UCRT64-dev`.
 - Starting HEAD: `c1e7073ddf78d52164e25c4f39ccdf4981996828`.
-- Added `ck_net_connection_set_completion_handler()`, `clear_completion_handler()` and `dispatch_completion()`; callbacks are pinned under the connection lock and invoked after releasing it.
+- Added `ck_net_connection_set_completion_handler()`, `clear_completion_handler()` and `dispatch_completion()`; callbacks are pinned under the connection lock and invoked after releasing it. Handler removal is rejected until the SOCKET is closed, even if no I/O reference remains.
 - Connection destruction now rejects an installed handler or active callback pin. The router dispatches RECEIVE/SEND to the per-connection handler when installed, otherwise to the existing shared consumer.
 - The TLS ingress adapter installs its handler before posting its first WSARecv and removes it before session teardown.
 - Reworked `tests/net/ck_iocp_tls_transport_test.c` so AcceptEx is owned by the accept dispatcher and all subsequent TLS I/O is routed through the sealed shared router and two-worker pool. The test requires the consumer fallback not to receive that connection's completions.

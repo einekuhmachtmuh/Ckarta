@@ -183,12 +183,13 @@ int ck_net_connection_clear_completion_handler(
 	{
 		result = -ERROR_INVALID_DATA;
 	}
-	else if (InterlockedCompareExchange(
-				&connection->active_completion_dispatches, 0, 0) != 0
+	else if (connection->socket != INVALID_SOCKET || !connection->closing
 				|| InterlockedCompareExchange(
-						&connection->outstanding_operations, 0, 0) != 0
-				|| InterlockedCompareExchange(
-						&connection->active_results, 0, 0) != 0)
+						&connection->active_completion_dispatches, 0, 0) != 0
+					|| InterlockedCompareExchange(
+							&connection->outstanding_operations, 0, 0) != 0
+					|| InterlockedCompareExchange(
+							&connection->active_results, 0, 0) != 0)
 	{
 		result = -ERROR_BUSY;
 	}

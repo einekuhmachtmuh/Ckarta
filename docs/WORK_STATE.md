@@ -534,5 +534,5 @@ Baseline: live `UCRT64-dev` HEAD `5611a56a62b14a3026d231dca5f0242a0e8fb79d`, who
 ### 如何驗證
 
 - 基準 branch HEAD `5a66c122c0056a5a2eca125392af9cd8b122e92e` 的 exact-head Windows UCRT64 Actions run #1333 / ID `52915327906` 已成功；該 run 只驗證基準 commit，不能當作本 slice 的測試證據。
-- 本 slice 的 exact-head Windows UCRT64 Actions verification: PENDING at implementation commit time. No local MSYS2 UCRT64/Winsock execution, sanitizer or fuzz result is claimed.
+- 初次提交後的 diff read-back 發現 test marker 的 `printf` 換行 escape 多跳脫一層；已在 follow-up source commit 修正。初次提交的 Actions run 不作最終驗收；修正後 exact-head Windows UCRT64 Actions verification: PENDING. No local MSYS2 UCRT64/Winsock execution, sanitizer or fuzz result is claimed.
 - `log/compile.log` 已讀取作為既有 manual-build evidence；該檔案的舊 marker 不是本次 early-data regression 的測試結果。`log/debug.log` 不在 tracked tree 中。

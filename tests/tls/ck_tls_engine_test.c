@@ -186,7 +186,7 @@ static void test_tls_early_data_policy_disabled(void)
 
 	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
 	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
-	printf("CKARTA_TLS_EARLY_DATA_DISABLED_OK\\n");
+	printf("CKARTA_TLS_EARLY_DATA_DISABLED_OK\n");
 }
 
 static void test_reject_server_certificate_time(const char *certificate_path,

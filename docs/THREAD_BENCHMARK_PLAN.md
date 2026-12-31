@@ -2,7 +2,7 @@
 
 This document defines experiments; it does not select a winning topology in advance.
 
-## 0. Current repository disposition
+## Repository disposition
 
 The former `bench/jni/` harness was a Linux/POSIX-only primitive JNI microbenchmark. It depended on `pthread`, `include/linux`, Linux shared-library paths and `-ljvm`; it was not a UCRT64 implementation, was not part of `scripts/build.sh`, and did not model Ckarta request, IOCP, TLS or Servlet work. It and the empty placeholder benchmark directories have been retired rather than presented as supported project tooling.
 

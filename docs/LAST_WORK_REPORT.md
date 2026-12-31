@@ -41,10 +41,10 @@ The expected Debug marker is `CKARTA_TLS_EARLY_DATA_DISABLED_OK`. Product TLS so
 
 - Test: `tests/tls/ck_tls_engine_test.c`.
 - Documentation: `docs/SECURITY_BASELINE.md`, `docs/REFERENCE_SOURCES.md`, `docs/BUILD_SYSTEM.md`, `docs/THREAD_BENCHMARK_PLAN.md`, `docs/WORK_STATE.md`, `docs/WORK_LOG.md`, this report.
-- Removed: `bench/jni/BenchmarkTarget.java`, `bench/jni/Makefile`, `bench/jni/README.md`, `bench/jni/jni_thread_benchmark.c`, and the five empty benchmark-directory `.gitkeep` files.
+- Removed: `bench/jni/BenchmarkTarget.java`, `bench/jni/Makefile`, `bench/jni/README.md`, `bench/jni/jni_thread_benchmark.c`, and `bench/http/.gitkeep`, `bench/proxy/.gitkeep`, `bench/servlet/.gitkeep`, `bench/static/.gitkeep` and `bench/tls/.gitkeep`.
 
 ## Verification
 
 - Baseline exact-head Windows UCRT64 run #1333 passed before this slice.
-- New exact-head Windows UCRT64 run: **PENDING** at the time this implementation/report was prepared.
+- The initial implementation commit's workflow is not accepted as final verification because a subsequent diff read-back found an over-escaped test-marker newline. That source formatting has been corrected in a follow-up commit; its exact-head Windows UCRT64 run is **PENDING**.
 - No local MSYS2 UCRT64 build/test or Winsock run was performed in this editing environment. No sanitizer/fuzz result is claimed.

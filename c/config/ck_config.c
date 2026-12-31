@@ -127,7 +127,7 @@ int ck_config_set_class_path(ck_config_t *config, const char *value,
 	free(config->class_path);
 	config->class_path = path;
 	config->class_path_configured = 1;
-\treturn 0;
+	return 0;
 }
 
 static int ck_config_set_unique_path(char **path_slot, int *configured,

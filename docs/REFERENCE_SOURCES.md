@@ -125,6 +125,23 @@ https://github.com/apache/tomcat
 https://tomcat.apache.org/tomcat-11.0-doc/
 
 研究用途：Servlet implementation、lifecycle、request/response interaction 與 nonblocking Servlet behavior。Tomcat 不取代 Servlet specification 或 HTTP RFC。
+### HTTP request authority parsing trace
+
+Normative authority:
+- RFC 9112 §§3.2.2–3.3: https://www.rfc-editor.org/rfc/rfc9112.html#section-3.2.2
+- RFC 9110 §§4.2.1–4.2.4: https://www.rfc-editor.org/rfc/rfc9110.html#section-4.2.1
+
+Pinned Nginx 1.30.4 (`017cf98dcce217946572a896f0992370475e189f`):
+- `src/http/ngx_http_parse.c`, `ngx_http_parse_request_line()`: recognizes the URI scheme/authority during request-line parsing and records host/port spans for absolute-form.
+- `src/http/ngx_http_request.c`, `ngx_http_process_request_line()` and `ngx_http_process_host()`: validates the request-line host and the single Host field. When the request-line parser has already populated the server host from absolute-form, Host processing does not overwrite it.
+- Fixed source: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_parse.c and https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c
+
+Pinned Tomcat 11.0.25 (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`):
+- `java/org/apache/coyote/http11/Http11InputBuffer.java`, `parseRequestLine()`: retains request-line URI bytes for later request preparation.
+- `java/org/apache/coyote/http11/Http11Processor.java`, `prepareRequest()`: parses the Host field and, for an absolute URI, compares it with the request-line host (after handling userinfo); inconsistent values are rejected.
+- Fixed source: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11InputBuffer.java and https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java
+
+The implementations are comparison evidence, not normative authority. Ckarta follows RFC 9112 §3.2.2 for an origin server: the received Host field is still required and validated, but absolute-form authority comes from the request-target and a valid Host mismatch does not replace it or cause this parser to reject the request. Tomcat's comparison/rejection path is not copied. Ckarta also rejects userinfo in HTTP(S) target URIs as recommended by RFC 9110 §4.2.4. This parser slice extracts a raw borrowed authority span; it does not normalize it or bind it to TLS/SNI, virtual-host routing or production dispatch.
 
 ### OpenJDK 21u / HotSpot
 

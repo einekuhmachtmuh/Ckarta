@@ -30,6 +30,12 @@ typedef enum ck_http_body_mode
 	CK_HTTP_BODY_CHUNKED = 2
 } ck_http_body_mode_t;
 
+typedef enum ck_http_authority_source
+{
+	CK_HTTP_AUTHORITY_SOURCE_HOST_HEADER = 0,
+	CK_HTTP_AUTHORITY_SOURCE_REQUEST_TARGET = 1
+} ck_http_authority_source_t;
+
 typedef struct ck_http_span
 {
 	const char *data;
@@ -47,6 +53,9 @@ typedef struct ck_http_request
 	ck_http_span_t method;
 	ck_http_span_t target;
 	ck_http_span_t version;
+	/* Borrowed from parser storage; authority bytes are not normalized. */
+	ck_http_span_t effective_authority;
+	ck_http_authority_source_t authority_source;
 	ck_http_header_t headers[CK_HTTP_MAX_HEADERS];
 	size_t header_count;
 	ck_http_body_mode_t body_mode;

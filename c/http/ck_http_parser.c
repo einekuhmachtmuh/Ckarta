@@ -283,6 +283,36 @@ static int valid_host(ck_http_span_t s)
 		if(s.data[i]<'0'||s.data[i]>'9')return 0;
 	return 1;
 }
+
+static int valid_uri_userinfo(ck_http_span_t userinfo)
+{
+	for (size_t i = 0; i < userinfo.length; i++)
+	{
+		unsigned char c = (unsigned char)userinfo.data[i];
+		int unreserved = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+				|| (c >= '0' && c <= '9') || c == '-' || c == '.'
+				|| c == '_' || c == '~';
+		int subdelim = c == '!' || c == '$' || c == '&' || c == '\''
+				|| c == '(' || c == ')' || c == '*' || c == '+'
+				|| c == ',' || c == ';' || c == '=';
+		if (c == '%')
+		{
+			if (i + 2 >= userinfo.length
+					|| !is_hex_digit((unsigned char)userinfo.data[i + 1])
+					|| !is_hex_digit((unsigned char)userinfo.data[i + 2]))
+			{
+				return 0;
+			}
+			i += 2;
+		}
+		else if (!unreserved && !subdelim && c != ':')
+		{
+			return 0;
+		}
+	}
+	return 1;
+}
+
 static int span_equal_exact(ck_http_span_t span, const char *literal)
 {
 	size_t length = strlen(literal);
@@ -350,6 +380,106 @@ static int valid_absolute_uri_scheme(ck_http_span_t target)
 	return position < target.length;
 }
 
+
+static int parse_absolute_target_authority(ck_http_span_t target,
+	ck_http_span_t *authority)
+{
+	size_t scheme_end = 0;
+	size_t authority_start;
+	size_t authority_end;
+	size_t userinfo_at;
+	ck_http_span_t scheme;
+	int http_scheme;
+	int https_scheme;
+
+	while (scheme_end < target.length && target.data[scheme_end] != ':')
+	{
+		scheme_end++;
+	}
+	if (scheme_end == target.length) return 0;
+
+	scheme.data = target.data;
+	scheme.length = scheme_end;
+	http_scheme = span_equal_ci(scheme, "http");
+	https_scheme = span_equal_ci(scheme, "https");
+	authority_start = scheme_end + 1U;
+
+	if (target.length - authority_start < 2U
+			|| target.data[authority_start] != '/'
+			|| target.data[authority_start + 1U] != '/')
+	{
+		if (http_scheme || https_scheme) return 0;
+		authority->data = NULL;
+		authority->length = 0;
+		return 1;
+	}
+
+	authority_start += 2U;
+	authority_end = authority_start;
+	while (authority_end < target.length && target.data[authority_end] != '/'
+			&& target.data[authority_end] != '?' && target.data[authority_end] != '#')
+	{
+		authority_end++;
+	}
+
+	userinfo_at = target.length;
+	for (size_t i = authority_start; i < authority_end; i++)
+	{
+		if (target.data[i] == '@')
+		{
+			if (userinfo_at != target.length) return 0;
+			userinfo_at = i;
+		}
+	}
+	if (userinfo_at != target.length)
+	{
+		ck_http_span_t userinfo;
+
+		if (http_scheme || https_scheme) return 0;
+		userinfo.data = target.data + authority_start;
+		userinfo.length = userinfo_at - authority_start;
+		if (!valid_uri_userinfo(userinfo)) return 0;
+	}
+
+	{
+		ck_http_span_t host_port;
+		size_t host_port_start = userinfo_at == target.length
+				? authority_start : userinfo_at + 1U;
+
+		host_port.data = target.data + host_port_start;
+		host_port.length = authority_end - host_port_start;
+		if (!valid_host(host_port)) return 0;
+		if ((http_scheme || https_scheme) && host_port.length == 0) return 0;
+	}
+
+	/* Preserve the URI authority bytes, including non-http(s) userinfo. */
+	authority->data = target.data + authority_start;
+	authority->length = authority_end - authority_start;
+	return 1;
+}
+
+static int parse_effective_authority(const ck_http_request_t *request,
+	ck_http_span_t host_header, ck_http_span_t *authority,
+	ck_http_authority_source_t *source)
+{
+	if (span_equal_exact(request->target, "*")
+			|| (request->target.length && request->target.data[0] == '/'))
+	{
+		*authority = host_header;
+		*source = CK_HTTP_AUTHORITY_SOURCE_HOST_HEADER;
+		return 1;
+	}
+	if (span_equal_exact(request->method, "CONNECT"))
+	{
+		*authority = request->target;
+		*source = CK_HTTP_AUTHORITY_SOURCE_REQUEST_TARGET;
+		return 1;
+	}
+	if (!parse_absolute_target_authority(request->target, authority)) return 0;
+	*source = CK_HTTP_AUTHORITY_SOURCE_REQUEST_TARGET;
+	return 1;
+}
+
 static int valid_request_target_form(ck_http_span_t method, ck_http_span_t target)
 {
 	if (span_equal_exact(target, "*"))
@@ -365,13 +495,22 @@ static int valid_request_target_form(ck_http_span_t method, ck_http_span_t targe
 	return valid_absolute_uri_scheme(target);
 }
 
-static int parse_host_header(const ck_http_request_t *r)
+static int parse_host_header(const ck_http_request_t *r,
+	ck_http_span_t *host)
 {
-	size_t count=0;
-	for(size_t i=0;i<r->header_count;i++)
-		if(span_equal_ci(r->headers[i].name,"Host"))
-			{if(++count>1||!valid_host(r->headers[i].value))return 0;}
-	return count==1;
+	size_t count = 0;
+
+	host->data = NULL;
+	host->length = 0;
+	for (size_t i = 0; i < r->header_count; i++)
+	{
+		if (span_equal_ci(r->headers[i].name, "Host"))
+		{
+			if (++count > 1 || !valid_host(r->headers[i].value)) return 0;
+			*host = r->headers[i].value;
+		}
+	}
+	return count == 1;
 }
 
 static int parse_content_length_headers(const ck_http_request_t *r,
@@ -498,6 +637,7 @@ static ck_http_parse_result_t parse_header_block(
 	ck_http_parser_t *parser,size_t header_end,ck_http_request_t *r)
 {
 	size_t start=0,end;uint64_t cl=0;
+	ck_http_span_t host_header;
 	int has_cl=0,has_te=0,te_chunked=0,unsupported=0,close=0,target_long=0;
 	memset(r,0,sizeof(*r));
 	if(!find_crlf(parser->buffer,header_end,0,&end)
@@ -523,9 +663,15 @@ static ck_http_parse_result_t parse_header_block(
 		r->headers[r->header_count].name=name;r->headers[r->header_count].value=value;
 		r->header_count++;start=end+2;
 	}
-	if(!parse_host_header(r)||!parse_content_length_headers(r,&cl,&has_cl)
-			||!parse_transfer_encoding_headers(r,&has_te,&te_chunked,&unsupported)
-			||!parse_connection_headers(r,&close))return CK_HTTP_PARSE_BAD_REQUEST;
+	if (!parse_host_header(r, &host_header)
+			|| !parse_effective_authority(r, host_header, &r->effective_authority,
+					&r->authority_source)
+			|| !parse_content_length_headers(r, &cl, &has_cl)
+			|| !parse_transfer_encoding_headers(r, &has_te, &te_chunked, &unsupported)
+			|| !parse_connection_headers(r, &close))
+	{
+		return CK_HTTP_PARSE_BAD_REQUEST;
+	}
 	if(has_cl&&has_te)return CK_HTTP_PARSE_BAD_REQUEST;
 	if(has_te)
 	{

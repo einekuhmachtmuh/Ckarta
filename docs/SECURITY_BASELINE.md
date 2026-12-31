@@ -64,6 +64,8 @@ per-client limit（每客戶端限制）
 
 每次修改網路解析路徑時，除語法與 framing 外，還要追蹤 incomplete input、malformed input、size-limit、EOF、peer reset、timeout、cancellation、retry 與 destroy 路徑的 allocation/ownership/retirement。檢查錯誤分支是否釋放資源且只釋放一次，borrowed span 是否可能超過 backing buffer lifetime，以及錯誤後的 parser/decoder 是否仍可被誤用。
 
+`ck_http_request_t.effective_authority` is a borrowed span into the fixed parser buffer, not an owned copy. Its backing bytes remain valid only until the corresponding parser/input state is reset or recycled. Authority selection is form-dependent: absolute-form and CONNECT take the request-target; origin-form and asterisk-form take Host. For absolute-form, a syntactically valid Host value does not override the request-target authority. This parser result is not yet bound to listener selection, TLS certificate/SNI policy or production request dispatch.
+
 Nginx 歷年公開 security advisories 可作為漏洞類型與 regression-test 設計參考（例如 request-body discard、buffer bounds、use-after-free、memory disclosure）：https://nginx.org/en/security_advisories.html。這些公告不是 Ckarta 存在同一漏洞的證據，也不能取代對 Ckarta 自身 source、ownership 與測試的驗證。
 
 ## 5. C parser security

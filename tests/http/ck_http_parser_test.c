@@ -308,6 +308,85 @@ static void test_request_target_form_rules(void)
 			&parser, &parsed, &consumed) == CK_HTTP_PARSE_BAD_REQUEST);
 }
 
+
+static void test_effective_authority_selection(void)
+{
+	ck_http_parser_t parser;
+	ck_http_request_t parsed;
+	size_t consumed = 0;
+	static const char origin_form[] =
+		"GET /resource HTTP/1.1\r\nHost: origin.example:8080\r\n\r\n";
+	static const char options_asterisk[] =
+		"OPTIONS * HTTP/1.1\r\nHost: options.example\r\n\r\n";
+	static const char absolute_mismatched_host[] =
+		"GET http://target.example:8443/path HTTP/1.1\r\nHost: proxy.example\r\n\r\n";
+	static const char absolute_ipv6[] =
+		"GET https://[2001:db8::1]:9443/path HTTP/1.1\r\nHost: ignored.example\r\n\r\n";
+	static const char connect_authority[] =
+		"CONNECT tunnel.example:443 HTTP/1.1\r\nHost: unrelated.example\r\n\r\n";
+	static const char absolute_without_authority[] =
+		"GET mailto:user@example.test HTTP/1.1\r\nHost: unrelated.example\r\n\r\n";
+	static const char non_http_userinfo[] =
+		"GET ftp://user:pass@example.test/file HTTP/1.1\r\nHost: example.test\r\n\r\n";
+
+	assert(parse_one(origin_form, sizeof(origin_form) - 1U,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parsed.authority_source == CK_HTTP_AUTHORITY_SOURCE_HOST_HEADER);
+	assert(parsed.effective_authority.length == sizeof("origin.example:8080") - 1U);
+	assert(memcmp(parsed.effective_authority.data, "origin.example:8080",
+			parsed.effective_authority.length) == 0);
+
+	assert(parse_one(options_asterisk, sizeof(options_asterisk) - 1U,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parsed.authority_source == CK_HTTP_AUTHORITY_SOURCE_HOST_HEADER);
+	assert(parsed.effective_authority.length == sizeof("options.example") - 1U);
+	assert(memcmp(parsed.effective_authority.data, "options.example",
+			parsed.effective_authority.length) == 0);
+
+	assert(parse_one(absolute_mismatched_host, sizeof(absolute_mismatched_host) - 1U,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parsed.authority_source == CK_HTTP_AUTHORITY_SOURCE_REQUEST_TARGET);
+	assert(parsed.effective_authority.length == sizeof("target.example:8443") - 1U);
+	assert(memcmp(parsed.effective_authority.data, "target.example:8443",
+			parsed.effective_authority.length) == 0);
+
+	assert(parse_one(absolute_ipv6, sizeof(absolute_ipv6) - 1U,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parsed.authority_source == CK_HTTP_AUTHORITY_SOURCE_REQUEST_TARGET);
+	assert(parsed.effective_authority.length == sizeof("[2001:db8::1]:9443") - 1U);
+	assert(memcmp(parsed.effective_authority.data, "[2001:db8::1]:9443",
+			parsed.effective_authority.length) == 0);
+
+	assert(parse_one(connect_authority, sizeof(connect_authority) - 1U,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parsed.authority_source == CK_HTTP_AUTHORITY_SOURCE_REQUEST_TARGET);
+	assert(parsed.effective_authority.length == sizeof("tunnel.example:443") - 1U);
+	assert(memcmp(parsed.effective_authority.data, "tunnel.example:443",
+			parsed.effective_authority.length) == 0);
+
+	assert(parse_one(absolute_without_authority, sizeof(absolute_without_authority) - 1U,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parsed.authority_source == CK_HTTP_AUTHORITY_SOURCE_REQUEST_TARGET);
+	assert(parsed.effective_authority.data == NULL);
+	assert(parsed.effective_authority.length == 0U);
+
+	assert(parse_one(non_http_userinfo, sizeof(non_http_userinfo) - 1U,
+			&parser, &parsed, &consumed) == CK_HTTP_PARSE_COMPLETE);
+	assert(parsed.authority_source == CK_HTTP_AUTHORITY_SOURCE_REQUEST_TARGET);
+	assert(parsed.effective_authority.length == sizeof("user:pass@example.test") - 1U);
+	assert(memcmp(parsed.effective_authority.data, "user:pass@example.test",
+			parsed.effective_authority.length) == 0);
+}
+
+static void test_invalid_http_absolute_authority(void)
+{
+	expect_bad("GET http:/path HTTP/1.1\r\nHost: \r\n\r\n");
+	expect_bad("GET http:///path HTTP/1.1\r\nHost: \r\n\r\n");
+	expect_bad("GET https://user@example.test/path HTTP/1.1\r\nHost: example.test\r\n\r\n");
+	expect_bad("GET https://[not-ipv6]/path HTTP/1.1\r\nHost: example.test\r\n\r\n");
+	expect_bad("GET http://target.example/path HTTP/1.1\r\nHost: bad host\r\n\r\n");
+}
+
 int main(void)
 {
 	test_valid_content_length();
@@ -326,5 +405,7 @@ int main(void)
 	test_transfer_encoding_list_validation();
 	test_http_0_9_is_unsupported();
 	test_request_target_form_rules();
+	test_effective_authority_selection();
+	test_invalid_http_absolute_authority();
 	return 0;
 }

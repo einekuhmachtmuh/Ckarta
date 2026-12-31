@@ -3,6 +3,7 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509_vfy.h>
+#include <openssl/x509.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -164,19 +165,39 @@ static void ck_tls_release_session_reservation(ck_tls_server_t *server)
 	LeaveCriticalSection(&server->lock);
 }
 
-int ck_tls_server_init(ck_tls_server_t *server,
-		const char *certificate_chain_path, const char *private_key_path,
-		size_t bio_buffer_size)
+int ck_tls_server_init_with_options(ck_tls_server_t *server,
+		const ck_tls_server_options_t *options)
 {
 	SSL_CTX *context;
+	STACK_OF(X509_NAME) *client_ca_names = NULL;
+	const char *certificate_chain_path;
+	const char *private_key_path;
+	const char *client_ca_path;
+	size_t bio_buffer_size;
+	int require_client_certificate;
 	unsigned long required_options;
 	DWORD win_error;
 
-	if (server == NULL || certificate_chain_path == NULL ||
-			private_key_path == NULL || certificate_chain_path[0] == '\0' ||
-			private_key_path[0] == '\0' || server->initialized ||
-			server->native_context != NULL)
+	if (server == NULL || options == NULL)
 	{
+		return CK_TLS_INVALID;
+	}
+	certificate_chain_path = options->certificate_chain_path;
+	private_key_path = options->private_key_path;
+	client_ca_path = options->client_ca_path;
+	bio_buffer_size = options->bio_buffer_size;
+	require_client_certificate = options->require_client_certificate;
+	if (certificate_chain_path == NULL || private_key_path == NULL ||
+			certificate_chain_path[0] == '\0' || private_key_path[0] == '\0' ||
+			server->initialized || server->native_context != NULL ||
+			(require_client_certificate != 0 && require_client_certificate != 1) ||
+			(require_client_certificate &&
+				(client_ca_path == NULL || client_ca_path[0] == '\0')) ||
+			(!require_client_certificate && client_ca_path != NULL &&
+				client_ca_path[0] != '\0'))
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"invalid TLS server options or client-certificate policy");
 		return CK_TLS_INVALID;
 	}
 	if (bio_buffer_size == 0)
@@ -225,7 +246,29 @@ int ck_tls_server_init(ck_tls_server_t *server,
 
 	SSL_CTX_set_default_passwd_cb(context,
 			ck_tls_reject_private_key_password);
-	SSL_CTX_set_verify(context, SSL_VERIFY_NONE, NULL);
+	if (require_client_certificate)
+	{
+		if (SSL_CTX_load_verify_locations(context, client_ca_path, NULL) != 1)
+		{
+			ck_tls_format_context_error(server,
+					"SSL_CTX_load_verify_locations");
+			goto failed;
+		}
+		client_ca_names = SSL_load_client_CA_file(client_ca_path);
+		if (client_ca_names == NULL)
+		{
+			ck_tls_format_context_error(server, "SSL_load_client_CA_file");
+			goto failed;
+		}
+		SSL_CTX_set_client_CA_list(context, client_ca_names);
+		client_ca_names = NULL;
+		SSL_CTX_set_verify(context,
+				SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+	}
+	else
+	{
+		SSL_CTX_set_verify(context, SSL_VERIFY_NONE, NULL);
+	}
 	SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
 	if (SSL_CTX_set_num_tickets(context, 0) != 1)
 	{
@@ -274,6 +317,7 @@ int ck_tls_server_init(ck_tls_server_t *server,
 
 	server->native_context = context;
 	server->bio_buffer_size = bio_buffer_size;
+	server->require_client_certificate = require_client_certificate;
 	server->active_sessions = 0;
 	server->closing = 0;
 	server->lock_initialized = 1;
@@ -281,8 +325,25 @@ int ck_tls_server_init(ck_tls_server_t *server,
 	return CK_TLS_OK;
 
 failed:
+	if (client_ca_names != NULL)
+	{
+		sk_X509_NAME_pop_free(client_ca_names, X509_NAME_free);
+	}
 	SSL_CTX_free(context);
 	return CK_TLS_ERROR;
+}
+
+int ck_tls_server_init(ck_tls_server_t *server,
+		const char *certificate_chain_path, const char *private_key_path,
+		size_t bio_buffer_size)
+{
+	ck_tls_server_options_t options;
+
+	memset(&options, 0, sizeof(options));
+	options.certificate_chain_path = certificate_chain_path;
+	options.private_key_path = private_key_path;
+	options.bio_buffer_size = bio_buffer_size;
+	return ck_tls_server_init_with_options(server, &options);
 }
 
 int ck_tls_server_destroy(ck_tls_server_t *server)
@@ -424,6 +485,26 @@ ck_tls_result_t ck_tls_session_handshake(ck_tls_session_t *session)
 	result = SSL_do_handshake(ssl);
 	if (result == 1)
 	{
+		if (session->server->require_client_certificate)
+		{
+			X509 *peer_certificate = SSL_get1_peer_certificate(ssl);
+			long verify_result = SSL_get_verify_result(ssl);
+			if (peer_certificate == NULL || verify_result != X509_V_OK)
+			{
+				if (peer_certificate != NULL)
+				{
+					X509_free(peer_certificate);
+				}
+				(void)snprintf(session->error, sizeof(session->error),
+						"client certificate verification failed: %s (verify result %ld)",
+						X509_verify_cert_error_string(verify_result),
+						verify_result);
+				session->failed = 1;
+				LeaveCriticalSection(&session->lock);
+				return CK_TLS_ERROR;
+			}
+			X509_free(peer_certificate);
+		}
 		session->handshake_complete = 1;
 		session->protocol_version = SSL_version(ssl);
 		LeaveCriticalSection(&session->lock);

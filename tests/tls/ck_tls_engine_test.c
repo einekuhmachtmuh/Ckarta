@@ -13,6 +13,11 @@
 #define TEST_ENCRYPTED_KEY "tests/tls/fixtures/encrypted-key.pem"
 #define TEST_EXPIRED_CERTIFICATE "tests/tls/fixtures/expired-cert.pem"
 #define TEST_NOT_YET_VALID_CERTIFICATE "tests/tls/fixtures/not-yet-valid-cert.pem"
+#define TEST_CLIENT_CA "tests/tls/fixtures/client-ca.pem"
+#define TEST_CLIENT_CERTIFICATE "tests/tls/fixtures/client-cert.pem"
+#define TEST_CLIENT_PRIVATE_KEY "tests/tls/fixtures/client-key.pem"
+#define TEST_UNTRUSTED_CLIENT_CERTIFICATE "tests/tls/fixtures/untrusted-client-cert.pem"
+#define TEST_UNTRUSTED_CLIENT_PRIVATE_KEY "tests/tls/fixtures/untrusted-client-key.pem"
 #define TEST_TRANSFER_SIZE (16U * 1024U)
 
 typedef struct test_peer
@@ -24,8 +29,10 @@ typedef struct test_peer
 	int handshake_complete;
 } test_peer_t;
 
-static void test_peer_init(test_peer_t *peer, int minimum_version,
-		int maximum_version, const unsigned char *alpn, unsigned int alpn_size)
+static void test_peer_init_with_identity(test_peer_t *peer,
+		int minimum_version, int maximum_version,
+		const unsigned char *alpn, unsigned int alpn_size,
+		const char *certificate_path, const char *private_key_path)
 {
 	memset(peer, 0, sizeof(*peer));
 	peer->context = SSL_CTX_new(TLS_client_method());
@@ -34,6 +41,15 @@ static void test_peer_init(test_peer_t *peer, int minimum_version,
 	assert(SSL_CTX_set_max_proto_version(peer->context, maximum_version) == 1);
 	SSL_CTX_set_verify(peer->context, SSL_VERIFY_NONE, NULL);
 	SSL_CTX_set_security_level(peer->context, 0);
+	if (certificate_path != NULL || private_key_path != NULL)
+	{
+		assert(certificate_path != NULL && private_key_path != NULL);
+		assert(SSL_CTX_use_certificate_chain_file(peer->context,
+				certificate_path) == 1);
+		assert(SSL_CTX_use_PrivateKey_file(peer->context,
+				private_key_path, SSL_FILETYPE_PEM) == 1);
+		assert(SSL_CTX_check_private_key(peer->context) == 1);
+	}
 	peer->ssl = SSL_new(peer->context);
 	assert(peer->ssl != NULL);
 	peer->read_bio = BIO_new(BIO_s_mem());
@@ -46,6 +62,13 @@ static void test_peer_init(test_peer_t *peer, int minimum_version,
 	{
 		assert(SSL_set_alpn_protos(peer->ssl, alpn, alpn_size) == 0);
 	}
+}
+
+static void test_peer_init(test_peer_t *peer, int minimum_version,
+		int maximum_version, const unsigned char *alpn, unsigned int alpn_size)
+{
+	test_peer_init_with_identity(peer, minimum_version, maximum_version,
+			alpn, alpn_size, NULL, NULL);
 }
 
 static void test_peer_destroy(test_peer_t *peer)
@@ -246,6 +269,88 @@ static void test_context_and_certificate_validation(void)
 	test_server_init(&server, TEST_PRIVATE_KEY);
 	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
 	printf("CKARTA_TLS_CERTIFICATE_VALIDATION_OK\n");
+}
+
+static void test_server_init_with_client_auth(ck_tls_server_t *server,
+		int require_client_certificate, const char *client_ca_path)
+{
+	ck_tls_server_options_t options;
+
+	memset(server, 0, sizeof(*server));
+	memset(&options, 0, sizeof(options));
+	options.certificate_chain_path = TEST_CERTIFICATE;
+	options.private_key_path = TEST_PRIVATE_KEY;
+	options.client_ca_path = client_ca_path;
+	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	options.require_client_certificate = require_client_certificate;
+	assert(ck_tls_server_init_with_options(server, &options) == CK_TLS_OK);
+}
+
+static int test_required_client_certificate_handshake(
+		const char *client_certificate_path, const char *client_private_key_path)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	unsigned char alpn[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+	int handshake_result;
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init_with_client_auth(&server, 1, TEST_CLIENT_CA);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init_with_identity(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn), client_certificate_path, client_private_key_path);
+	handshake_result = test_complete_handshake(&peer, &tls_session);
+	if (client_certificate_path == NULL)
+	{
+		assert(handshake_result == -1);
+	}
+	else if (strcmp(client_certificate_path, TEST_CLIENT_CERTIFICATE) == 0)
+	{
+		X509 *peer_certificate;
+		assert(handshake_result == 0);
+		peer_certificate = SSL_get1_peer_certificate(
+				(SSL *)tls_session.native_ssl);
+		assert(peer_certificate != NULL);
+		assert(SSL_get_verify_result((SSL *)tls_session.native_ssl) == X509_V_OK);
+		X509_free(peer_certificate);
+	}
+	else
+	{
+		assert(handshake_result == -1);
+	}
+
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	return handshake_result;
+}
+
+static void test_tls_client_certificate_policy(void)
+{
+	ck_tls_server_t server;
+	ck_tls_server_options_t options;
+
+	memset(&server, 0, sizeof(server));
+	memset(&options, 0, sizeof(options));
+	options.certificate_chain_path = TEST_CERTIFICATE;
+	options.private_key_path = TEST_PRIVATE_KEY;
+	options.require_client_certificate = 1;
+	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	assert(ck_tls_server_init_with_options(&server, &options) == CK_TLS_INVALID);
+
+	memset(&server, 0, sizeof(server));
+	options.require_client_certificate = 0;
+	options.client_ca_path = TEST_CLIENT_CA;
+	assert(ck_tls_server_init_with_options(&server, &options) == CK_TLS_INVALID);
+
+	assert(test_required_client_certificate_handshake(NULL, NULL) == -1);
+	assert(test_required_client_certificate_handshake(
+			TEST_CLIENT_CERTIFICATE, TEST_CLIENT_PRIVATE_KEY) == 0);
+	assert(test_required_client_certificate_handshake(
+			TEST_UNTRUSTED_CLIENT_CERTIFICATE,
+			TEST_UNTRUSTED_CLIENT_PRIVATE_KEY) == -1);
+	printf("CKARTA_TLS_CLIENT_CERT_AUTH_REQUIRED_OK\n");
 }
 
 static void test_tls_round_trip(int protocol_version, const char *expected_name,
@@ -558,6 +663,7 @@ static void test_unexpected_transport_eof_rejected(void)
 int main(void)
 {
 	test_context_and_certificate_validation();
+	test_tls_client_certificate_policy();
 	test_tls_early_data_policy_disabled();
 	test_tls_round_trip(TLS1_2_VERSION, "localhost", 1);
 	test_tls_round_trip(TLS1_3_VERSION, "localhost", 0);

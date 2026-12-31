@@ -78,6 +78,19 @@ static int ck_config_clone(ck_config_t *destination,
 			goto failed;
 		}
 	}
+	if (source->tls_client_ca_path != NULL)
+	{
+		destination->tls_client_ca_path = ck_config_copy_string(
+				source->tls_client_ca_path,
+				strlen(source->tls_client_ca_path));
+		if (destination->tls_client_ca_path == NULL)
+		{
+			goto failed;
+		}
+	}
+	destination->tls_client_ca_configured = source->tls_client_ca_configured;
+	destination->tls_client_auth_required = source->tls_client_auth_required;
+	destination->tls_client_auth_configured = source->tls_client_auth_configured;
 	destination->tls_certificate_chain_configured =
 			source->tls_certificate_chain_configured;
 	destination->tls_private_key_configured =
@@ -194,6 +207,55 @@ int ck_config_set_tls_private_key(ck_config_t *config,
 			"tls_private_key", error, error_size);
 }
 
+int ck_config_set_tls_client_ca(ck_config_t *config,
+		const char *value, char *error, size_t error_size)
+{
+	if (config == NULL)
+	{
+		return -1;
+	}
+	return ck_config_set_unique_path(&config->tls_client_ca_path,
+			&config->tls_client_ca_configured, value,
+			"tls_client_ca", error, error_size);
+}
+
+int ck_config_set_tls_client_auth(ck_config_t *config,
+		const char *value, char *error, size_t error_size)
+{
+	if (config == NULL || value == NULL)
+	{
+		return -1;
+	}
+	if (config->tls_client_auth_configured)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"duplicate tls_client_auth directive");
+		}
+		return -1;
+	}
+	if (strcmp(value, "none") == 0)
+	{
+		config->tls_client_auth_required = 0;
+	}
+	else if (strcmp(value, "required") == 0)
+	{
+		config->tls_client_auth_required = 1;
+	}
+	else
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_client_auth must be none or required");
+		}
+		return -1;
+	}
+	config->tls_client_auth_configured = 1;
+	return 0;
+}
+
 static int ck_config_validate_tls_paths(const ck_config_t *config,
 		char *error, size_t error_size)
 {
@@ -206,6 +268,28 @@ static int ck_config_validate_tls_paths(const ck_config_t *config,
 		{
 			(void)snprintf(error, error_size,
 					"TLS requires both tls_certificate_chain and tls_private_key");
+		}
+		return -1;
+	}
+	if (config->tls_client_auth_required &&
+			(!config->tls_client_ca_configured ||
+			config->tls_client_ca_path == NULL))
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_client_auth required needs tls_client_ca");
+		}
+		return -1;
+	}
+	if (!config->tls_client_auth_required &&
+			(config->tls_client_ca_configured ||
+			config->tls_client_ca_path != NULL))
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_client_ca requires tls_client_auth required");
 		}
 		return -1;
 	}
@@ -330,6 +414,10 @@ int ck_config_init(ck_config_t *config)
 	config->tls_certificate_chain_configured = 0;
 	config->tls_private_key_path = NULL;
 	config->tls_private_key_configured = 0;
+	config->tls_client_ca_path = NULL;
+	config->tls_client_ca_configured = 0;
+	config->tls_client_auth_required = 0;
+	config->tls_client_auth_configured = 0;
 	config->class_path = ck_config_copy_string(
 			CK_CONFIG_DEFAULT_CLASS_PATH,
 			sizeof(CK_CONFIG_DEFAULT_CLASS_PATH) - 1);
@@ -573,6 +661,12 @@ int ck_config_dump(const ck_config_t *config)
 	printf("tls_certificate_chain \"%s\";\n",
 			config->tls_certificate_chain_path);
 	printf("tls_private_key \"[redacted]\";\n");
+	printf("tls_client_auth \"%s\";\n",
+			config->tls_client_auth_required ? "required" : "none");
+	if (config->tls_client_ca_path != NULL)
+	{
+		printf("tls_client_ca \"%s\";\n", config->tls_client_ca_path);
+	}
 	return 0;
 }
 
@@ -586,10 +680,15 @@ void ck_config_destroy(ck_config_t *config)
 	free(config->class_path);
 	free(config->tls_certificate_chain_path);
 	free(config->tls_private_key_path);
+	free(config->tls_client_ca_path);
 	config->class_path = NULL;
 	config->class_path_configured = 0;
 	config->tls_certificate_chain_path = NULL;
 	config->tls_certificate_chain_configured = 0;
 	config->tls_private_key_path = NULL;
 	config->tls_private_key_configured = 0;
+	config->tls_client_ca_path = NULL;
+	config->tls_client_ca_configured = 0;
+	config->tls_client_auth_required = 0;
+	config->tls_client_auth_configured = 0;
 }

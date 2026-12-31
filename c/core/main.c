@@ -152,6 +152,20 @@ static int apply_tls_private_key(void *data, size_t argc,
 			ck_config_set_tls_private_key, "tls_private_key");
 }
 
+static int apply_tls_client_ca(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_config_path(data, argc, argv, line, error, error_size,
+			ck_config_set_tls_client_ca, "tls_client_ca");
+}
+
+static int apply_tls_client_auth(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_config_path(data, argc, argv, line, error, error_size,
+			ck_config_set_tls_client_auth, "tls_client_auth");
+}
+
 int main(int argc, char **argv)
 {
 	static const char request_one[] =
@@ -163,6 +177,7 @@ int main(int argc, char **argv)
 	static ck_runtime_t runtime;
 	static ck_tls_server_t tls_server;
 	static ck_request_t requests[2];
+	ck_tls_server_options_t tls_options;
 	char config_error[512];
 	int test_only = 0;
 	int dump_config = 0;
@@ -195,7 +210,9 @@ int main(int argc, char **argv)
 		static const ck_config_directive_t directives[] = {
 			{ "class_path", apply_class_path },
 			{ "tls_certificate_chain", apply_tls_certificate_chain },
-			{ "tls_private_key", apply_tls_private_key }
+			{ "tls_private_key", apply_tls_private_key },
+			{ "tls_client_ca", apply_tls_client_ca },
+			{ "tls_client_auth", apply_tls_client_auth }
 		};
 		result = ck_config_load_file(&config, config_path, directives,
 				sizeof(directives) / sizeof(directives[0]),
@@ -207,9 +224,13 @@ int main(int argc, char **argv)
 		ck_config_destroy(&config);
 		return EXIT_FAILURE;
 	}
-	result = ck_tls_server_init(&tls_server,
-			config.tls_certificate_chain_path, config.tls_private_key_path,
-			CK_TLS_DEFAULT_BIO_BUFFER_SIZE);
+	memset(&tls_options, 0, sizeof(tls_options));
+	tls_options.certificate_chain_path = config.tls_certificate_chain_path;
+	tls_options.private_key_path = config.tls_private_key_path;
+	tls_options.client_ca_path = config.tls_client_ca_path;
+	tls_options.require_client_certificate = config.tls_client_auth_required;
+	tls_options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	result = ck_tls_server_init_with_options(&tls_server, &tls_options);
 	if (result != CK_TLS_OK)
 	{
 		fprintf(stderr, "CKARTA_TLS_CONFIG_ERROR=%s\n",

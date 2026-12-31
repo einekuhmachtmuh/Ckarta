@@ -30,11 +30,21 @@ typedef struct ck_tls_server
 	CRITICAL_SECTION lock;
 	LONG active_sessions;
 	size_t bio_buffer_size;
+	int require_client_certificate;
 	int closing;
 	int lock_initialized;
 	int initialized;
 	char error[256];
 } ck_tls_server_t;
+
+typedef struct ck_tls_server_options
+{
+	const char *certificate_chain_path;
+	const char *private_key_path;
+	const char *client_ca_path;
+	size_t bio_buffer_size;
+	int require_client_certificate;
+} ck_tls_server_options_t;
 
 typedef struct ck_tls_session
 {
@@ -82,9 +92,14 @@ typedef struct ck_tls_session_info
  * The context requires TLS 1.2 or later, disables compression, renegotiation,
  * session resumption and TLS early data, and supports HTTP/1.1 ALPN only. A
  * client that omits ALPN is accepted as HTTP/1.1; an ALPN list with no
- * http/1.1 overlap is rejected. Client-certificate authentication is not
- * enabled in this first engine slice.
+ * http/1.1 overlap is rejected. When require_client_certificate is nonzero,
+ * client certificates must chain to client_ca_path and are mandatory. The CA
+ * file is a PEM bundle; revocation and application-principal mapping are not
+ * provided by this engine API.
  */
+int ck_tls_server_init_with_options(ck_tls_server_t *server,
+		const ck_tls_server_options_t *options);
+/* Compatibility entry point: initializes a server without client auth. */
 int ck_tls_server_init(ck_tls_server_t *server,
 		const char *certificate_chain_path, const char *private_key_path,
 		size_t bio_buffer_size);

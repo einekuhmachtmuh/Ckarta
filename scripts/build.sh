@@ -208,6 +208,7 @@ TLS_PRIVATE_KEY_WIN="$(cygpath -am "$ROOT/tests/tls/fixtures/server-key.pem")"
   printf 'class_path "%s;%s";\n' "$CLASS_DIR_WIN" "$SERVLET_API_WIN"
   printf 'tls_certificate_chain "%s";\n' "$TLS_CERTIFICATE_WIN"
   printf 'tls_private_key "%s";\n' "$TLS_PRIVATE_KEY_WIN"
+  printf 'tls_client_auth "none";\n'
 } > "$CONFIG_FILE"
 
 bash "$ROOT/scripts/audit_pe_dependencies.sh" "$PRODUCT_EXE"

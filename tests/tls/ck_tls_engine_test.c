@@ -1,6 +1,7 @@
 #include "../../c/tls/ck_tls_engine.h"
 
 #include <openssl/err.h>
+#include <openssl/pem.h>
 #include <openssl/ssl.h>
 #include <openssl/x509_vfy.h>
 #include <assert.h>
@@ -314,25 +315,57 @@ static int test_server_init_with_verify_depth(ck_tls_server_t *server,
 	return ck_tls_server_init_with_options(server, &options);
 }
 
+static void assert_effective_client_verify_depth(SSL_CTX *context,
+		int expected_depth)
+{
+	BIO *certificate_bio;
+	X509 *certificate;
+	X509_STORE_CTX *verify_context;
+	X509_VERIFY_PARAM *verify_param;
+
+	certificate_bio = BIO_new_file(TEST_CLIENT_CERTIFICATE, "rb");
+	assert(certificate_bio != NULL);
+	certificate = PEM_read_bio_X509(certificate_bio, NULL, NULL, NULL);
+	BIO_free(certificate_bio);
+	assert(certificate != NULL);
+
+	verify_context = X509_STORE_CTX_new();
+	assert(verify_context != NULL);
+	assert(X509_STORE_CTX_init(verify_context, SSL_CTX_get_cert_store(context),
+			certificate, NULL) == 1);
+	verify_param = X509_STORE_CTX_get0_param(verify_context);
+	assert(verify_param != NULL);
+	assert(X509_VERIFY_PARAM_get_depth(verify_param) == expected_depth);
+
+	X509_STORE_CTX_free(verify_context);
+	X509_free(certificate);
+}
+
 static void test_tls_client_certificate_verify_depth(void)
 {
 	ck_tls_server_t server;
+	SSL_CTX *context;
 	X509_VERIFY_PARAM *verify_param;
 
 	assert(test_server_init_with_verify_depth(&server, 1, 0, 0) == CK_TLS_OK);
-	verify_param = SSL_CTX_get0_param((SSL_CTX *)server.native_context);
+	context = (SSL_CTX *)server.native_context;
+	verify_param = SSL_CTX_get0_param(context);
 	assert(verify_param != NULL);
-	assert(X509_VERIFY_PARAM_get_depth(verify_param) == 100);
+	/* -1 means unset on SSL_CTX; X509_STORE_CTX applies OpenSSL's default 100. */
+	assert(X509_VERIFY_PARAM_get_depth(verify_param) == -1);
+	assert_effective_client_verify_depth(context, 100);
 	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
 
 	assert(test_server_init_with_verify_depth(&server, 1, 1, 0) == CK_TLS_OK);
-	verify_param = SSL_CTX_get0_param((SSL_CTX *)server.native_context);
+	context = (SSL_CTX *)server.native_context;
+	verify_param = SSL_CTX_get0_param(context);
 	assert(verify_param != NULL);
 	assert(X509_VERIFY_PARAM_get_depth(verify_param) == 0);
 	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
 
 	assert(test_server_init_with_verify_depth(&server, 1, 1, 1) == CK_TLS_OK);
-	verify_param = SSL_CTX_get0_param((SSL_CTX *)server.native_context);
+	context = (SSL_CTX *)server.native_context;
+	verify_param = SSL_CTX_get0_param(context);
 	assert(verify_param != NULL);
 	assert(X509_VERIFY_PARAM_get_depth(verify_param) == 1);
 	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
@@ -352,7 +385,7 @@ static void test_tls_client_certificate_verify_depth(void)
 	assert(test_server_init_with_verify_depth(&server, 1, 2, 1) ==
 			CK_TLS_INVALID);
 	assert(server.native_context == NULL && !server.initialized);
-	printf("CKARTA_TLS_CLIENT_CERT_VERIFY_DEPTH_OK\n");
+	printf("CKARTA_TLS_CLIENT_CERT_VERIFY_DEPTH_OK\\n");
 }
 
 static int test_required_client_certificate_handshake(

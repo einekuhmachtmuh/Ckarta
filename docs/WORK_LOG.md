@@ -1015,3 +1015,10 @@ make: *** [Makefile:10: test] Error 1
 ```
 - GCC emitted no stdout for the failed compile invocation; the diagnostics above and Make failure were stderr. The exact cause was the raw newline inserted into the new C string literal. The literal was corrected in commit `1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310`; exact-commit run #1312 then passed the TLS regression, Release and Clean.
 - NGINX advisory review: the official index lists CVE-2026-132779 and CVE-2026-120967 with affected ranges that include pinned Nginx 1.30.4. The linked F5 CVE-2026-120967 detail page did not render; only the NGINX index and official HTTPS configuration documentation were used. No Ckarta exposure is inferred. The derived regression ideas are recorded in SECURITY_BASELINE §8 and REFERENCE_SOURCES.md.
+
+
+## 2026-12-31 — Exact-commit verification of TLS security/reference documentation
+
+- Documentation commits `3d6f0908e31fb773b2cbc87ed3c4a9e38f2bdd3d`, `78721cee32e57df7e38a4660764ae22c9a756a98`, and `3252f33a6d5a3e259af30e1d06ce08eb80139b9c` passed exact-commit Windows UCRT64 Actions runs #1313, #1314 and #1315. Each run matched its commit `head_sha`; UCRT64/JDK verification, Debug Build/test, Release build, Clean and post-job cleanup passed.
+- Corrected OpenSSL and NGINX reference metadata against the opened source pages: OpenSSL Project Authors for `X509_check_certificate_times`; Igor Sysoev (written by) and Brian Mercer (edited by) for NGINX `Configuring HTTPS servers`.
+- The latest tested documentation tree is commit `3252f33a6d5a3e259af30e1d06ce08eb80139b9c`. This final metadata/status-only documentation update will trigger a new exact-commit workflow; no source or test code changed after the source acceptance run #1312.

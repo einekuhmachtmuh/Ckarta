@@ -308,7 +308,7 @@ The official index lists:
 
 The pinned Nginx 1.30.4 reference is within both listed affected ranges. This is a limitation of that reference revision, not a Ckarta vulnerability finding. Ckarta's current TLS engine sets maximum early data to zero and leaves client-certificate verification disabled; it does not implement the feature combinations described by these advisories. The resulting Ckarta-specific regression prompts are: explicitly assert the early-data limit remains zero; when mTLS is introduced, test absent/unknown SNI, certificate-selection and client-auth policy binding, and effective HTTP Host/authority co-binding. The linked F5 advisory detail page for CVE-2026-120967 did not render during this review; the affected/fixed ranges above are taken only from the NGINX official advisory index.
 
-NGINX, *Configuring HTTPS servers*, accessed 2026-12-31:
+Igor Sysoev (written by), Brian Mercer (edited by), *Configuring HTTPS servers*, NGINX documentation, accessed 2026-12-31:
 https://nginx.org/en/docs/http/configuring_https_servers.html
 
 The NGINX documentation describes the no-SNI case where the default server's SSL configuration is used to establish the connection and HTTP virtual-server selection may occur later. This is a concrete design warning for Ckarta's future SNI/client-certificate/HTTP authority binding. It is not a normative Windows, TLS or Servlet contract; those remain governed by the applicable specifications and Ckarta's security policy.
@@ -453,7 +453,7 @@ These advisories concern specific server products and affected versions; they ar
 
 ### OpenSSL local server-certificate validity check
 
-OpenSSL Project, *OpenSSL 4.1, X509_check_certificate_times(3)*:
+OpenSSL Project Authors, *X509_check_certificate_times - OpenSSL Documentation*, OpenSSL 4.1:
 
 https://docs.openssl.org/4.1/man3/X509_check_certificate_times/
 

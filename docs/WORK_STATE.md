@@ -38,7 +38,7 @@ The Linux/POSIX socket/readiness transport and Linux-only JNI benchmark harness 
 
 ## 5. Current gates
 
-1. Complete production TLS integration: OCSP revocation policy, CRL refresh/reload orchestration, certificate-to-principal mapping, client/server reference-identity/name policy as applicable, key-file ACL/renewal, SNI certificate/client-auth selection, effective HTTP authority binding, and a production listener/startup owner. The standalone required-client-certificate chain-verification component is implemented but does not satisfy this integration gate.
+1. Complete production TLS integration: OCSP revocation policy, CRL refresh/reload orchestration, certificate-to-principal mapping, client/server reference-identity/name policy as applicable, key-file ACL/renewal, SNI certificate/client-auth selection, effective HTTP authority binding, and a production listener/startup owner. The standalone required-client-certificate chain-verification and opt-in CRL-checking components are implemented but do not satisfy this integration gate.
 2. Assemble listener, router, consumer, TLS owners and network shutdown into one production process owner with startup partial-failure rollback; coordinate network drain with Java executor stop, JNI-attached thread termination and `DestroyJavaVM()`.
 3. Carry request identity (`request_id`, `owner_token`, `lifetime_token`, `cycle_id`) through production HTTP-to-Servlet dispatch with owner pinning, exactly-once retirement and BodySource lifetime.
 4. Complete production HTTP response mapping, status/close policy, backpressure and Servlet response facade.

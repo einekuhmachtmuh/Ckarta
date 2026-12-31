@@ -19,7 +19,7 @@
 
 ## Verification status
 
-- New source/test commit: exact-head Windows UCRT64 Actions PENDING at report creation. Do not treat run #1323 as verification of this commit.
+- First exact-head Windows UCRT64 Actions run #1324 / ID 52899417505 failed while compiling the new handler test because `_beginthreadex` expects `unsigned int *`, not `DWORD *`; Release and Clean were skipped. The test declaration is corrected in the follow-up commit. Exact-head workflow for the corrected commit is pending; run #1323 is only baseline evidence.
 - No local MSYS2 UCRT64 build or test was run in this editing environment. No sanitizer/fuzz run is claimed.
 - Still out of scope: custom TLS transport ownership in the process-level network shutdown coordinator, production `main()` startup, HTTP/Servlet dispatch and peer authentication. Peer trust chain, certificate time/revocation, DNS/IP reference identity, SNI/Host binding and mTLS remain PENDING/BLOCKED.
 - Upstream review: Nginx 1.30.4 pinned IOCP/event/AcceptEx sources and Tomcat 11.0.25 NioEndpoint/SocketWrapperBase lifecycle sources; references and applicability limits are in `docs/REFERENCE_SOURCES.md`.

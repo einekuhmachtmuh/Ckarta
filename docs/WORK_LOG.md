@@ -1068,3 +1068,5 @@ make: *** [Makefile:10: test] Error 1
 - CI status at authoring time: PENDING exact-head Windows UCRT64 Actions. The starting HEAD's run #1323 is prior-baseline evidence only. No local MSYS2 build/test or sanitizer run is claimed.
 
 - Post-commit contract review tightened `clear_completion_handler()`: removal now also requires the SOCKET to be closed, not merely zero operations/results/callback pins. The callback-pin test explicitly verifies an idle but still-open connection cannot detach its handler; this matches the API comment and TLS adapter destruction order.
+
+- Exact-head Windows UCRT64 Actions run #1324 / ID 52899417505 for `d6bb5f3d32d73e1f4f6267e49c292b8d063b2cc8` failed at the new `iocp-connection-handler` test compile: `_beginthreadex` argument 6 expected `unsigned int *` but received `DWORD *`. Environment setup and PE import/mitigation audit completed; Debug Build/test then failed, so Release build and Clean were skipped. Corrected the test's thread-id variable to `unsigned int` in the next source commit. This is a real failure, not a passing test result.

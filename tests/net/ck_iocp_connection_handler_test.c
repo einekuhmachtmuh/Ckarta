@@ -96,7 +96,7 @@ int main(void)
 	SOCKET accepted_socket = INVALID_SOCKET;
 	SOCKET unclosed_accept_socket = INVALID_SOCKET;
 	HANDLE dispatch_thread = NULL;
-	DWORD thread_id = 0;
+	unsigned int thread_id = 0;
 
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));

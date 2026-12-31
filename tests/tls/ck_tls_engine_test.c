@@ -159,13 +159,22 @@ static void test_server_init(ck_tls_server_t *server, const char *key_path)
 static void test_context_and_certificate_validation(void)
 {
 	ck_tls_server_t server;
+	int init_result;
+	const char *diagnostic;
+
 	memset(&server, 0, sizeof(server));
-	assert(ck_tls_server_init(&server, TEST_CERTIFICATE, TEST_MISMATCHED_KEY,
-			CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_ERROR);
-	assert(strstr(ck_tls_server_error(&server),
-			"SSL_CTX_check_private_key") != NULL ||
-			strstr(ck_tls_server_error(&server),
-				"SSL_CTX_use_PrivateKey_file") != NULL);
+	init_result = ck_tls_server_init(&server, TEST_CERTIFICATE,
+			TEST_MISMATCHED_KEY, CK_TLS_DEFAULT_BIO_BUFFER_SIZE);
+	diagnostic = ck_tls_server_error(&server);
+	if (init_result != CK_TLS_ERROR ||
+			(strstr(diagnostic, "SSL_CTX_check_private_key") == NULL &&
+			strstr(diagnostic, "SSL_CTX_use_PrivateKey_file") == NULL))
+	{
+		(void)fprintf(stderr,
+				"TLS mismatched certificate/key fixture failed: result=%d diagnostic=%s\n",
+				init_result, diagnostic);
+		abort();
+	}
 	memset(&server, 0, sizeof(server));
 	assert(ck_tls_server_init(&server, TEST_CERTIFICATE, TEST_ENCRYPTED_KEY,
 			CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_ERROR);

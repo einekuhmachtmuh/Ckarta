@@ -167,6 +167,12 @@ static int ck_net_accept_dispatch_post_next(
 		LeaveCriticalSection(&dispatch->lock);
 		return 0;
 	}
+	/* One deferred handle bounds unpublished accepted sockets per listener. */
+	if (dispatch->pending_publish)
+	{
+		LeaveCriticalSection(&dispatch->lock);
+		return 0;
+	}
 	if (dispatch->accept_pending)
 	{
 		LeaveCriticalSection(&dispatch->lock);
@@ -336,19 +342,126 @@ static int ck_net_accept_dispatch_publish_socket(
 	}
 	result = dispatch->publish(dispatch->publish_context, &handle);
 	ck_net_runtime_submission_leave(dispatch->runtime);
+	if (result > 0)
+	{
+		result = -ERROR_INVALID_DATA;
+	}
+	if (result == -ERROR_BUSY)
+	{
+		int deferred = 0;
+
+		/*
+		 * The notifier contract gives ERROR_BUSY a precise meaning:
+		 * transient try-lock contention. Keep this registry handle under
+		 * dispatcher ownership and stop posting AcceptEx until it is
+		 * published or shutdown transfers it to retry_cleanup().
+		 */
+		EnterCriticalSection(&dispatch->lock);
+		if (dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING
+				&& InterlockedCompareExchange(
+						&dispatch->runtime->shutting_down, 0, 0) == 0
+				&& !dispatch->pending_publish
+				&& dispatch->cleanup_kind == CK_NET_ACCEPT_CLEANUP_NONE)
+		{
+			dispatch->pending_publish_handle = handle;
+			dispatch->pending_publish = 1;
+			deferred = 1;
+		}
+		LeaveCriticalSection(&dispatch->lock);
+		if (deferred)
+		{
+			return 0;
+		}
+	}
 	if (result != 0)
 	{
+		int cleanup_result = ck_net_accept_dispatch_cleanup_handle(
+				dispatch, &handle);
+		return cleanup_result == 0 ? result : cleanup_result;
+	}
+	return 0;
+}
+
+int ck_net_iocp_accept_dispatch_retry_publish(
+		ck_net_iocp_accept_dispatch_t *dispatch)
+{
+	ck_net_connection_handle_t handle;
+	int result;
+	int post_next = 0;
+
+	if (dispatch == NULL || !dispatch->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	memset(&handle, 0, sizeof(handle));
+	EnterCriticalSection(&dispatch->lock);
+	if (!dispatch->pending_publish)
+	{
+		LeaveCriticalSection(&dispatch->lock);
+		return 0;
+	}
+	if (dispatch->state != CK_NET_ACCEPT_DISPATCH_RUNNING)
+	{
+		LeaveCriticalSection(&dispatch->lock);
+		return -WSAESHUTDOWN;
+	}
+	if (dispatch->publish_retry_in_progress)
+	{
+		LeaveCriticalSection(&dispatch->lock);
+		return -ERROR_BUSY;
+	}
+	dispatch->publish_retry_in_progress = 1;
+	(void)ResetEvent(dispatch->idle_event);
+	InterlockedIncrement(&dispatch->active_accept_callbacks);
+	handle = dispatch->pending_publish_handle;
+	LeaveCriticalSection(&dispatch->lock);
+
+	/*
+	 * Each attempt owns a fresh, short submission reservation. Never wait for
+	 * a notifier lock while retaining admission; ERROR_BUSY leaves the exact
+	 * same handle with this dispatcher for a later retry.
+	 */
+	result = ck_net_runtime_submission_enter(dispatch->runtime);
+	if (result == 0)
+	{
+		result = dispatch->publish(dispatch->publish_context, &handle);
+		ck_net_runtime_submission_leave(dispatch->runtime);
 		if (result > 0)
 		{
 			result = -ERROR_INVALID_DATA;
 		}
-		{
-			int cleanup_result = ck_net_accept_dispatch_cleanup_handle(
-					dispatch, &handle);
-			return cleanup_result == 0 ? result : cleanup_result;
-		}
 	}
-	return 0;
+
+	EnterCriticalSection(&dispatch->lock);
+	if (result == 0)
+	{
+		dispatch->pending_publish = 0;
+		memset(&dispatch->pending_publish_handle, 0,
+				sizeof(dispatch->pending_publish_handle));
+		post_next = dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING;
+	}
+	else if (result != -ERROR_BUSY
+			&& dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING
+			&& dispatch->cleanup_kind == CK_NET_ACCEPT_CLEANUP_NONE)
+	{
+		dispatch->cleanup_kind = CK_NET_ACCEPT_CLEANUP_HANDLE;
+		dispatch->cleanup_handle = handle;
+		dispatch->pending_publish = 0;
+		memset(&dispatch->pending_publish_handle, 0,
+				sizeof(dispatch->pending_publish_handle));
+		dispatch->state = CK_NET_ACCEPT_DISPATCH_FAILED;
+		ck_net_accept_dispatch_record_error(dispatch, (DWORD)(-result));
+	}
+	dispatch->publish_retry_in_progress = 0;
+	InterlockedDecrement(&dispatch->active_accept_callbacks);
+	ck_net_accept_dispatch_set_idle_locked(dispatch);
+	LeaveCriticalSection(&dispatch->lock);
+
+	if (result == 0 && post_next)
+	{
+		return ck_net_accept_dispatch_post_next(dispatch);
+	}
+	return result;
 }
 
 static int ck_net_accept_dispatch_accept_completion(
@@ -593,14 +706,31 @@ int ck_net_iocp_accept_dispatch_retry_cleanup(
 	}
 
 	EnterCriticalSection(&dispatch->lock);
-	if (dispatch->cleanup_in_progress)
+	if (dispatch->cleanup_in_progress || dispatch->publish_retry_in_progress)
 	{
 		LeaveCriticalSection(&dispatch->lock);
 		return -ERROR_BUSY;
 	}
 	dispatch->cleanup_in_progress = 1;
 	kind = dispatch->cleanup_kind;
-	handle = dispatch->cleanup_handle;
+	if (kind == CK_NET_ACCEPT_CLEANUP_NONE && dispatch->pending_publish)
+	{
+		if (dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING)
+		{
+			dispatch->cleanup_in_progress = 0;
+			LeaveCriticalSection(&dispatch->lock);
+			return -ERROR_BUSY;
+		}
+		kind = CK_NET_ACCEPT_CLEANUP_HANDLE;
+		handle = dispatch->pending_publish_handle;
+		dispatch->pending_publish = 0;
+		memset(&dispatch->pending_publish_handle, 0,
+				sizeof(dispatch->pending_publish_handle));
+	}
+	else
+	{
+		handle = dispatch->cleanup_handle;
+	}
 	connection = dispatch->cleanup_connection;
 	socket_value = dispatch->cleanup_socket;
 	dispatch->cleanup_kind = CK_NET_ACCEPT_CLEANUP_NONE;
@@ -679,6 +809,7 @@ int ck_net_iocp_accept_dispatch_destroy(
 	busy = dispatch->state != CK_NET_ACCEPT_DISPATCH_STOPPING
 			|| dispatch->accept_pending || dispatch->cleanup_in_progress
 			|| dispatch->cleanup_kind != CK_NET_ACCEPT_CLEANUP_NONE
+			|| dispatch->pending_publish || dispatch->publish_retry_in_progress
 			|| InterlockedCompareExchange(
 					&dispatch->active_accept_callbacks, 0, 0) != 0;
 	LeaveCriticalSection(&dispatch->lock);

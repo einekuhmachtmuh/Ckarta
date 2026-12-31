@@ -465,10 +465,213 @@ static void ck_net_consumer_drain_waits_for_body_ack(void)
 	puts("CKARTA_IOCP_CONNECTION_CONSUMER_DRAIN_BODY_ACK_OK");
 }
 
+
+typedef struct ck_net_consumer_lock_gate
+{
+	CRITICAL_SECTION *lock;
+	HANDLE entered_event;
+	HANDLE release_event;
+} ck_net_consumer_lock_gate_t;
+
+static unsigned __stdcall ck_net_consumer_lock_gate_main(void *opaque)
+{
+	ck_net_consumer_lock_gate_t *gate =
+			(ck_net_consumer_lock_gate_t *)opaque;
+
+	EnterCriticalSection(gate->lock);
+	(void)SetEvent(gate->entered_event);
+	if (WaitForSingleObject(gate->release_event, 5000) != WAIT_OBJECT_0)
+	{
+		LeaveCriticalSection(gate->lock);
+		return 1;
+	}
+	LeaveCriticalSection(gate->lock);
+	return 0;
+}
+
+static void ck_net_consumer_wait_pending_publish(
+		ck_net_iocp_accept_dispatch_t *dispatch)
+{
+	DWORD elapsed;
+
+	for (elapsed = 0; elapsed < 5000U; elapsed++)
+	{
+		int pending;
+
+		EnterCriticalSection(&dispatch->lock);
+		pending = dispatch->pending_publish
+				&& InterlockedCompareExchange(
+						&dispatch->active_accept_callbacks, 0, 0) == 0;
+		LeaveCriticalSection(&dispatch->lock);
+		if (pending)
+		{
+			return;
+		}
+		Sleep(1);
+	}
+	assert(0);
+}
+
+static void ck_net_consumer_deferred_publish_retry(void)
+{
+	ck_net_runtime_t runtime;
+	ck_net_connection_registry_t registry;
+	ck_net_listener_t listener;
+	ck_net_iocp_connection_consumer_t consumer;
+	ck_net_iocp_worker_pool_t workers;
+	ck_net_iocp_accept_dispatch_t dispatch;
+	ck_net_consumer_lock_gate_t gate;
+	ck_net_connection_handle_t handle;
+	SOCKADDR_IN local_address;
+	SOCKET client = INVALID_SOCKET;
+	HANDLE lock_thread;
+	uintptr_t thread_value;
+
+	memset(&runtime, 0, sizeof(runtime));
+	memset(&registry, 0, sizeof(registry));
+	memset(&listener, 0, sizeof(listener));
+	memset(&consumer, 0, sizeof(consumer));
+	memset(&workers, 0, sizeof(workers));
+	memset(&dispatch, 0, sizeof(dispatch));
+	memset(&gate, 0, sizeof(gate));
+	memset(&handle, 0, sizeof(handle));
+	memset(&local_address, 0, sizeof(local_address));
+
+	ck_net_consumer_start_runtime(&runtime, &registry, &listener,
+			&consumer, &local_address);
+	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
+			ck_net_iocp_connection_consumer_publish, &consumer,
+			ck_net_iocp_connection_consumer_completion, &consumer) == 0);
+	assert(ck_net_iocp_worker_pool_start(&workers, &runtime, 1,
+			ck_net_iocp_accept_dispatch_completion, &dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
+
+	gate.lock = &consumer.lock;
+	gate.entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	gate.release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(gate.entered_event != NULL && gate.release_event != NULL);
+	thread_value = _beginthreadex(NULL, 0, ck_net_consumer_lock_gate_main,
+			&gate, 0, NULL);
+	assert(thread_value != 0);
+	lock_thread = (HANDLE)thread_value;
+	assert(WaitForSingleObject(gate.entered_event, 5000) == WAIT_OBJECT_0);
+
+	client = ck_net_consumer_connect(&local_address);
+	ck_net_consumer_wait_pending_publish(&dispatch);
+	EnterCriticalSection(&dispatch.lock);
+	assert(dispatch.state == CK_NET_ACCEPT_DISPATCH_RUNNING);
+	assert(!dispatch.accept_pending);
+	assert(dispatch.pending_publish);
+	assert(dispatch.pending_publish_handle.generation != 0);
+	assert(InterlockedCompareExchange(&dispatch.first_error, 0, 0) == 0);
+	LeaveCriticalSection(&dispatch.lock);
+
+	assert(SetEvent(gate.release_event));
+	assert(WaitForSingleObject(lock_thread, 5000) == WAIT_OBJECT_0);
+	assert(CloseHandle(lock_thread));
+	assert(CloseHandle(gate.entered_event));
+	assert(CloseHandle(gate.release_event));
+	EnterCriticalSection(&consumer.lock);
+	assert(consumer.count == 0);
+	LeaveCriticalSection(&consumer.lock);
+	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch) == 0);
+	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
+	assert(ck_net_iocp_connection_consumer_accept_next(&consumer, &handle) == 1);
+	assert(handle.generation != 0);
+	EnterCriticalSection(&dispatch.lock);
+	assert(!dispatch.pending_publish);
+	assert(dispatch.accept_pending);
+	LeaveCriticalSection(&dispatch.lock);
+
+	assert(closesocket(client) == 0);
+	client = INVALID_SOCKET;
+	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
+	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
+	ck_net_consumer_drain_until_idle(&consumer);
+	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
+	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
+	assert(ck_net_iocp_connection_consumer_destroy(&consumer) == 0);
+	assert(ck_net_connection_registry_destroy(&registry) == 0);
+	assert(ck_net_runtime_destroy(&runtime) == 0);
+	puts("CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_RETRY_OK");
+}
+
+static void ck_net_consumer_deferred_publish_shutdown_cleanup(void)
+{
+	ck_net_runtime_t runtime;
+	ck_net_connection_registry_t registry;
+	ck_net_listener_t listener;
+	ck_net_iocp_connection_consumer_t consumer;
+	ck_net_iocp_worker_pool_t workers;
+	ck_net_iocp_accept_dispatch_t dispatch;
+	ck_net_consumer_lock_gate_t gate;
+	SOCKADDR_IN local_address;
+	SOCKET client = INVALID_SOCKET;
+	HANDLE lock_thread;
+	uintptr_t thread_value;
+
+	memset(&runtime, 0, sizeof(runtime));
+	memset(&registry, 0, sizeof(registry));
+	memset(&listener, 0, sizeof(listener));
+	memset(&consumer, 0, sizeof(consumer));
+	memset(&workers, 0, sizeof(workers));
+	memset(&dispatch, 0, sizeof(dispatch));
+	memset(&gate, 0, sizeof(gate));
+	memset(&local_address, 0, sizeof(local_address));
+
+	ck_net_consumer_start_runtime(&runtime, &registry, &listener,
+			&consumer, &local_address);
+	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
+			ck_net_iocp_connection_consumer_publish, &consumer,
+			ck_net_iocp_connection_consumer_completion, &consumer) == 0);
+	assert(ck_net_iocp_worker_pool_start(&workers, &runtime, 1,
+			ck_net_iocp_accept_dispatch_completion, &dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
+
+	gate.lock = &consumer.lock;
+	gate.entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	gate.release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(gate.entered_event != NULL && gate.release_event != NULL);
+	thread_value = _beginthreadex(NULL, 0, ck_net_consumer_lock_gate_main,
+			&gate, 0, NULL);
+	assert(thread_value != 0);
+	lock_thread = (HANDLE)thread_value;
+	assert(WaitForSingleObject(gate.entered_event, 5000) == WAIT_OBJECT_0);
+
+	client = ck_net_consumer_connect(&local_address);
+	ck_net_consumer_wait_pending_publish(&dispatch);
+	assert(SetEvent(gate.release_event));
+	assert(WaitForSingleObject(lock_thread, 5000) == WAIT_OBJECT_0);
+	assert(CloseHandle(lock_thread));
+	assert(CloseHandle(gate.entered_event));
+	assert(CloseHandle(gate.release_event));
+
+	/* STOPPING transfers the retained handle to retryable cleanup. */
+	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
+	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
+	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
+	assert(InterlockedCompareExchange(
+			&runtime.active_connections, 0, 0) == 0);
+	assert(closesocket(client) == 0);
+	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
+	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
+	assert(ck_net_iocp_connection_consumer_destroy(&consumer) == 0);
+	assert(ck_net_connection_registry_destroy(&registry) == 0);
+	assert(ck_net_runtime_destroy(&runtime) == 0);
+	puts("CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK");
+}
+
 int main(void)
 {
 	ck_net_consumer_http_ingress_and_cancel();
 	ck_net_consumer_drain_waits_for_body_ack();
 	ck_net_consumer_admitted_lease_survives_shutdown();
+	ck_net_consumer_deferred_publish_retry();
+	ck_net_consumer_deferred_publish_shutdown_cleanup();
 	return 0;
 }

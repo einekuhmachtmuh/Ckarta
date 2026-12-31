@@ -40,6 +40,9 @@ typedef struct ck_net_iocp_accept_dispatch
 	SOCKET cleanup_socket;
 	ck_net_connection_t *cleanup_connection;
 	ck_net_connection_handle_t cleanup_handle;
+	ck_net_connection_handle_t pending_publish_handle;
+	int pending_publish;
+	int publish_retry_in_progress;
 	int cleanup_in_progress;
 	int accept_pending;
 	ck_net_accept_dispatch_state_t state;
@@ -53,6 +56,9 @@ typedef struct ck_net_iocp_accept_dispatch
  * it into a bounded queue; on error, do not retain it. The callback runs
  * inside runtime admission, so begin_shutdown waits for it to return. It must
  * be a bounded nonblocking enqueue; it must not call JNI or Servlet code.
+ * Return -ERROR_BUSY only for transient try-lock contention. The dispatcher
+ * retains one deferred handle per listener and pauses new AcceptEx until
+ * retry_publish succeeds or shutdown hands that handle to retry_cleanup().
  */
 int ck_net_iocp_accept_dispatch_init(
 		ck_net_iocp_accept_dispatch_t *dispatch,
@@ -74,6 +80,15 @@ int ck_net_iocp_accept_dispatch_completion(
 		void *context, const ck_net_iocp_completion_t *completion);
 
 /*
+ * Retry one deferred notifier publication. A zero result means that no handle
+ * was pending or that ownership transferred to the notifier. -ERROR_BUSY
+ * leaves the handle pending for a later retry. Call outside notifier locks;
+ * each attempt obtains and releases its own runtime submission reservation.
+ */
+int ck_net_iocp_accept_dispatch_retry_publish(
+		ck_net_iocp_accept_dispatch_t *dispatch);
+
+/*
  * Stop admission before ck_net_runtime_begin_shutdown(): sets STOPPING and closes
  * the listener so in-flight ACCEPT callbacks can observe the stop before a
  * later WSAESHUTDOWN publication rejection. After every dispatcher is
@@ -86,7 +101,10 @@ int ck_net_iocp_accept_dispatch_stop(
 int ck_net_iocp_accept_dispatch_wait_idle(
 		ck_net_iocp_accept_dispatch_t *dispatch, DWORD timeout_ms);
 
-/* Retries a retained socket, unpublished connection, or registry handle. */
+/*
+ * Retries retained cleanup resources. After stop and wait_idle, this also
+ * retires a deferred publish handle that was never transferred to the notifier.
+ */
 int ck_net_iocp_accept_dispatch_retry_cleanup(
 		ck_net_iocp_accept_dispatch_t *dispatch);
 

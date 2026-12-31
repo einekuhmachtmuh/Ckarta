@@ -42,19 +42,33 @@ static void ck_net_completion_router_receive_exact(
 }
 
 static SOCKET ck_net_completion_router_connect(
-		const SOCKADDR_IN *address)
+		const SOCKADDR_STORAGE *address, int address_length)
 {
-	SOCKET socket_value = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
-			NULL, 0, 0);
+	SOCKET socket_value;
 	DWORD timeout_ms = 5000;
+	int expected_length;
 
+	assert(address != NULL);
+	if (address->ss_family == AF_INET)
+	{
+		expected_length = (int)sizeof(SOCKADDR_IN);
+	}
+	else
+	{
+		assert(address->ss_family == AF_INET6);
+		expected_length = (int)sizeof(SOCKADDR_IN6);
+	}
+	assert(address_length == expected_length);
+
+	socket_value = WSASocketW(address->ss_family, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, 0);
 	assert(socket_value != INVALID_SOCKET);
 	assert(setsockopt(socket_value, SOL_SOCKET, SO_RCVTIMEO,
 			(const char *)&timeout_ms, (int)sizeof(timeout_ms)) == 0);
 	assert(setsockopt(socket_value, SOL_SOCKET, SO_SNDTIMEO,
 			(const char *)&timeout_ms, (int)sizeof(timeout_ms)) == 0);
 	assert(connect(socket_value, (const SOCKADDR *)address,
-			(int)sizeof(*address)) == 0);
+			address_length) == 0);
 	return socket_value;
 }
 
@@ -142,19 +156,51 @@ static void ck_net_completion_router_close_connection(
 static void ck_net_completion_router_open_listener(
 		ck_net_runtime_t *runtime,
 		ck_net_listener_t *listener,
-		SOCKADDR_IN *local_address)
+		int address_family,
+		SOCKADDR_STORAGE *local_address,
+		int *local_address_length)
 {
-	SOCKADDR_IN bind_address;
+	if (address_family == AF_INET)
+	{
+		SOCKADDR_IN bind_address;
 
-	memset(&bind_address, 0, sizeof(bind_address));
-	bind_address.sin_family = AF_INET;
-	bind_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	bind_address.sin_port = 0;
-	assert(ck_net_listener_open(runtime, listener, &bind_address, 8) == 0);
-	assert(ck_net_listener_get_local_address(listener, local_address) == 0);
+		memset(&bind_address, 0, sizeof(bind_address));
+		bind_address.sin_family = AF_INET;
+		bind_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		bind_address.sin_port = 0;
+		assert(ck_net_listener_open_sockaddr(runtime, listener,
+				(const SOCKADDR *)&bind_address,
+				(int)sizeof(bind_address), 8) == 0);
+	}
+	else
+	{
+		SOCKADDR_IN6 bind_address;
+		DWORD ipv6_only = 0;
+		int option_length = (int)sizeof(ipv6_only);
+
+		assert(address_family == AF_INET6);
+		memset(&bind_address, 0, sizeof(bind_address));
+		bind_address.sin6_family = AF_INET6;
+		assert(InetPtonA(AF_INET6, "::1", &bind_address.sin6_addr) == 1);
+		bind_address.sin6_port = 0;
+		assert(ck_net_listener_open_sockaddr(runtime, listener,
+				(const SOCKADDR *)&bind_address,
+				(int)sizeof(bind_address), 8) == 0);
+		assert(getsockopt(listener->socket, IPPROTO_IPV6, IPV6_V6ONLY,
+				(char *)&ipv6_only, &option_length) == 0);
+		assert(option_length == (int)sizeof(ipv6_only));
+		assert(ipv6_only == 1);
+	}
+
+	*local_address_length = (int)sizeof(*local_address);
+	assert(ck_net_listener_get_local_sockaddr(listener, local_address,
+			local_address_length) == 0);
+	assert(local_address->ss_family == address_family);
+	assert(*local_address_length == (address_family == AF_INET
+			? (int)sizeof(SOCKADDR_IN) : (int)sizeof(SOCKADDR_IN6)));
 }
 
-static void ck_net_completion_router_multi_listener(void)
+static void ck_net_completion_router_mixed_family(void)
 {
 	static const char request_one[] =
 			"GET /listener-one HTTP/1.1\r\nHost: localhost\r\n\r\n";
@@ -172,8 +218,10 @@ static void ck_net_completion_router_multi_listener(void)
 	ck_net_completion_router_test_context_t test_context;
 	ck_net_connection_handle_t handle_one;
 	ck_net_connection_handle_t handle_two;
-	SOCKADDR_IN address_one;
-	SOCKADDR_IN address_two;
+	SOCKADDR_STORAGE address_one;
+	SOCKADDR_STORAGE address_two;
+	int address_one_length = 0;
+	int address_two_length = 0;
 	SOCKET client_one = INVALID_SOCKET;
 	SOCKET client_two = INVALID_SOCKET;
 	const ck_http_request_t *request = NULL;
@@ -202,9 +250,9 @@ static void ck_net_completion_router_multi_listener(void)
 	assert(ck_net_iocp_connection_consumer_init(&consumer, &registry,
 			ck_net_completion_router_send_fallback, &test_context) == 0);
 	ck_net_completion_router_open_listener(&runtime, &listener_one,
-			&address_one);
+			AF_INET, &address_one, &address_one_length);
 	ck_net_completion_router_open_listener(&runtime, &listener_two,
-			&address_two);
+			AF_INET6, &address_two, &address_two_length);
 
 	assert(ck_net_iocp_accept_dispatch_init(&dispatch_one, &listener_one,
 			&registry, ck_net_iocp_connection_consumer_publish,
@@ -235,12 +283,14 @@ static void ck_net_completion_router_multi_listener(void)
 	assert(ck_net_iocp_accept_dispatch_start(&dispatch_one) == 0);
 	assert(ck_net_iocp_accept_dispatch_start(&dispatch_two) == 0);
 
-	client_one = ck_net_completion_router_connect(&address_one);
+	client_one = ck_net_completion_router_connect(&address_one,
+			address_one_length);
 	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
 	assert(ck_net_iocp_connection_consumer_accept_next(
 			&consumer, &handle_one) == 1);
 
-	client_two = ck_net_completion_router_connect(&address_two);
+	client_two = ck_net_completion_router_connect(&address_two,
+			address_two_length);
 	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
 	assert(ck_net_iocp_connection_consumer_accept_next(
 			&consumer, &handle_two) == 1);
@@ -254,10 +304,16 @@ static void ck_net_completion_router_multi_listener(void)
 	assert(ck_net_completion_router_next_ready(&consumer, &handle_one,
 			&request, &transport_error) == CK_NET_HTTP_INPUT_REQUEST_COMPLETE);
 	assert(request != NULL);
+	assert(request->target.length == sizeof("/listener-one") - 1U);
+	assert(memcmp(request->target.data, "/listener-one",
+			sizeof("/listener-one") - 1U) == 0);
 	request = NULL;
 	assert(ck_net_completion_router_next_ready(&consumer, &handle_two,
 			&request, &transport_error) == CK_NET_HTTP_INPUT_REQUEST_COMPLETE);
 	assert(request != NULL);
+	assert(request->target.length == sizeof("/listener-two") - 1U);
+	assert(memcmp(request->target.data, "/listener-two",
+			sizeof("/listener-two") - 1U) == 0);
 
 	result = ck_net_connection_post_send(
 			consumer.entries[handle_one.slot_index].lease.connection,
@@ -296,9 +352,9 @@ static void ck_net_completion_router_multi_listener(void)
 	assert(ck_net_iocp_connection_consumer_close(&consumer,
 			&handle_two) == -ERROR_BUSY);
 
-	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch_one) == 0);
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch_two) == 0);
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch_one, 5000) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch_two, 5000) == 0);
 
@@ -322,12 +378,13 @@ static void ck_net_completion_router_multi_listener(void)
 	assert(ck_net_connection_registry_destroy(&registry) == 0);
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 	assert(CloseHandle(test_context.send_event));
+	puts("CKARTA_IOCP_COMPLETION_ROUTER_MIXED_IPV4_IPV6_OK");
 	puts("CKARTA_IOCP_COMPLETION_ROUTER_MULTI_LISTENER_OK");
 	puts("CKARTA_IOCP_COMPLETION_ROUTER_SEND_FALLBACK_OK");
 }
 
 int main(void)
 {
-	ck_net_completion_router_multi_listener();
+	ck_net_completion_router_mixed_family();
 	return 0;
 }

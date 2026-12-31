@@ -12,7 +12,7 @@ The baseline HEAD was 213d5f6462f6a5fcd3dfee7a8c4c963fe3be51bc; exact-head Windo
 
 The functional implementation commit is bd8f528392634b42c99d2ed4890d3fc98a16d08e. Exact-head Windows UCRT64 Actions run #1340 / ID 52920978296 completed successfully: environment verification, Debug Build/test, Release build, Clean and post-job cleanup all passed. The new CKARTA_CONFIG_LOAD_TRANSACTION_OK marker appeared exactly once.
 
-A final formatting audit found and corrected a violation of the repository's Tab-indentation rule. Commit 9f78699cd0ec145cee886188d5dd30990e8af1c5 changes only indentation in the two new C files. Its exact-head Actions run #1342 / ID 52921354521 was IN PROGRESS when this report was last updated. Therefore the functional implementation is CI-verified; the final whitespace-only commit is awaiting its own exact-head result.
+The final source/test commit is 9f78699cd0ec145cee886188d5dd30990e8af1c5; it only normalizes leading indentation in c/config/ck_config.c and tests/config_load_test.c to comply with the repository's Tab indentation rule. Its exact-head Windows UCRT64 Actions run #1342 / ID 52921354521 also completed successfully. Environment verification, Debug Build/test, Release build, Clean and post-job cleanup all passed. The job log contains exactly one CKARTA_CONFIG_LOAD_TRANSACTION_OK marker and exactly one Debug and Release CKARTA_BUILD_OK marker.
 
 ## Implementation
 
@@ -30,9 +30,9 @@ RFC 9112 parser/framing, network I/O, socket ownership, and Java/JNI/JVM paths w
 
 ## Verification and limitations
 
-The functional implementation's Windows UCRT64 run #1340 passed every job step and reported the new regression marker exactly once. The whitespace-only final source commit's run #1342 was still in progress at last check. No local MSYS2/UCRT64 build or test was executed in this environment. The user's earlier local-test result predates this slice and is not used as evidence for it.
+The final source/test commit's exact-head Windows UCRT64 run #1342 passed all workflow steps, including Debug Build/test, Release build, Clean and post-job cleanup. CKARTA_CONFIG_LOAD_TRANSACTION_OK, Debug CKARTA_BUILD_OK and Release CKARTA_BUILD_OK each appeared exactly once. The functional commit #1340 also passed; #1342 is the exact verification for the final C source/test tree.
 
-The GitHub branch/tree and conditional ref updates were checked. This environment has no access to the user's local Git checkout, so local uncommitted changes or local git status cannot be reported.
+No local MSYS2/UCRT64 build or test was executed in this environment. The user's earlier local-test result predates this slice and is not used as evidence for it. This environment does not have access to the user's local Git checkout, so local uncommitted changes or local git status cannot be reported.
 
 ## Documentation
 

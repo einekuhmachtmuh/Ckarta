@@ -1155,3 +1155,11 @@ make: *** [Makefile:10: test] Error 1
 - Exact-head Windows UCRT64 Actions run #1340 / ID 52920978296 completed with conclusion success on implementation commit bd8f528392634b42c99d2ed4890d3fc98a16d08e. UCRT64 and JDK 21 setup, environment verification, Debug Build/test, Release build, Clean and post-job cleanup all succeeded. The job log contains exactly one CKARTA_CONFIG_LOAD_TRANSACTION_OK marker.
 - A final NAMING_CONVENTIONS audit found that the new C helper/function and test used spaces rather than the mandated Tab indentation. Corrected only leading indentation in c/config/ck_config.c and tests/config_load_test.c; no tokens or behavior changed. The formatting-only commit is 9f78699cd0ec145cee886188d5dd30990e8af1c5.
 - Exact-head Windows UCRT64 Actions run #1342 / ID 52921354521 for the formatting commit was IN PROGRESS at this entry. The functional implementation is verified by #1340; the final whitespace-only follow-up remains pending its own exact-head run.
+
+
+## 2026-12-31 — Exact-head verification of final C source formatting commit
+
+- Windows UCRT64 Actions run #1342 / ID 52921354521 completed with conclusion success on exact source/test HEAD 9f78699cd0ec145cee886188d5dd30990e8af1c5.
+- Environment verification, Debug Build/test, Release build, generated-build cleanup and all post-job cleanup steps completed successfully.
+- The job log contains exactly one CKARTA_CONFIG_LOAD_TRANSACTION_OK marker, exactly one CKARTA_BUILD_OK mode=debug marker, and exactly one CKARTA_BUILD_OK mode=release marker. The PE import-closure audit marker appears three times for the product and relevant test/probe executables; this is expected by the build targets, not a duplicate config-test result.
+- The only source/test change after the previously functionally verified bd8f528 commit was leading-whitespace normalization in c/config/ck_config.c and tests/config_load_test.c to comply with the repository's Tab indentation rule. No behavior was changed by that follow-up.

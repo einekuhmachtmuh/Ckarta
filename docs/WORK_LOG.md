@@ -1246,3 +1246,11 @@ Limits retained:
 - OpenSSL 4.1.1 source inspection showed that `X509_VERIFY_PARAM_new()` initializes the raw field to `-1`, and `X509_VERIFY_PARAM_get_depth()` returns that stored field. The `default` parameter table separately specifies depth 100; `X509_STORE_CTX_init()` applies that default to the actual verification context. This is the intended distinction: raw context setting is unset (-1), effective verification default is 100.
 - Corrected the test in commit `d174e5d51998c4cec7c1d8aec5d9df88d575ef31` to assert both the raw `SSL_CTX` sentinel and the effective `X509_STORE_CTX` default, while retaining explicit 0/1 readback tests. No production depth-setting code was changed for this correction. Exact-head UCRT64 run for the correction is pending.
 - Pinned source links: `crypto/x509/x509_vpm.c` lines 372–383 and 935–948; `crypto/x509/x509_vfy.c` lines 3239–3252 at OpenSSL tag `openssl-4.1.1`. No OpenSSL source was copied.
+
+
+## 2026-12-31 — Exact-head Windows UCRT64 verification completed
+
+- Source/test commit `d174e5d51998c4cec7c1d8aec5d9df88d575ef31` passed exact-head Windows x64 MSYS2 UCRT64/OpenSSL 4.1.1 + OpenJDK 21 Actions run #1363 / ID 52964066907: environment verification, full Debug build/test, Release build, generated-build cleanup and post-job cleanup.
+- TLS markers included `CKARTA_TLS_CLIENT_CERT_VERIFY_DEPTH_OK`, `CKARTA_TLS_CLIENT_CERT_CRL_CHECK_OK`, `CKARTA_TLS_EARLY_DATA_DISABLED_OK` and `CKARTA_TLS_ENGINE_TEST_OK`. Config/startup markers included `CKARTA_CONFIG_LOAD_TRANSACTION_OK`, `CKARTA_TLS_CLIENT_CRL_CONFIG_OK` and `CKARTA_TLS_CLIENT_VERIFY_DEPTH_CONFIG_OK`. Debug and Release `CKARTA_BUILD_OK` markers appeared.
+- Documentation-aligned HEAD `9aea40d8ae2783df4b67b927700a365230856c33` also passed exact-head Actions run #1364 / ID 52964200327 through the same environment, Debug, Release and cleanup stages.
+- This is GitHub Actions evidence; no local MSYS2 UCRT64 execution is claimed. No sanitizer, fuzz campaign, multi-intermediate client-chain handshake test, Servlet TCK or production listener/identity integration is claimed.

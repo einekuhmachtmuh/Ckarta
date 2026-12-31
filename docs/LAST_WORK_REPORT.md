@@ -12,7 +12,9 @@ Add opt-in `tls_client_verify_depth` for mTLS client-certificate path verificati
 - Test assertion correction: `a88455ba6745a8f1b956b23a59e1c925775ee0e2` (restored an existing `assert` after review caught an overly broad test-edit transformation).
 - OpenSSL default-depth test correction: `d174e5d51998c4cec7c1d8aec5d9df88d575ef31`
 - Documentation alignment: `dfc2a9efc9437a97dc33a996e62dda224f8c2320`
-- First exact-head UCRT64 run #1361 / ID 52963461783: failed in the TLS test because it expected the raw unset `SSL_CTX` parameter getter to return 100. The config/startup tests passed. Corrected source/test commit is pending a new exact-head run.
+- First exact-head UCRT64 run #1361 / ID 52963461783: failed in the TLS test because it expected the raw unset `SSL_CTX` parameter getter to return 100. The config/startup tests passed. This was a test-expectation error; the corrected test distinguishes raw sentinel `-1` from the effective verification-context default 100.
+- Exact-head Windows UCRT64 run #1363 / ID 52964066907 passed the corrected source/test commit through environment verification, Debug build/test, Release build, generated-build cleanup and post-job cleanup.
+- Documentation-aligned HEAD `9aea40d8ae2783df4b67b927700a365230856c33` passed exact-head Windows UCRT64 run #1364 / ID 52964200327 through the same stages.
 
 ## Implementation
 
@@ -25,16 +27,15 @@ Add opt-in `tls_client_verify_depth` for mTLS client-certificate path verificati
 
 ## Verification
 
-- Source/test correction commit: `d174e5d51998c4cec7c1d8aec5d9df88d575ef31`; exact-head Windows UCRT64 Actions pending.
-- Run #1361 / ID 52963461783: UCRT64/OpenJDK 21 environment setup passed; Debug build completed and config/startup checks passed, but TLS test stopped on the incorrect unset-depth getter expectation. It did not reach Release build or cleanup success.
-- No local MSYS2 UCRT64 compiler/build/test was run in this environment.
+- Source/test correction commit `d174e5d51998c4cec7c1d8aec5d9df88d575ef31`: exact-head Windows UCRT64 Actions run #1363 / ID 52964066907 passed environment verification, Debug build/test, Release build, generated-build cleanup and post-job cleanup.
+- Final documentation-aligned HEAD `9aea40d8ae2783df4b67b927700a365230856c33`: exact-head Windows UCRT64 Actions run #1364 / ID 52964200327 passed the same stages.
 
 ## Security and upstream review
 
 - Pinned Nginx 1.30.4 `ngx_http_ssl_module.c`: `ssl_verify_depth` is separate from `ssl_verify_client`, defaults to 1 and is passed into client-certificate path verification.
 - Pinned Tomcat 11.0.25 `SSLHostConfig.java`: depth is stored separately from client-auth mode, defaults to 10 and tracks explicit configuration; `OpenSSLContext.java` passes it to `SSLContext.setVerify`.
 - OpenSSL 4.1 documents effective default depth 100. OpenSSL 4.1.1 source confirms raw parameter unset sentinel `-1`, default table depth 100, and application of that table in `X509_STORE_CTX_init()`. Ckarta preserves the existing effective default and caps explicit values at 100; no upstream code was copied.
-- NGINX TLS advisory history remains a regression prompt for keeping early data disabled and, before production mTLS, binding SNI, certificate/client-auth policy and effective HTTP authority. This slice does not add SNI or production listener policy.
+- NGINX TLS advisory history remains a regression prompt for keeping early data disabled and, before production SNI/mTLS integration, binding SNI, certificate/client-auth policy and effective HTTP authority. Ckarta now has standalone required client-certificate verification but no SNI-driven virtual-host selection or production listener policy; no advisory exposure/equivalence is inferred.
 - No HTTP parser/framing or Java/JNI/JVM code changed. RFC 9112 review and OpenJDK/HotSpot source tracing were not applicable.
 
 ## Limits

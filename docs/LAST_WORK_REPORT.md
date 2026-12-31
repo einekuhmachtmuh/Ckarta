@@ -2,46 +2,57 @@
 
 ## Slice
 
-Required TLS server credential configuration and pre-JVM OpenSSL server-context preparation.
+Add opt-in required TLS client-certificate verification to the standalone OpenSSL server-session engine and its startup configuration.
 
 ## Baseline and commits
 
-- Branch: \`UCRT64-dev\`
-- Parent before slice: \`ef28d19a25f75f25156eed98e54c4c57c9016723\`
-- Code/test commit: \`7855f9251894e0a1812cfe3dc86b902671030e28\`
-- C indentation correction: \`0e615a58abc38468f21ad66fb1c0a78e5ca79ed5\`
-- The exact code/test HEAD above passed Windows UCRT64 workflow [#1348 / ID 52927468608](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52927468608).
+- Branch: `UCRT64-dev`
+- Parent before slice: `70955964e4a8915fbcb1dbeb8164e67b3bb446f7`
+- Code/test commit: `f4ff07c9a378d666876fe9c43fad076572089173`
+- Exact-head Windows UCRT64 Actions run [#1351 / ID 52939185478](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52939185478): success.
 
 ## Implementation
 
-- Added the required \`tls_certificate_chain\` / \`tls_private_key\` directive pair.
-- Extended the transactional configuration snapshot clone/destroy/rollback for both owned path strings and their configured flags.
-- Reject missing or partial TLS credential pairs before committing the configuration.
-- Prepare OpenSSL \`SSL_CTX\` in \`main()\` before JVM bootstrap; \`-t\` and \`-T\` validate actual PEM/key material and local leaf certificate validity. Fail closed on missing, malformed or mismatched material. \`-T\` redacts the private-key path.
-- Added unit rollback tests and a main-level mismatched-key check that verifies failure before JVM startup.
-- Test-only PEM credentials are used only by the build-generated smoke configuration. The tracked default config points to operator-provisioned files under \`conf/tls/\`.
+- Added `tls_client_auth "none"|"required"`; mode defaults to `none`.
+- Added `tls_client_ca`, accepted only when mode is `required`. Required mode rejects an absent CA path; a CA path supplied under mode `none` is rejected.
+- Extended transactional config ownership, clone, rollback and destroy for the client CA path and auth state. `-T` reports the mode and CA path but continues to redact the server private-key path.
+- Added `ck_tls_server_init_with_options()`; existing `ck_tls_server_init()` remains a compatibility wrapper that selects no client auth.
+- Required mode configures the trust store with `SSL_CTX_load_verify_locations()`, separately loads the acceptable issuer-name list with `SSL_load_client_CA_file()` / `SSL_CTX_set_client_CA_list()`, and enables `SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT`.
+- The TLS engine requires a peer certificate object and `SSL_get_verify_result() == X509_V_OK` before reporting handshake completion.
+- Added test-only client CA, trusted identity and untrusted identity fixtures; added positive/negative handshake and config cross-field rollback tests. Build-generated product smoke config explicitly selects `none`.
 
 ## Verification
 
-Exact-head UCRT64/JDK 21 workflow #1348 completed successfully:
+Exact-head Windows UCRT64/JDK 21 workflow #1351 passed:
+- UCRT64/JDK 21 environment verification.
+- Debug build and native/Java test suite.
+- Release build.
+- Generated build cleanup and post-job cleanup.
 
-- Environment verification: passed.
-- Debug build and native/Java test suite: passed.
-- \`CKARTA_CONFIG_LOAD_TRANSACTION_OK\`, \`CKARTA_TLS_CONFIG_FAIL_CLOSED_OK\`, and \`CKARTA_TLS_CONFIGURATION_OK\`: each appeared exactly once.
-- Debug and Release \`CKARTA_BUILD_OK\` markers: each appeared exactly once.
-- Release build, clean-generated-build and post-job cleanup: passed.
+The job log contains exactly one each of:
+- `CKARTA_TLS_CLIENT_CERT_AUTH_REQUIRED_OK`
+- `CKARTA_CONFIG_LOAD_TRANSACTION_OK`
+- `CKARTA_TLS_CONFIG_FAIL_CLOSED_OK`
+- `CKARTA_TLS_CONFIGURATION_OK`
+- `CKARTA_BUILD_OK mode=debug`
+- `CKARTA_BUILD_OK mode=release`
 
-The initial code commit's first workflow attempt failed because one C indentation character sequence was emitted literally as backslash-plus-\`t\`; the correction is isolated in commit \`0e615a58abc38468f21ad66fb1c0a78e5ca79ed5\`, which is the exact HEAD verified by #1348.
+The mTLS test exercises a trusted client cert (success), no client cert (rejected), and an untrusted client chain (rejected). Separate option tests reject required mode without a CA and a CA path when client auth is disabled. Local OpenSSL CLI validation also confirmed the fixture chain outcomes; this is supplementary to, not a replacement for, the Windows CI.
+
+No local MSYS2 UCRT64 build was run in this environment. The exact-head Windows workflow is the source/test verification evidence.
 
 ## Security and upstream review
 
-- Nginx separates server certificate loading from client trust, mTLS, CRL and OCSP configuration; Tomcat similarly separates server certificate/key material from client trust configuration. Ckarta keeps these responsibilities separate.
-- Nginx security-advisory history was reviewed for TLS 1.3 keepalive, early-data and SNI/client-certificate policy. These are regression prompts, not claims that Ckarta is vulnerable.
-- No HTTP parser/framing code changed (RFC 9112 implementation review not applicable to this slice). No Java/JNI/JVM semantics changed (OpenJDK source trace not applicable).
+- Bounded review of Nginx 1.30.4 and Tomcat 11.0.25 distinguished verification mode, trust anchors, acceptable CA names and revocation inputs.
+- OpenSSL 4.1 official API docs were checked for verification flags, trusted locations and acceptable CA name loading. Ckarta loads trust anchors separately from the client CA name list.
+- No upstream source was copied.
+- No HTTP parser/framing changes were made; RFC 9112 review was not applicable. No Java/JNI/JVM changes were made; no OpenJDK source trace was applicable.
 
 ## Explicit limits
 
-- This prepares a TLS server context only; it does not start a socket/listener or complete a handshake.
-- Peer trust, mTLS, SAN/reference-identity policy, revocation, SNI/HTTP authority binding, key ACL/renewal and production network ownership remain pending.
-- No local MSYS2 UCRT64 execution was performed from this environment; the remote Windows UCRT64 CI is the actual test evidence.
-- The remote repository cannot reveal the user's uncommitted local working tree.
+- No CRL/OCSP revocation checking or explicit verification-depth policy.
+- No client certificate to application-principal mapping or authorization.
+- No client reference-identity, SNI certificate-policy or HTTP Host/authority binding.
+- No production listener, request dispatch or production TLS transport integration. This slice configures and tests a standalone server-session engine only.
+- Test PEM keys are test-only and must not be used for deployment.
+- The remote repository does not reveal any uncommitted files or changes in the user's local checkout.

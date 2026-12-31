@@ -1190,3 +1190,29 @@ Verification boundary at commit preparation:
 ### Verification follow-up — 2026-12-31
 
 The initial source commit \`7855f9251894e0a1812cfe3dc86b902671030e28\` failed its first exact-head compile because the \`ck_config_set_class_path()\` closing return statement contained a literal backslash-plus-\`t\` rather than a tab. Corrected that one character in \`0e615a58abc38468f21ad66fb1c0a78e5ca79ed5\`. Exact-head Windows UCRT64 workflow #1348 (run ID 52927468608) completed successfully: UCRT64/JDK 21 environment verification, Debug build/test, Release build, clean and post-job cleanup all passed. \`CKARTA_CONFIG_LOAD_TRANSACTION_OK\`, \`CKARTA_TLS_CONFIG_FAIL_CLOSED_OK\` and \`CKARTA_TLS_CONFIGURATION_OK\` each appeared once; Debug/Release \`CKARTA_BUILD_OK\` markers each appeared once. The corrected code commit is the verified source/test commit for this slice.
+
+
+## 2026-12-31 — Required TLS client-certificate verification (standalone engine)
+
+Source/test commit: `f4ff07c9a378d666876fe9c43fad076572089173` (parent `70955964e4a8915fbcb1dbeb8164e67b3bb446f7`). Exact-head Windows UCRT64 Actions run #1351 / ID 52939185478 completed successfully.
+
+Implementation:
+- Added opt-in `tls_client_auth "none"|"required"` and `tls_client_ca` directives. Default is `none`; `required` requires a PEM CA bundle, while an unused CA path is rejected.
+- Extended transactional `ck_config_t` clone/destroy/rollback ownership for `tls_client_ca_path` and the mode flags; `-T` prints the mode/CA path while preserving private-key redaction.
+- Added `ck_tls_server_init_with_options()`; preserved `ck_tls_server_init()` as a default-no-client-auth wrapper. Required mode separately loads trust anchors and acceptable CA issuer names, enables `SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT`, and guards handshake completion on peer certificate presence plus `X509_V_OK`.
+- Added test-only trusted and untrusted client identities and regression cases for trusted handshake success, absent-client-certificate rejection, untrusted-chain rejection, invalid option combinations, and transactional config cross-field failures.
+- Build-generated smoke configuration explicitly uses `tls_client_auth "none"`; tracked `conf/ckarta.conf` documents how an operator would opt in with a CA bundle.
+
+Bounded reference review:
+- Nginx 1.30.4 and Tomcat 11.0.25 keep client verification mode, trust store, acceptable CA names and revocation configuration as distinct controls; their richer policies are reference evidence, not features attributed to Ckarta.
+- OpenSSL 4.1 API documentation was checked for required peer-certificate flags, trusted-location loading and acceptable CA-name list semantics. Ckarta loads the trust bundle separately from the client CA name list.
+- No upstream code was copied. No HTTP parser/framing changes were made, so RFC 9112 review was not applicable. No Java/JNI/JVM behavior changed, so no OpenJDK source trace was required.
+
+Verification:
+- Exact-head UCRT64/JDK 21 run #1351 passed environment verification, Debug Build/test, Release build, Clean and post-job cleanup.
+- The job log contains exactly one each of `CKARTA_TLS_CLIENT_CERT_AUTH_REQUIRED_OK`, `CKARTA_CONFIG_LOAD_TRANSACTION_OK`, `CKARTA_TLS_CONFIG_FAIL_CLOSED_OK`, `CKARTA_TLS_CONFIGURATION_OK`, `CKARTA_BUILD_OK mode=debug` and `CKARTA_BUILD_OK mode=release`.
+- The local OpenSSL command-line check confirmed the trusted client fixture verifies for `sslclient` purpose and the different-key/untrusted chain fails verification. This is fixture validation, not a substitute for the Windows engine tests.
+- No local MSYS2 UCRT64 execution was run from this environment; the authoritative test evidence is the exact-head Windows UCRT64 workflow.
+
+Limits retained:
+- No CRL/OCSP, explicit verification-depth configuration, certificate-to-application-principal mapping, client reference-identity verification, SNI selection/co-binding, HTTP Host/authority binding or production listener/request-dispatch integration. A successful component handshake is not an application authorization identity.

@@ -25,7 +25,7 @@ NEW → COMMITTED → FINISHED
 
 ## Current limits
 
-The output adapter is a standalone/tested slice, not called by a production listener or IOCP worker. It does not implement response header collection/validation, transfer coding, interim 1xx responses, TLS output or the Servlet response facade. The loopback egress test verifies a small serialized response and final SEND result retirement; it does not force partial-send completion or backpressure. Production status mapping, close policy, error handling and global drain remain pending.
+The output adapter is a standalone/tested slice, not called by a production listener or IOCP worker. It does not implement response header collection/validation, transfer coding, interim 1xx responses, TLS application writes or the Servlet response facade. The loopback egress test uses a test-build-only 4 KiB per-submission WSASend limit to force one logical response through multiple real WSASend/IOCP completion continuations and verifies the complete wire bytes and final result retirement. This tests logical continuation, not a provider returning a short byte count for one WSABUF or application-level queue backpressure. A component-level process network drain is tested; production status mapping, close/error policy and main/Servlet integration remain pending.
 
 
 ## Response-header security requirements

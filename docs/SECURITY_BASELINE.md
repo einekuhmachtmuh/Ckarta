@@ -261,7 +261,7 @@ The mandatory concurrency review checklist and version-scoped Apache httpd/Tomca
 - upstream timeout／disconnect
 - JNI lifetime race
 
-## 13. 安全成熟度判定
+### 安全成熟度判定
 
 「網路安全性不得低於 Nginx 與 Tomcat」不能用功能清單直接證明。
 
@@ -278,13 +278,9 @@ Ckarta 只有在以下證據完成後，才能對外宣稱達到相應安全基�
 
 未達成前只能稱為「安全設計目標」，不能稱為「已達成」。
 
-## CGI／FastCGI 額外攻擊面
+## 14. CGI/FastCGI optional-module security
 
-若啟用 CGI／FastCGI，必須額外限制 executable allowlist、child process count、stdin/stdout/stderr buffer、CPU／wall-clock timeout、environment、working directory、client disconnect cancellation 與 child reaping。不得把 HTTP URI 或 query string 直接交給 shell interpretation（Shell 解譯）。完整方案見 docs/CGI_FASTCGI_RESEARCH.md。
-
-## CGI/FastCGI 模組化安全邊界
-
-CGI/FastCGI module 不屬核心安全邊界之外的「免費功能」；啟用後必須額外套用 executable／upstream allowlist、resource limit、timeout、environment、working-directory、client-disconnect cancellation 與 process／socket lifecycle 驗證。核心在未啟用時不得初始化不必要的 CGI execution state。
+CGI/FastCGI is optional and is not part of the core security boundary by default. If enabled, require executable/upstream allowlists, bounded child-process counts and stdin/stdout/stderr buffers, CPU/wall-clock limits, controlled environment and working directory, client-disconnect cancellation, and reliable child reaping. Never pass a request URI or query string to a shell interpreter. When the module is disabled, the core must not initialize its execution state. The module design and threat model belong to [`CGI_FASTCGI_RESEARCH.md`](CGI_FASTCGI_RESEARCH.md).
 
 
 ## Response splitting and future response-header APIs
@@ -301,50 +297,8 @@ https://www.rfc-editor.org/rfc/rfc9112.html
 https://www.rfc-editor.org/rfc/rfc9110.html
 
 
-## 14. Reassessment of secure_advice.txt
+## 16. Historical security review input
 
-The root-level `secure_advice.txt` is a historical review whose stated source baseline is commit `102ba9e`, not the current UCRT64-dev HEAD. GitHub commit comparison shows that the branch was 15 commits ahead and 0 commits behind that baseline before this reassessment, with 17 changed paths. The report's 16 native proof-of-concept results were not independently reproduced in this pass. Its 32 findings therefore remain review inputs, not a verified count of current vulnerabilities.
+The root-level [`secure_advice.txt`](../secure_advice.txt) is a historical source review at commit `102ba9e`. That report states 32 findings (High 13 / Medium 14 / Low 5) and 16 native PoC reproductions at its own baseline. Those are the report's historical claims, not a verified count of current vulnerabilities or current unresolved issues.
 
-### Revalidated in this change
-
-- **RT-1 — JNI dispatch-worker lifetime:** addressed for the JNI smoke runtime. Admission reserves an active-worker reference under the runtime lock before thread creation; allocation/thread-creation failures roll it back; the worker releases it only after its final runtime access. Bootstrap shutdown closes admission and drains that count before Java stop/JVM teardown. A failed join transfers worker-argument cleanup to a race-safe handoff, and runtime destruction refuses while a dispatch worker remains active.
-- **RT-3 — concurrent shutdown join:** addressed. One caller claims `shutdown_joining` while holding the runtime lock and becomes the sole owner of the bootstrap HANDLE wait/close. A concurrent shutdown call returns `ERROR_BUSY` rather than waiting on a HANDLE another caller may close. A failed wait clears the claim but retains the handle and runtime state for a later retry.
-- **RT-4 — completion queue close/partial-consumption:** addressed for the current single-consumer software queue. The ring count, not the number of IOCP wake packets dequeued, is authoritative; partial batch consumption leaves a count that the next wait returns without blocking. Data wake packets are coalesced, blocked publishers are released by close, close-packet posting is retryable, and destroy does not close the IOCP beneath an active waiter.
-- **RT-5 — native runtime state publication:** addressed for the current JNI smoke runtime. `bootstrap_done` is copied while holding the runtime critical section; the VM pointer is published, captured for dispatch workers, and cleared under the same lock; dispatch workers use their captured VM pointer while an active-worker reservation pins VM lifetime. Concurrent `shutdown_status` first-error updates and reads use the runtime lock. This does not establish publication for a future production network runtime.
-- **RT-2 — executor rejection and bootstrap rollback:** partially addressed. `dispatchAsync` returns an internal rejection result when the Java executor is stopped or saturated; the JNI submission caller does not publish completion on rejection, and the native dispatch worker maps it to RESOURCE/503. A separate rollback fix now treats a throwing Java `start()` call as potentially partially initialized: it closes Java admission, closes the queue, drains submitters, and confirms `awaitStopped()` before DestroyJavaVM. The singleton callback binding remains installed through close/drain and is removed only after `DestroyJavaVM` returns `JNI_OK`. Full native-submission saturation-to-FAILED/RESOURCE/503 integration coverage remains open.
-- **JAVA-9 — executor shutdown/JVM lifetime:** partially addressed. Java stop now closes admission and requests executor shutdown; native queue close then wakes blocked completion publishers; native submitters are drained; Java executor termination is checked before DestroyJavaVM. A timeout, interruption, or JNI stop failure skips DestroyJavaVM and retains the VM/runtime/queue/binding. This does not close the separate public-static-entrypoint and task-Error subfindings.
-- **JAVA-1 — native terminal arbitration:** addressed at the current Java/native arbitration boundary. Only `CLAIMED` may publish Java terminal callbacks/state; `ALREADY_SAME`/`ALREADY_DIFFERENT` enters fail-closed `TERMINAL_PENDING`, preventing another terminal publication or new task/listener/recycle. Cycle invalidation precedes `COMPLETED`. A correlated native-winner-to-Java notification path is not yet implemented, so the pending state cannot self-complete.
-- **JAVA-2 — async task/recycle race:** addressed in the Java semantic core. Task/listener admission and local terminal-state publication share a lifecycle lock; a reservation blocks admission while native arbitration runs outside the lock; accepted `start()` tasks are counted until exactly-once finally retirement; `recycle()` rejects while any task remains in flight.
-- **JAVA-3 / JAVA-4 — callback lock and stream close:** these were already corrected before this change. Application ReadListener callbacks and BodySource interest registration execute outside `listenerLock`; `closeStarted` makes stream close at-most-once, while the BodySource contract retains backing storage until in-flight source calls have returned. The existing deterministic tests cover those guarantees.
-- **JAVA-5 — readiness and callback retirement:** partially addressed. Read permits are per-thread, the waiting state is published before readiness observations, and a non-blocking WOULD_BLOCK result is followed by a readiness recheck. Every queued callback now has a rejection-retirement action. If Executor rejects a dispatch, the rejected item and all queued followers are drained under the queue lock; each item's coalescing flag is restored after releasing the lock, and the original rejection is reported. Data-callback retirement republishes `waitingForData`. The deterministic regression covers an accepted data dispatcher followed by queued all-data/error notifications and a rejected next submission. Delivery is not guaranteed while the Executor remains rejecting, and the production native BodySource/request failure integration is absent, so JAVA-5 remains partial.
-
-### Findings retained as open or not yet revalidated
-
-The remaining findings in `secure_advice.txt` are not closed by this patch. This includes the separate IOCP worker-pool startup/exit issue (NET-1), other listener/connection and HTTP parser/framing findings (NET-2 through NET-8 and HTTP-1 through HTTP-6), other request-state/configuration findings (RT-6 through RT-8), and Java ByteBuffer, Servlet adapter and listener-contract findings (JAVA-6 through JAVA-8 and JAVA-10). JAVA-9 is only partially addressed as described above; its remaining public-entrypoint and task-Error concerns are still open. Some of these source files were unchanged between the report's baseline and the pre-review HEAD; they must not be treated as resolved merely because their recommendations are now recorded here.
-
-The next source-level review should prioritize the remaining end-to-end RT-2 saturation/rejection integration test, RT-6 and the open JAVA-9 subfindings, then the independently owned IOCP/connection and HTTP parser findings. Each item must be checked against its current owner, call sites, tests and Windows UCRT64 behavior before being closed. The report's PoCs and all remaining findings require independent reproduction or a documented reason why a finding does not apply.
-
-
-### Verification evidence for the reassessment patch
-
-The lifecycle/security changes were tested on exact commit `60700847f6bdf8bfc18cf6ff8bb404c592e3e2e5` by Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21 Actions [run #1226, ID 52702305574](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52702305574). Environment verification, Debug Build and test, Release build, clean and post-job cleanup all completed successfully. The run log includes debug/release PE mitigation flag `00000160`, JVM import closure `roots=2`, Servlet async API/request and native request smoke markers, plus OpenSSL app-local load probe success. This validates the checked-in JNI/software-completion smoke and standalone IPv4 IOCP loopback test scope; it does not close the production HTTP dispatch/Servlet integration or the remaining findings listed above.
-
-## 15. Verification of executor and completion-queue shutdown changes
-
-The source/test update at commit `81f021960560e36a5246a026a1e8388563416541` passed Windows UCRT64 GitHub Actions [run #1231 / ID 52720394725](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52720394725): Debug Build and test, Release build, Clean and post-job cleanup completed successfully. The Debug test step executes the completion-queue partial-consumption/close, blocked-publisher wakeup, active-waiter destruction regressions and Java executor stop/restart/termination test. This does not close the remaining JAVA-9 subfindings, production network shutdown, Servlet TCK, fuzzing or sanitizer gates.
-
-## 16. Verification of JNI executor rejection backpressure
-
-The partial RT-2 change at exact source/test commit `1bb9e498d3addf8ecb3f2cd56e52dc911c7df64a` passed Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21 Actions [run #1234 / ID 52724758142](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52724758142). Environment verification, Debug `make test`, Release build, Clean and post-job cleanup all completed successfully. The Debug log contains `CKARTA_JAVA_TASK_REJECTED` and `CKARTA_RUNTIME_LIFECYCLE_OK`; PE mitigation and import-closure audits passed in Debug and Release.
-
-The saturation regression exercises the Java rejection branch with the native publisher intentionally not loaded, so it proves the submitter does not call the native completion publisher when the bounded executor rejects work. The changed C JNI integer-return path and RESOURCE/503 mapping compile, and the accepted JNI path is exercised by the smoke test, but a native-submission saturation test proving the full `ck_request_t` failure transition remains open. The independent `ck_call_start` exception/unbind-before-queue-close ordering also remains open. This is not a complete closure of historical RT-2.
-
-## 17. Verification of partial JNI bootstrap-start rollback
-
-The implementation at exact source/test commit `8e37585476427e1e4ff3e119ec57af11a61a47a9` passed Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21 Actions [run #1236 / ID 52729475730](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52729475730). Environment verification, Debug `make test`, Release build, Clean, and all post-job cleanup completed successfully. The Debug log contains `CKARTA_JAVA_PARTIAL_START_ROLLBACK_OK` and `CKARTA_JNI_CALLBACK_BINDING_RETIREMENT_OK`; Servlet async API/request, native request, runtime lifecycle and smoke markers also passed. Debug/Release PE mitigation and import-closure audits passed.
-
-The Java regression injects failure after the executor has been installed and verifies stop/await termination. Native regression verifies that a callback against a closed queue still reaches the bound queue, that successful DestroyJavaVM removes the binding, and that failed DestroyJavaVM retains it. This validates the current JNI smoke rollback path. The separate native-submission saturation-to-FAILED/RESOURCE/503 integration test remains open; this is not complete closure of historical RT-2.
-
-### Per-connection completion-handler lifetime gate
-
-The TLS ingress adapter is now selected by the shared completion router through a single native handler registered on each connection before its first I/O. The connection owner validates completion identity and pins the callback context until callback return; a handler cannot be removed while callbacks, operations or results remain. This prevents a dequeued completion from retaining a dangling TLS transport pointer after the operation result has been released. This lifetime gate does not authenticate peers and does not change the PENDING/BLOCKED requirements for peer trust-chain validation, certificate validity/revocation, DNS/IP reference identity, SNI/Host binding or mTLS. The TLS loopback client deliberately still uses `SSL_VERIFY_NONE` and test credentials, so it is transport regression coverage only.
+Do not mark a finding resolved merely because a similar recommendation appears in a canonical contract. Reassess any reused finding against current source reachability, callers, ownership, tests and Windows UCRT64 behavior. Current security requirements remain in this document and its specialist owners; current implementation state is in `WORK_STATE.md`; dated review/verification history is in `WORK_LOG.md`. The original report is retained as historical input, not as a second live security checklist.

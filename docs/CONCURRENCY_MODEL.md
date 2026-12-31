@@ -1,27 +1,36 @@
 # Ckarta Concurrency Model — UCRT64
 
-## Platform primitives
+## Platform and execution roles
 
 Product concurrency uses C11 atomics and documented Win32 primitives. pthread/winpthreads and POSIX event models are not product dependencies.
 
-Current source:
-- JNI runtime: `_beginthreadex`, HANDLE wait/close, CRITICAL_SECTION, CONDITION_VARIABLE.
-- Software completion ring: CRITICAL_SECTION and CONDITION_VARIABLE.
-- Software completion notification: dedicated IOCP using PostQueuedCompletionStatus/GetQueuedCompletionStatusEx.
-- Request lifecycle: C11 atomics.
+The executable JNI smoke path has a dedicated JVM bootstrap thread, native submission workers, a bounded Java executor and one software-completion consumer. The separate network subsystem has IOCP workers that advance native socket/TLS state and retire I/O; they never execute Servlet/application code.
 
-## Queue behavior
+## Independent completion domains
 
-The completion queue is a fixed 64-record ring. The critical section protects record storage and count; IOCP packets provide notification/count signals, not the memory synchronization itself. One consumer is supported. Producers use condition-variable wait when the ring is full. Close wakes blocked producers and posts a distinct control packet.
+Ckarta currently has two distinct IOCP roles:
 
-## JNI boundary
+- **Software/JNI completion IOCP:** not associated with a Winsock socket. It wakes the single consumer for value-only records in a bounded ring.
+- **Network IOCP:** associated with Winsock sockets and tracked AcceptEx/WSARecv/WSASend operations. Each operation retains its OVERLAPPED and buffers until completion retirement.
 
-JNIEnv is thread-local. A native worker attaches and detaches on the same thread. Java executor tasks publish value-only completion records; the native queue must not retain JNIEnv, Java object references, Throwable or borrowed short-lived pointers. Java stop/executor termination precedes queue closure and JVM destruction.
+Do not conflate their queues, completion keys, operation lifetimes or shutdown owners.
 
-## Future network operations
+## Shared-state rules
 
-Each AcceptEx/WSARecv/WSASend operation must own stable OVERLAPPED storage and buffer references until its final completion is dequeued and processed. CancelIoEx is not the operation retirement boundary. A closed SOCKET does not prove every operation record has retired.
+Every mutable object has one explicit owner or a documented synchronization boundary. Multi-field identity/lifecycle decisions must validate the relevant tuple as one logical transition. Establish pins before releasing locks; do not hold infrastructure locks while waiting for I/O, entering JNI, running Servlet code or calling application callbacks. A generation check does not make freed storage safe.
 
-## Verification
+The software queue, network operation lifetime, connection registry, callback dispatch pin and request lifetime are separate references. Releasing one is not permission to reclaim another. Accepted asynchronous work must have one retirement path; synchronous submission failure must roll back any reservation locally.
 
-Current smoke tests cover queue producers/capacity/blocked wakeup/close and request lifecycle races. Standalone network tests now cover two-listener shared-IOCP ACCEPT routing and shared RECEIVE/SEND dispatch with two workers; this does not establish worker fairness under production load. Cancellation-vs-success, stale completion, close-with-I/O-pending interleavings beyond the existing bounded regressions, and the process-wide final shutdown drain remain pending.
+## Current verification boundary
+
+Windows tests cover the software completion queue, JNI executor rejection/shutdown, request lifecycle races, standalone listener/connection/worker behavior, shared two-listener routing, HTTP adapters, TLS ingress and retryable network-stack drain. These are finite component-level schedules; they do not prove exhaustive scheduler coverage, worker fairness under production load or integration with production `main()`/Servlet dispatch.
+
+## Canonical detail
+
+- Thread roles, JNI attachment, locks and shutdown ordering: [`THREAD_MODEL.md`](THREAD_MODEL.md).
+- SOCKET/OVERLAPPED/result and callback ownership: [`CONNECTION_OWNERSHIP.md`](CONNECTION_OWNERSHIP.md).
+- IOCP submission/completion/router/drain contract: [`EVENT_BACKEND.md`](EVENT_BACKEND.md).
+- Cancellation and retry semantics: [`CANCELLATION_MODEL.md`](CANCELLATION_MODEL.md).
+- Terminal/error ownership: [`ERROR_STATE_MATRIX.md`](ERROR_STATE_MATRIX.md).
+
+This document is the high-level concurrency map; the detailed invariants remain in those owners.

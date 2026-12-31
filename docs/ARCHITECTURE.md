@@ -1,49 +1,64 @@
 # Ckarta Architecture — Windows x64 / UCRT64
 
-## 1. Product and platform
+## 1. Product boundary
 
-Ckarta is an independent Windows x64/UCRT product. MSYS2 UCRT64 supplies the build toolchain; product code uses documented Win32, Winsock, IOCP and Windows JDK/JNI interfaces. Linux/POSIX implementations are not maintained as product backends or compatibility requirements.
+Ckarta is a Windows x64 / MSYS2 UCRT64 product. Native networking uses documented Winsock/Win32 APIs and IOCP. C is the process and native-resource owner; Java owns Servlet/container semantics. Jakarta Servlet 6.1 is the target application-facing contract, not a current TCK compatibility claim.
+
+Linux/POSIX transport is not a second product backend. Its historical algorithms may inform design only after their invariants are independently checked against Win32/Winsock semantics.
 
 ## 2. Target architecture
 
+```text
+C main / configuration
+        |
+native runtime + Winsock / IOCP / TLS data plane
+        |
+bounded, identity-checked request handoff
+        |
+Java runtime / Servlet container / application executor
+        |
+value-only completion and native response ownership
 ```
-Winsock SOCKET
-→ AcceptEx / WSARecv / WSASend
-→ socket-attached IOCP workers
-→ connection/operation owner
-→ TLS record/channel state machine (OpenSSL shared-DLL boundary)
-→ HTTP parser / framing / bounded body buffers
-→ bounded JNI handoff
-→ Java Servlet executor/container
-```
 
-IOCP is completion-oriented. It must not be presented as epoll readiness with different function names. C IOCP workers do not execute Servlet application code.
+The C data plane owns sockets, IOCP operations, protocol framing, request/connection lifetime and TLS transport. The Java container owns Servlet lifecycle, application execution, sessions, filters, listeners and Servlet async semantics. JNI is a narrow, versioned boundary; Java does not own native pointers or free C buffers.
 
-## 3. Responsibility boundary
+No IOCP worker may execute Servlet application code. Native and Java queues are bounded independently; queue rejection, cancellation and shutdown are explicit lifecycle events.
 
-C owns future network operations, socket and OVERLAPPED lifetime, IOCP routing, TLS channel state and OpenSSL integration, bounded native buffering, HTTP framing and the JNI handoff. Java owns Servlet semantics, application execution, AsyncContext behavior, deployment and web application lifecycle. The default product configuration enables TLS; a plaintext listener must be an explicit, separate endpoint.
+## 3. Canonical responsibility boundaries
 
-A DirectByteBuffer crossing is a borrow-only data view, not a transfer of native allocation ownership: C retains the storage until every Java observation and asynchronous borrower has retired. Direct-buffer address capability is established by the JNI ABI results, not by `isDirect()` or a wrapper-level `hasMemoryAddress` flag. If wrapper capability reporting disagrees with `GetDirectBufferAddress`/`GetDirectBufferCapacity` or the expected view bounds, the handoff must fail closed or use a bounded copy path. The detailed buffer and string contracts are owned by `docs/JNI_ABI.md` §§6、12; C lifetime and cross-thread safety rules are owned by `docs/rules/RUNTIME_ENGINEERING.md` §§8、11.
+- Overall architecture and this target: this document.
+- Function flow: [`CKARTA_FUNCTION_FLOW.md`](CKARTA_FUNCTION_FLOW.md).
+- Native/Java ABI: [`JNI_ABI.md`](JNI_ABI.md).
+- Object lifetime and retirement: [`CONNECTION_OWNERSHIP.md`](CONNECTION_OWNERSHIP.md).
+- Thread roles and synchronization: [`THREAD_MODEL.md`](THREAD_MODEL.md), [`CONCURRENCY_MODEL.md`](CONCURRENCY_MODEL.md).
+- Network completion and IOCP operations: [`EVENT_BACKEND.md`](EVENT_BACKEND.md).
+- HTTP/1.1 framing and response transaction: [`HTTP_FRAMING_POLICY.md`](HTTP_FRAMING_POLICY.md), [`HTTP_RESPONSE_STATE.md`](HTTP_RESPONSE_STATE.md).
+- TLS and security gates: [`SECURITY_BASELINE.md`](SECURITY_BASELINE.md).
+- Build and acceptance: [`BUILD_SYSTEM.md`](BUILD_SYSTEM.md).
 
-## 4. Current implementation
+## 4. Current implementation boundary
 
-The current executable remains a UCRT64 JNI/software-completion smoke target:
-- Windows JDK 21 `jvm.dll` dynamic loading.
-- `_beginthreadex` and Win32 synchronization.
-- Bounded software completion ring backed by a dedicated IOCP notification port.
-- C11 request lifecycle and transport-independent HTTP parser/framing/input/body/response components.
-- The standalone OpenSSL TLS server-session engine in `c/tls/ck_tls_engine.[ch]`, compiled into the product target and exercised by a dedicated Debug test. It uses a bounded BIO pair and does not own a Winsock socket.
+The current executable is a JNI/software-completion smoke path: C main loads and validates configuration, bootstraps the Windows JDK, dispatches a bounded Java task, receives value-only completion records through a dedicated software IOCP and performs controlled shutdown.
 
-The software completion IOCP is not associated with a Winsock SOCKET. Standalone Winsock/IOCP components and the TLS engine are not assembled into a production connection path: no production listener/TLS configuration, socket-to-TLS adapter, HTTP/Servlet dispatch or production network pipeline is started by `main()`.
+The repository also contains separately built and tested components for IPv4 Winsock listener/connection ownership, AcceptEx dispatch, a bounded generation-protected registry/consumer, network IOCP workers, a shared multi-listener completion router, HTTP ingress/egress adapters, a bounded-BIO OpenSSL TLS server engine, a per-connection TLS/IOCP adapter, and a retryable process-level network shutdown coordinator. These form component-level paths and loopback tests; they are not wired into production `main()`.
 
-## 5. Removed legacy
+The TLS engine supports TLS 1.2+, an HTTP/1.1 ALPN policy, bounded ciphertext/plaintext handling and authenticated `close_notify`. Local server-leaf validity dates are checked. Peer trust, peer certificate/time/revocation validation, reference identity, server SAN coverage, SNI/certificate selection, HTTP authority binding and mTLS remain unimplemented.
 
-POSIX socket wrapper/listener, epoll/eventfd/io_uring implementation, synchronous connection reader/output writer, Linux connection registry binding and their Linux-only tests were removed from the product tree. HTTP parsing/framing/body/response algorithms were retained where they are independent of transport.
+## 5. Removed legacy implementation
 
-## 6. Explicitly pending
+The former Linux/POSIX socket, readiness/eventfd transport, pthread and Linux-specific JNI benchmark artifacts have been removed from this product branch. Transport-independent HTTP parsing/framing components remain. Linux source is not retained merely for parity.
 
-Production listener/TLS configuration, the IOCP-to-TLS ciphertext adapter, socket cancellation/close integration with TLS session lifetime, production network owner and `main()` startup/rollback, static/proxy service, full HTTP/1.1 pipeline, Servlet container routing and Servlet 6.1 TCK. The standalone TLS handshake engine exists, but it is not yet a production TLS transport.
+## 6. Production integration gates
 
-## 7. Verification policy
+The following are not complete:
 
-Source presence is not execution evidence. Build/test status comes only from the Windows/UCRT64 workflow for the exact branch HEAD. Performance or compatibility claims require reproducible Windows measurements and tests.
+1. Production TLS listener configuration, certificate selection and peer-authentication policy.
+2. Startup/rollback that assembles listener, router, consumer, TLS transports and network shutdown ownership under one process owner.
+3. Request identity and lifetime propagation from production HTTP parsing through JNI/Servlet dispatch.
+4. Production response status/close policy, Servlet response facade and deterministic application-level backpressure.
+5. Servlet routing/security constraints and Servlet 6.1 TCK.
+6. End-to-end deployment, fuzz/sanitizer coverage and reproducible UCRT64 workload benchmarks.
+
+## 7. Verification claims
+
+Component tests verify only their stated schedules and boundaries. They do not establish production integration, exhaustive concurrency correctness, Servlet compatibility certification or a performance advantage. Current verification and open gates are recorded in [`WORK_STATE.md`](WORK_STATE.md); build/test scope is owned by [`BUILD_SYSTEM.md`](BUILD_SYSTEM.md).

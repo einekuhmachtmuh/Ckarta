@@ -48,13 +48,13 @@ The standalone `ck_net_http_input_t` adapter copies each accepted receive span o
 
 The input layer preserves distinct parser outcomes for Bad Request, header-too-large, URI-too-long (414), and Not Implemented (501). The standalone adapter exercises receive-to-input lifetime, but the production HTTP response writer/status mapping and connection-close behavior are not yet integrated into a production Winsock dispatch path. Header-too-large is the planned 431 response category, not yet an end-to-end response.
 
-## 7. Current test and verification boundary
+## 7. Current test boundary
 
-Tests cover HTTP parser, chunked decoder, input framing and request-body FIFO, including fragmentation and consumed-byte boundaries, request-target form/method association, terminal decoder failures, zero-length body feeds with a null data pointer, and rejection of next-request reuse after malformed framing. Added regressions cover field controls, bare CR/LF, Host cardinality/syntax, request-line separators and target limits, Content-Length lists/overflow, Transfer-Encoding list/framing, CL+TE, chunk extensions, data/trailer CRLF, and 414/501 input-result propagation.
+Tests cover the transport-independent parser, chunked decoder, input framing and request-body FIFO. Regressions include fragmentation/consumed-byte boundaries, request-target form and method association, terminal decoder errors, empty feeds, malformed-message reuse rejection, field controls, Host cardinality/syntax, request-line separators/target limits, Content-Length lists and overflow, Transfer-Encoding framing, CL+TE rejection, chunk extensions, data/trailer CRLF and distinct 414/501 propagation.
 
-Windows UCRT64 GitHub Actions run 986 passed on code commit `9f2b4584b4aa68b449f287304dc5b08dac684ca7`: UCRT64 environment verification, complete build/test, release build, and clean. Debug and release PE import audits each reported `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`; both builds reported `CKARTA_BUILD_OK`.
+The standalone Windows ingress adapter is separately tested for RECEIVE-result copy/release, fragmented headers and Content-Length bodies, pipelining, split chunked CRLF and incomplete-request EOF. It does not own production listener admission or dispatch. Production response status mapping, response-header collection/validation, connection-close policy, Servlet request/response integration and filesystem-path canonicalization are separate gates.
 
-Tests cover parser, chunked decoder, input framing and request-body FIFO. The standalone Windows loopback bridge additionally covers WSARecv-result copy/release, fragmented headers and Content-Length body, pipelined requests, split chunked CRLF and incomplete-request EOF; exact HEAD `04155aa275531e6f0f0b4c7479e5e7450e24a577` passed UCRT64 run [#1197](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52677104166). POSIX socketpair/epoll integration tests have been removed. Production listener/worker dispatch and response output integration remain pending.
+The canonical build test inventory and exact current verification are owned by [`BUILD_SYSTEM.md`](BUILD_SYSTEM.md) and [`WORK_STATE.md`](WORK_STATE.md); dated workflow details belong to [`WORK_LOG.md`](WORK_LOG.md).
 
 ## 8. Security and remaining gates
 

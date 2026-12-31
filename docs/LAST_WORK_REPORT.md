@@ -1,50 +1,32 @@
-# Ckarta benchmark cleanup and TLS early-data regression — 2026-12-31
+# Ckarta documentation consolidation — 2026-12-31
 
-## Slice
+## Scope
 
-Remove obsolete Linux-only benchmark artifacts from the UCRT64-only branch and add an explicit regression test for the existing TLS 1.3 early-data-off / no-resumption policy. The test hardens verification, not product behavior.
+Documentation-only cleanup of `UCRT64-dev`. No native/Java source, tests, build scripts, product behavior or public ABI were changed.
 
-## Baseline and startup
+## Baseline and mandatory startup
 
-- Repository: `einekuhmachtmuh/Ckarta`, branch `UCRT64-dev`.
-- Baseline HEAD: `5a66c122c0056a5a2eca125392af9cd8b122e92e`.
-- Exact-head Windows UCRT64 Actions run #1333 / ID `52915327906` passed on that baseline. It does not verify the current slice.
-- Completed mandatory startup: `WORKING_RULES` and `MANDATORY STARTUP`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, recent Git history, branch/tree/open-PR/current-head CI review, relevant build/security/reference docs, Markdown/naming policies and `log/compile.log`.
-- No open PR was found. The GitHub connector exposes the committed branch tree, not a local uncommitted working tree; this report therefore describes the exact remote branch baseline only.
+- Baseline HEAD: `d9ed8754289c563f944febb8c8c675727717fe88`.
+- Re-read root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/tree/PR/CI, latest handoff and all 49 documentation files by headings.
+- Exact source/test baseline Actions run #1335 / ID `52916411532` passed on the baseline HEAD: UCRT64/JDK 21 setup, environment verification, Debug Build/test, Release build, Clean and post-job cleanup. This run verifies the baseline source/test commit, not the subsequent documentation-only commit.
 
-## Benchmark audit and cleanup
+## Changes
 
-- `bench/jni/` contained the only substantive benchmark implementation. It required POSIX `pthread`, Linux JNI headers (`include/linux`), Linux shared-library lookup/rpath and `-ljvm`; it measured primitive `long` JNI calls rather than Ckarta's real request, IOCP, TLS or Servlet workload.
-- The old harness was not in `scripts/build.sh`, product source sets, tests or current UCRT64 acceptance gates. Keeping it would misleadingly preserve an unsupported platform implementation.
-- Removed four `bench/jni/` files and five `.gitkeep` files under empty HTTP/proxy/Servlet/static/TLS benchmark folders, eliminating the unused `bench/` tree.
-- Retained `docs/THREAD_BENCHMARK_PLAN.md`, now explicitly identifying itself as the canonical UCRT64 plan and recording that no executable benchmark or result currently exists. No benchmark or performance claim is made.
+- Shortened and reconciled README, ARCHITECTURE, HOT_PATH_REVIEW and WORKING_TREE around the actual boundary: JNI/software-completion executable smoke versus standalone tested Winsock/IOCP/HTTP/TLS components that are not started by production `main()`.
+- Replaced the 40-section WORK_STATE chronology with a current snapshot of product/build state, component boundaries, verified source/test baseline and pending gates. Historical detail remains in append-only WORK_LOG.
+- Simplified CONCURRENCY_MODEL into a high-level map that routes lock/thread details to THREAD_MODEL, CONNECTION_OWNERSHIP and EVENT_BACKEND. Removed dated CI run details from specialist contracts while preserving technical invariants and test scope.
+- Updated BUILD_SYSTEM, HTTP_FRAMING_POLICY, HTTP_RESPONSE_STATE, SECURITY_BASELINE and JNI_ABI to remove stale/duplicated status statements and retain current limitations. Updated REFERENCE_SOURCES, DOCUMENT_CONTROL and DOCUMENT_MAP so document ownership and external-source evidence have a single routing authority.
+- Retired `docs/COMPLETION_NOTIFICATION_RESEARCH.md`; its software queue contract already belongs to THREAD_MODEL and network IOCP contract to EVENT_BACKEND.
+- Retired `docs/CONSISTENCY_AUDIT_2026-09-10.md`, `docs/CONSISTENCY_AUDIT_2026-09-10_FOLLOWUP.md` and `docs/WIN32_SOURCE_AUDIT_2026-09-10.md`. Their old Linux/main-era source paths and implementation status are no longer current; valid platform principles are in PROJECT_CONTRACTS/REFERENCE_SOURCES and commit history retains the original audits.
+- Kept `secure_advice.txt` as a historical source review. SECURITY_BASELINE now warns that its old 32-finding count is not a current vulnerability count; current disposition is determined from the present source/tests and canonical owners.
+- Appended this session to WORK_LOG and updated DOCUMENT_MAP/WORK_STATE.
 
-## TLS regression
+## Files changed
 
-Added `test_tls_early_data_policy_disabled()` to `tests/tls/ck_tls_engine_test.c`. It asserts:
-
-- `SSL_CTX_get_max_early_data() == 0` and `SSL_get_max_early_data() == 0`;
-- TLS ticket count is zero and the session cache is `SSL_SESS_CACHE_OFF`;
-- `SSL_OP_NO_COMPRESSION`, `SSL_OP_NO_RENEGOTIATION` and `SSL_OP_NO_TICKET` remain set.
-
-The expected Debug marker is `CKARTA_TLS_EARLY_DATA_DISABLED_OK`. Product TLS source, listener startup, session semantics and runtime behavior are unchanged. This is a configuration regression, not a full external PSK/0-RTT interoperability test.
-
-## Bounded upstream review and contracts
-
-- OpenSSL 4.1 documents the context and per-SSL maximum early-data getters; the configured maximum controls the allowance.
-- Pinned Nginx 1.30.4 defaults `ssl_early_data` to off and only calls `SSL_CTX_set_max_early_data()` on the explicit enabled path. Pinned Tomcat 11.0.25 `OpenSSLContext` was checked for TLS configuration: the inspected paths configure ticket behavior and client-certificate verification, with no early-data enabling call found.
-- The decision is to keep early data disabled. Ckarta has no replay-safe admission, request-idempotency or resumption-lifecycle contract that would justify enabling it. No upstream code was copied.
-- RFC 9112 framing, JNI ABI, IOCP ownership, production `main()`, SNI/certificate selection, effective HTTP Host/authority co-binding, peer certificate authentication, mTLS and Servlet dispatch remain unchanged/pending.
-- DOCUMENT_MAP is unchanged: the existing security, build, reference, benchmark-plan and state/log owners remain appropriate.
-
-## Files
-
-- Test: `tests/tls/ck_tls_engine_test.c`.
-- Documentation: `docs/SECURITY_BASELINE.md`, `docs/REFERENCE_SOURCES.md`, `docs/BUILD_SYSTEM.md`, `docs/THREAD_BENCHMARK_PLAN.md`, `docs/WORK_STATE.md`, `docs/WORK_LOG.md`, this report.
-- Removed: `bench/jni/BenchmarkTarget.java`, `bench/jni/Makefile`, `bench/jni/README.md`, `bench/jni/jni_thread_benchmark.c`, and `bench/http/.gitkeep`, `bench/proxy/.gitkeep`, `bench/servlet/.gitkeep`, `bench/static/.gitkeep` and `bench/tls/.gitkeep`.
+See the commit diff and the updated DOCUMENT_MAP. Key affected owners: README; DOCUMENT_MAP; REFERENCE_SOURCES; WORK_STATE; WORK_LOG; LAST_WORK_REPORT; WORKING_TREE; ARCHITECTURE; HOT_PATH_REVIEW; CONCURRENCY_MODEL; CANCELLATION_MODEL; CONNECTION_OWNERSHIP; EVENT_BACKEND; JNI_ABI; HTTP_FRAMING_POLICY; HTTP_RESPONSE_STATE; BUILD_SYSTEM; SECURITY_BASELINE; DOCUMENT_CONTROL.
 
 ## Verification
 
-- Baseline exact-head Windows UCRT64 run #1333 passed before this slice.
-- The initial implementation commit's workflow is not accepted as final verification because a subsequent diff read-back found an over-escaped test-marker newline. That source formatting has been corrected in a follow-up commit; its exact-head Windows UCRT64 run is **PENDING**.
-- No local MSYS2 UCRT64 build/test or Winsock run was performed in this editing environment. No sanitizer/fuzz result is claimed.
+- Re-read changed documents against the source/current state and cross-checked their references, indexes and local links.
+- Confirmed the retired files are no longer referenced by active indexes or current documents; historical references in append-only WORK_LOG are intentional provenance.
+- No product build/test was run because this change does not alter source, tests or build inputs. The last exact source/test baseline CI result is run #1335 above.

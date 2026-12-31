@@ -112,26 +112,8 @@ branch 結束、merged、superseded 或不再需要時，應刪除／關閉；�
 
 ## 25. 文件索引與 canonical routing
 
-長篇研究只保留一個 canonical version。工作守則只保存跨專題且長期有效的工作政策與 invariants；研究細節、版本清單、目前 gate、state machine、benchmark protocol 與 implementation status 應路由到對應 canonical docs。
+長篇研究只保留一個 canonical version。工作守則只保存跨專題且長期有效的工作政策與 invariants；研究細節、版本清單、目前 gate、state machine、benchmark protocol 與 implementation status 應路由到相應的 canonical owner。
 
-核心 canonical 文件至少包括：
+`docs/DOCUMENT_MAP.md` 是唯一 repository document registry，負責記錄每份文件的責任、task routing 與 authority/conflict resolution。不要在本文件或其他 specialist document 維護第二份核心文件清單；新增、移除、遷移或變更 owner 時，必須與內容變更同一個 diff 更新 DOCUMENT_MAP 及受影響的 links。
 
-- `docs/ARCHITECTURE.md`
-- `docs/HOT_PATH_REVIEW.md`
-- `docs/FUNCTION_TRACE.md`
-- `docs/CONNECTION_OWNERSHIP.md`
-- `docs/CONCURRENCY_MODEL.md`
-- `docs/THREAD_MODEL.md`
-- `docs/JNI_ABI.md`
-- `docs/JNI_COST_MODEL.md`
-- `docs/CANCELLATION_MODEL.md`
-- `docs/ERROR_STATE_MATRIX.md`
-- `docs/EXCEPTION_HANDLING_RESEARCH.md`
-- `docs/HTTP_FRAMING_POLICY.md`
-- `docs/SECURITY_BASELINE.md`
-- `docs/REFERENCE_SOURCES.md`
-- `docs/MARKDOWN_LATEX_RULES.txt`
-- `docs/NAMING_CONVENTIONS.txt`
-- `docs/WORK_STATE.md`
-
-修改本文件後，必須再次檢查 README、architecture、hot path、JNI、lifecycle、HTTP、concurrency、security、test、reference source 與 WORK_STATE 文件的一致性，並確認沒有因精簡而刪掉仍有效的規範、證據或限制。
+修改本文件後，仍必須檢查 README、architecture、hot path、JNI、lifecycle、HTTP、concurrency、security、build、reference source 與 WORK_STATE 的一致性，並確認沒有因精簡而刪掉仍有效的規範、證據或限制。

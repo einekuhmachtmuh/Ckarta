@@ -1,39 +1,50 @@
 # Ckarta Hot Path Review — Windows/UCRT64
 
-## 1. Upstream reference scope
+## 1. Reference scope
 
-Nginx 1.30.4 and Tomcat 11.0.25 are pinned implementation references. Their internal event and thread mechanisms are evidence about those implementations, not Ckarta platform requirements.
+Pinned Nginx is used for native networking, buffering, request and security-path comparisons. Pinned Tomcat is used for Servlet/container lifecycle, Java-side dispatch and request/response semantics. Exact revisions and inspected source locations are maintained in [`REFERENCE_SOURCES.md`](REFERENCE_SOURCES.md). Neither implementation is a normative specification for Ckarta.
 
-Nginx's Linux epoll source may be discussed when tracing upstream behavior. Ckarta itself targets Windows x64/UCRT64 and must use native Winsock/IOCP semantics rather than carry an epoll readiness facade.
+## 2. Current executable path
 
-## 2. Current executable Ckarta path
+The executable currently exercises only the JNI/software-completion path:
 
-```
+```text
 C main
-→ Windows JDK 21 jvm.dll bootstrap
-→ bounded Java executor submission
-→ JNI completion publisher
-→ CRITICAL_SECTION-protected native completion ring
-→ PostQueuedCompletionStatus
-→ GetQueuedCompletionStatusEx
-→ request terminal publication
+→ parse and validate configuration
+→ bootstrap Windows JVM on a dedicated native thread
+→ Java runtime / bounded executor
+→ JNI value-only completion publisher
+→ bounded native ring + software IOCP notification
+→ native request completion / controlled shutdown
 ```
 
-The current IOCP is a dedicated software-completion notification port. It is not associated with a Winsock SOCKET.
+This is the current executable smoke path, not the production network data plane.
 
-## 3. Retained HTTP components
+## 3. Separately tested network components
 
-Future receive completion bytes will feed:
-- incremental HTTP parser;
-- Content-Length/chunked framing;
-- bounded request-body FIFO.
+The repository has standalone Windows component paths:
 
-Response transaction and header serialization are transport-independent. Socket output, partial WSASend continuation and completion-driven drain do not yet exist.
+- Winsock listener and connection owner with tracked AcceptEx/WSARecv/WSASend operations.
+- Generation-protected connection registry, AcceptEx dispatcher and bounded downstream consumer.
+- Shared multi-listener completion router and IOCP worker pool.
+- HTTP receive/input and response/send adapters with connection/request identity checks.
+- OpenSSL BIO-pair TLS engine and per-connection TLS/IOCP ingress adapter.
+- Retryable process-level network shutdown coordinator, including explicit ownership/drain of registered TLS transports.
 
-## 4. Not implemented
+These tests establish the named component interactions and selected loopback schedules. They do not mean the listener, router, HTTP pipeline or TLS policy is started from production `main()`, nor do they prove the Java Servlet request path is integrated.
 
-No WSAStartup/WSACleanup, listener, AcceptEx, WSARecv, WSASend, socket-attached IOCP, production connection owner, TLS, static/proxy path or full Servlet container. The previous synchronous POSIX reader/writer and epoll/eventfd transport were removed.
+## 4. Hot-path design constraints
 
-## 5. Performance claims
+- Keep parsing/framing interpretation in one canonical native path.
+- Use bounded queues and explicit overload/rejection behavior.
+- Keep socket operations, OVERLAPPED storage and result retirement under connection-owner lifetime rules.
+- Keep IOCP workers out of Servlet/application execution.
+- Cross JNI at bounded semantic boundaries; do not create a Java mirror object for every native header/field.
+- Preserve borrowed native buffers until explicit acknowledgement and completion quiescence.
+- Do not add abstractions that duplicate ownership, platform or error semantics.
 
-Bounded queues, completion batching, worker count and ownership-local state are design choices, not proven performance wins. Benchmark only after the Windows network backend exists, recording exact Windows build, CPU, GCC/JDK versions, worker/queue limits, workload, concurrency and latency quantiles.
+The detailed rules are owned by the specialist documents listed in [`DOCUMENT_MAP.md`](DOCUMENT_MAP.md), not duplicated here.
+
+## 5. Performance evidence
+
+No representative end-to-end Ckarta UCRT64 benchmark result currently exists. The former Linux-only primitive JNI harness was removed. Benchmark protocol is owned by [`THREAD_BENCHMARK_PLAN.md`](THREAD_BENCHMARK_PLAN.md). Do not infer speed from source shape, Nginx/Tomcat design choices, IOCP selection or microbenchmarks that do not measure the Ckarta workload.

@@ -2,26 +2,11 @@
 
 本文件保存 Ckarta 需要固定版本、正式規格、官方 API、reference implementation 與研究來源的位置。它不是工作守則，也不是目前工程狀態；工作程序由 `WORKING_RULES` 定義，目前狀態由 `docs/WORK_STATE.md` 定義。
 
-## 1. Repository-local authority routing
+## 1. Scope and authority
 
-| 領域 | 權威／用途 |
-| --- | --- |
-| 工作程序與工程政策 | `WORKING_RULES` |
-| Markdown／LaTeX document authoring | `docs/MARKDOWN_LATEX_RULES.txt` |
-| C／Java naming and C formatting | `docs/NAMING_CONVENTIONS.txt` |
-| 目前工程狀態與 gate | `docs/WORK_STATE.md` |
-| Overall architecture | `docs/ARCHITECTURE.md` |
-| Ownership / lifetime | `docs/CONNECTION_OWNERSHIP.md` |
-| Concurrency / thread model | `docs/CONCURRENCY_MODEL.md`、`docs/THREAD_MODEL.md` |
-| JNI ABI / JNI cost | `docs/JNI_ABI.md`、`docs/JNI_COST_MODEL.md` |
-| Cancellation | `docs/CANCELLATION_MODEL.md` |
-| Error / state transition | `docs/ERROR_STATE_MATRIX.md`、`docs/EXCEPTION_HANDLING_RESEARCH.md` |
-| HTTP framing | `docs/HTTP_FRAMING_POLICY.md` + applicable RFC |
-| Security | `docs/SECURITY_BASELINE.md` |
-| Servlet semantics | Jakarta Servlet 6.1 specification/API |
-| Java language / VM semantics | JLS / JVMS for the selected Java baseline |
-| JNI semantics | JNI Specification for the selected JDK |
-| C language semantics | ISO C11 for the current project baseline |
+This document owns verified external references: normative specifications, official platform/API documentation, pinned reference implementations, peer-reviewed research metadata, source paths and evidence boundaries. The repository's own canonical document ownership and task routing are defined only in [`DOCUMENT_MAP.md`](DOCUMENT_MAP.md); current implementation status is defined only in [`WORK_STATE.md`](WORK_STATE.md).
+
+Select external authority by domain. A reference implementation or research result may inform a Ckarta design, but does not replace a normative specification or establish that Ckarta has equivalent behavior. Exact source revisions and the limits of each comparison are recorded with the relevant entry below.
 
 ## 2. C language and compiler baseline
 

@@ -152,13 +152,9 @@ Clarke、Potter、Noble 的 *Ownership Types for Flexible Alias Protection* 將 
 
 完整 state matrix 見 `docs/ERROR_STATE_MATRIX.md`；Ckarta 實際函式流程見 `docs/CKARTA_FUNCTION_FLOW.md`。
 
-## 16. 研究與 benchmark
+## 16. Related cost and implementation research
 
-OpenJDK 21 成本基線與 API 比較見 docs/JNI_COST_MODEL.md；fixed-tag HotSpot audit 見 docs/OPENJDK_21U_SOURCE_AUDIT.md。
-
-thread model 的 direct-attach 與 JNI bridge 差異見 docs/THREAD_MODEL.md。
-
-該文件把 OpenJDK 21 原始碼分析、歷史 JNI benchmark 與本機 sanity test 分開；未完成 Ckarta 自有 benchmark 前，不得宣稱某 JNI API 或 thread topology 更快。
+JNI transition/objectification cost analysis is owned by `docs/JNI_COST_MODEL.md`; fixed-tag HotSpot source observations are owned by `docs/OPENJDK_21U_SOURCE_AUDIT.md`; attachment and thread topology are owned by `docs/THREAD_MODEL.md`. The repository has no executable benchmark or measured performance result; do not infer a faster JNI API or thread topology without a reproducible Ckarta workload benchmark.
 
 ## 17. Executor handoff slice
 
@@ -181,7 +177,7 @@ Data and close-control packets use separate completion keys. The wait API return
 
 Java TerminalEvent ordinals are explicitly translated to native terminal-event enum values in ck_async_bridge.c; do not cast Java ordinals directly or rely on declaration order.
 
-This software/JNI completion IOCP is not associated with a Winsock SOCKET and must not be described as the network backend. A separate socket-associated IOCP, IPv4 listener and tracked AcceptEx/WSARecv/WSASend connection owner now exist under `c/net`; they remain standalone and have no production IOCP worker pool, HTTP byte-stream integration, or process/JVM shutdown drain.
+This software/JNI completion IOCP is not associated with a Winsock SOCKET and must not be described as the network backend. A separate socket-associated IOCP, IPv4 listener, tracked AcceptEx/WSARecv/WSASend owner, low-level worker pool, connection registry/consumer, shared multi-listener router, HTTP ingress/egress adapters, TLS ingress adapter and retryable process-level network shutdown coordinator now exist under `c/net`. Their loopback tests cover the assembled component graph, including cancellation/drain of registered TLS owners; they remain standalone and are not started by production `main()`. Java executor/JNI/JVM coordinated shutdown and production HTTP-to-Servlet dispatch remain pending.
 
 ## 19. 多請求 completion ownership
 
@@ -229,4 +225,4 @@ The Java unit regression injects an AssertionError and verifies the exact fatal 
 
 The JNI integration executable now submits a test-only executor task whose work throws AssertionError. The helper invokes the already RegisterNatives-bound private native completion method through reflection; the task boundary must publish the fatal sentinel through the real JNI callback, then rethrow the Error. The native integration test waits on the real completion queue, routes the record to a RUNNING request with matching identity, and requires CK_RUNTIME_COMPLETION_FATAL, no ordinary error record, and the runtime shutdown request/status. The test then joins the bootstrap thread and confirms VM/queue/runtime cleanup completed even though shutdown returns the expected fatal status. This joins the Java exception classification and native fatal-status routing in one Windows JVM integration test.
 
-JAVA-9 end-to-end regression passed exact commit 1591ffc29302cc7a557824d0937035b645ecf739 in Windows UCRT64 Actions run #1244 / ID 52734909687. The native integration log contains CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK once; the test exercised the actual private RegisterNatives callback, native queue delivery, fatal polling, controlled shutdown and runtime cleanup.
+The test exercises the actual private RegisterNatives callback, native queue delivery, fatal polling, controlled shutdown and runtime cleanup. Exact source/test workflow provenance is retained in `WORK_LOG.md`.

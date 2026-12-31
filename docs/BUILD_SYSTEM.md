@@ -153,7 +153,7 @@ Java tests：
 
 最後執行 JNI executor-rejection integration executable，以 Windows JDK 21 啟動 JVM、確定性填滿 Java executor，透過 native JNI worker 提交 request 並檢查 FAILED/RESOURCE/503 與零 completion publication；接著執行 JNI/JVM smoke executable，以 Windows JDK 21 啟動 JVM、dispatch 兩筆 async request、接收 IOCP software completion 並 orderly shutdown。獨立的 iocp-listener、iocp-accept-dispatch、iocp-connection-consumer 與 iocp-completion-router tests 另行執行 Winsock listener/connection/worker loopback；這些測試不代表 main executable 已啟動 production network listener.
 
-這是 script 設定的 test inventory。GitHub Actions run 980（commit `1ba415f0e34b208f5f877f25902ae8dda5093d54`）已在 Windows Server 2022 / MSYS2 UCRT64 / Temurin JDK 21.0.13 完成 environment verification、debug build/tests、release build、clean generated build，全部成功。該 run 的 debug/release PE import audit 均輸出 `CKARTA_PE_IMPORT_CLOSURE_OK roots=2`；debug 與 release 均輸出 `CKARTA_BUILD_OK`。此 run 包含修正後的 cancellation assertion。
+這是 `scripts/build.sh` 定義的 test inventory。實際 compile/run target 以該腳本為準；exact-head workflow 結果由 `WORK_STATE.md` 摘要，逐次的 run/commit provenance 由 `WORK_LOG.md` 保存。
 
 ## 8. PE/runtime dependency audit
 
@@ -176,54 +176,16 @@ The PE mitigation check is distinct from the recursive DLL import-closure audit.
 
 ASan/UBSan are not enabled in the primary UCRT64 MinGW-w64 GCC profile because current project/toolchain evidence does not establish GCC MinGW sanitizer support. Keep sanitizer coverage as a separate pending toolchain gate; investigate a compatible Clang/LLVM Windows build profile without silently changing the product compiler contract. Never report sanitizer coverage until that profile is built and its tests are actually run.
 
-## 9. Verification status
+## 9. Verification and deployment gates
 
-Windows UCRT64 run 1197（tested HEAD `04155aa275531e6f0f0b4c7479e5e7450e24a577`）已完成 environment verification、Debug Build and test、Release build、Clean 與所有 post-job cleanup。Debug log 包含 PE mitigation flags `00000160`、`CKARTA_PE_IMPORT_CLOSURE_OK roots=2` 與 `CKARTA_BUILD_OK`；該 run 編譯並執行新 IOCP HTTP ingress loopback assertions。
+The Windows workflow acceptance sequence is: verify the UCRT64/JDK environment, run Debug build/tests, build Release, clean generated outputs, then complete all post-job cleanup. A build/test claim applies only to the exact source/test commit named by the workflow's `head_sha`. Current pass/fail state belongs in `WORK_STATE.md`; dated run and failure provenance belongs in `WORK_LOG.md`.
 
-Adapter-integrated intermediate runs 1193/1194 曾在 PE mitigation audit 因 awk 提前 exit 導致 SIGPIPE/141 而失敗；`DllCharacteristics` 擷取現已改為讀完整個輸入，修正後 exact HEAD run 1197 通過。
+The PowerShell isolated-PATH probe is a separate manual check:
 
-本次 GitHub Actions 的 Windows UCRT64 workflow 在 `Verify UCRT64 environment` 使用 MSYS2 shell 執行裸命令 `javac` 時，曾因 setup-java 的 JDK `bin` 未出現在該 shell 的 `PATH` 而於 build 前失敗（`javac: command not found`）。Workflow 現改為由 `JAVA_HOME` 經 `cygpath` 取得 Windows JDK 路徑，再直接執行 `javac.exe`／`java.exe`；build script 本身亦使用同一絕對路徑，不依賴 PATH。
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1
+```
 
-使用者回報在本次工具變更前的 branch baseline `d165b6a75837b159b380ff714803c03ed6459ab9`，MSYS2 UCRT64 + Windows JDK 21 的 `make test`（debug）與 `make release` 均成功；其輸出範圍仍是 JNI/software-completion smoke。這些結果不涵蓋本次新增的 PE audit script，也不構成 clean-PATH 或 clean-machine runtime evidence。
+It starts the Release JNI/JVM smoke with the child `PATH` restricted to Windows `System32`. This checks for accidental dependence on the developer's MSYS2/UCRT64 PATH; it is not an independent clean-Windows-machine deployment test.
 
-本次編輯環境沒有 MSYS2 UCRT64、Windows loader 或 Windows PowerShell，因此未在此環境執行 Windows 命令。Windows CI run 1197 已完成本輪 source/test 的 environment verification、debug build/tests、release build、clean，全部成功。PowerShell isolated-PATH runtime probe 與獨立 clean Windows machine test 仍待執行。
-
-Next gates：
-
-1. 在 MSYS2 UCRT64 執行 `make clean && make test && make release && make clean`；debug/release 會自動執行 Ckarta executable 的 static import-closure audit；debug 另對 OpenSSL probe 執行 direct-import resolution check（均不遞迴檢查 JDK JVM 或 OpenSSL DLL 自身 imports）。
-2. 完成 release build 後，從 64-bit Windows PowerShell 執行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\verify-windows-runtime.ps1`，確認 isolated-PATH JNI/JVM smoke。
-3. 在未安裝 MSYS2 的 clean Windows x64 machine 驗證實際 release package 與 JDK deployment closure。
-4. 擴大 standalone connection-owner 的 close-vs-success、simultaneous receive/send、peer reset、多 operation 與 stale-generation concurrency tests。
-5. 整合 production HTTP network pipeline、listener startup、peer TLS certificate/authentication policy、Servlet routing/TCK 與 final deployment audit；component-level IOCP router/network drain 與 TLS transport 已有獨立測試，仍未由 production `main()` 啟動。
-
-The `iocp-worker` test target links `tests/net/ck_iocp_worker_test.c` with `c/net/ck_iocp_listener.c`, `c/net/ck_iocp_connection.c`, and `c/net/ck_iocp_worker.c`. The connection-owner translation unit is required because the test constructs, submits through, closes, and destroys `ck_net_connection_t` instances. The canonical source list is `scripts/build.sh`.
-
-## Latest request-state regression verification
-
-The `request-failing-state` regression passed on exact commit `fcbb48e7da6c88ddce76232e50a9d70cbbc2d943` in Windows UCRT64 Actions [run #1240 / ID 52732589191](https://github.com/einekuhmachtmuh/Ckarta). The Debug log contains `CKARTA_REQUEST_FAILING_PUBLICATION_OK`; Debug tests, Release build, Clean and post-job cleanup all passed. This verifies the controlled FAILING publication window on the Windows runner, not every possible scheduler interleaving.
-
-## JAVA-9 task Error and JNI entrypoint regression
-
-The Java test suite reflects the JNI-called runtime methods and checks their public/static modifiers plus exact parameter and return types. It separately confirms publishCompletion remains private/static/native. An injected task AssertionError must be published as the INT32_MIN fatal completion sentinel, rethrown as the identical Error instance, and remain the primary thrown failure if native publication reports failure. The C jni-completion-status test verifies this sentinel requests controlled shutdown without creating an ordinary request error record. The end-to-end callback regression passed Windows UCRT64 run #1244 on exact source commit 1591ffc29302cc7a557824d0937035b645ecf739.
-
-The JNI rejection integration harness also submits a test-only Java task that throws AssertionError after acceptance. It calls the actual registered private native publisher, waits for the completion queue record, asserts native fatal classification and joins the JVM with the expected fatal shutdown status. The run marker is CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK. This test requires the real Windows JDK/JVM and runs in the Debug make test path.
-
-JAVA-9 end-to-end verification: corrected commit 1591ffc29302cc7a557824d0937035b645ecf739 passed Windows UCRT64 Actions run #1244 / ID 52734909687. The native task Error callback marker CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK appeared once; Debug tests, Release build, Clean and all post-job cleanup passed. The uncaught AssertionError line is expected evidence that the task Error is rethrown after native fatal publication.
-
-
-## HTTP adapter connection-affinity regressions
-
-The `iocp-listener` loopback test proves a RECEIVE result from one live connection is rejected by another connection's bound HTTP input adapter without releasing the operation result; the same result is then accepted by the correct reader. The egress test verifies a wrong-generation SEND result leaves output in SUBMITTED and retains the result until the correct generation is restored. The `iocp-worker` test asserts process-wide connection identities are positive and distinct. Exact commit 8d7239569de134a4cc4c70d50eccd3e3d83d3d3a passed Windows UCRT64 Actions run #1248 / ID 52741047657; both expected Debug markers appeared once, and Debug tests, Release build, Clean, PE audits and post-job cleanup passed.
-
-The downstream consumer source/test slice passed exact-commit Windows UCRT64 Actions run #1290 / ID `52778467058`, tested HEAD `9bd59bef18436c8fa3640de9dda10288327ffbd3`. Both consumer markers appeared exactly once; Debug Build and test, Release build, Clean and every post-job cleanup step succeeded. This does not start the product listener from `main()` or verify a global drain/Servlet path.
-
-The shared multi-listener completion-router source/test passed exact-commit Windows UCRT64 Actions run #1292 / ID `52784701751` at HEAD `749e053f2cd9a8725796111d6cc40923904c4655`. Both router markers appeared once; Debug Build and test, Release build, Clean, PE import-closure/mitigation audits, and every post-job cleanup step succeeded. The build-scope output names the router test explicitly after the follow-up script update.
-
-
-## Consumer drain regression verification
-
-The retryable consumer-drain source/test commit `096c829786a6f02ccf2bb1122b25db411e744d88` passed exact-commit Windows UCRT64 Actions run [#1298 / ID 52792536324](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52792536324), with matching workflow `head_sha`. The Debug log contains `CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK` and `CKARTA_IOCP_CONNECTION_CONSUMER_DRAIN_BODY_ACK_OK` once each, along with the existing consumer/accept-dispatch/worker markers. Debug Build and test, Release build, Clean and all post-job cleanup steps succeeded. Runs #1296 and #1297 failed at a test-only client-close ordering assertion after `WSACleanup()`; commit `096c829` moved both client closes before runtime teardown. These tests verify one consumer's retryable drain schedules, not the process-wide network drain or production `main()` integration.
-
-## Per-connection completion handler and TLS router tests
-
-Debug builds compile and run `iocp-connection-handler`, a real AcceptEx/WSARecv test that blocks after IOCP dequeue and verifies the handler callback pin prevents handler removal and connection destruction until the callback retires/releases its result and returns. The `iocp-tls-transport` test now links the accept dispatcher, connection consumer, shared completion router and HTTP input dependencies; it publishes a TLS transport from the accept dispatcher and routes all TLS RECEIVE/SEND completions through the same router and two-worker pool. The test requires the TLS connection not to reach the consumer fallback. These are Windows UCRT64 loopback tests; source inclusion and compilation alone are not acceptance evidence until the exact-commit workflow passes.
+Still separate from the build workflow are: clean-machine release deployment, Servlet 6.1 TCK compatibility, supported sanitizer coverage, fuzz/negative/resource-exhaustion campaigns and reproducible representative UCRT64 benchmarks. The current executable and standalone component tests do not constitute a production Web server.

@@ -84,7 +84,6 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/TOMCAT_SERVLET_USER_COMPATIBILITY.md` | Servlet/Tomcat user-facing mental models and compatibility expectations from public developer material. |
 | `docs/JNI_COST_MODEL.md` | JNI transition/objectification cost model and OpenJDK HotSpot implementation observations. |
 | `docs/OPENJDK_21U_SOURCE_AUDIT.md` | OpenJDK 21u tag-difference audit for JNI/HotSpot conclusions. |
-| `docs/COMPLETION_NOTIFICATION_RESEARCH.md` | Windows software-completion queue implementation, IOCP notification semantics, pending socket-completion integration. |
 
 ## 7. Verification plans and historical audits
 
@@ -93,7 +92,7 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/THREAD_BENCHMARK_PLAN.md` | Reproducible thread-topology/JNI benchmark design; not a result report. |
 | `docs/TCK_INTEGRATION_PLAN.md` | Jakarta Servlet 6.1 TCK integration and acceptance plan. |
 
-Historical audits preserve what was checked at their recorded baseline. They do not override current code, CI, WORK_STATE, or a current specialist contract.
+Dated audit snapshots are historical evidence only, not current authority. Retain a separate audit document only while it contains unique, still-relevant evidence that has not been moved to its canonical owner; otherwise keep provenance in Git history and WORK_LOG.
 
 
 ## 8. Build system and toolchain
@@ -110,9 +109,9 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 | Overall architecture or responsibility changes | ARCHITECTURE, DESIGN_DECISIONS, affected runtime contracts |
 | Startup, JVM bootstrap, module/configuration work | ENTRYPOINT_DESIGN, STARTUP_STATE_MACHINE, STARTUP_CONFIGURATION_RESEARCH, MODULE_ARCHITECTURE_RESEARCH, CORE_CONFIGURATION_CANDIDATES |
 | C/Java/JNI ABI or request handoff | JNI_ABI, REQUEST_HANDOFF, CONNECTION_OWNERSHIP, THREAD_MODEL, affected source/tests |
-| Threading, notification, shutdown, cancellation | THREAD_MODEL, CONCURRENCY_MODEL, COMPLETION_NOTIFICATION_RESEARCH, CANCELLATION_MODEL, ERROR_STATE_MATRIX |
-| Windows IOCP/Winsock completion backend | EVENT_BACKEND, COMPLETION_NOTIFICATION_RESEARCH, CONNECTION_OWNERSHIP, THREAD_MODEL, WORK_STATE |
-| UCRT64 native platform implementation | PROJECT_CONTRACTS, BUILD_SYSTEM, EVENT_BACKEND, THREAD_MODEL, COMPLETION_NOTIFICATION_RESEARCH, current Win32 source |
+| Threading, notification, shutdown, cancellation | THREAD_MODEL, CONCURRENCY_MODEL, EVENT_BACKEND, CANCELLATION_MODEL, ERROR_STATE_MATRIX |
+| Windows IOCP/Winsock completion backend | EVENT_BACKEND, CONNECTION_OWNERSHIP, THREAD_MODEL, WORK_STATE |
+| UCRT64 native platform implementation | PROJECT_CONTRACTS, BUILD_SYSTEM, EVENT_BACKEND, THREAD_MODEL, current Win32 source |
 | Build script, profiles, release compile-out, UCRT64 toolchain/JNI/runtime dependencies | BUILD_SYSTEM, PROJECT_CONTRACTS, THREAD_MODEL, EVENT_BACKEND |
 | Servlet behavior/compatibility | Servlet 6.1 specification/API first; SERVLET_INPUT_STREAM_MODEL, SERVLET_6_1_CRITIQUE, TOMCAT_SERVLET_USER_COMPATIBILITY, TCK_INTEGRATION_PLAN |
 | CGI/FastCGI/external gateway | CGI_FASTCGI_RESEARCH, GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH, MODULE_ARCHITECTURE_RESEARCH |

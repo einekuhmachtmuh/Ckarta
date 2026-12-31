@@ -522,9 +522,12 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	ck_net_iocp_accept_dispatch_t dispatch;
 	ck_net_consumer_lock_gate_t gate;
 	ck_net_connection_handle_t handle;
+	ck_net_connection_handle_t second_handle;
 	SOCKADDR_IN local_address;
 	SOCKET client = INVALID_SOCKET;
+	SOCKET second_client = INVALID_SOCKET;
 	HANDLE lock_thread;
+	HANDLE second_lock_thread;
 	uintptr_t thread_value;
 
 	memset(&runtime, 0, sizeof(runtime));
@@ -535,6 +538,7 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	memset(&dispatch, 0, sizeof(dispatch));
 	memset(&gate, 0, sizeof(gate));
 	memset(&handle, 0, sizeof(handle));
+	memset(&second_handle, 0, sizeof(second_handle));
 	memset(&local_address, 0, sizeof(local_address));
 
 	ck_net_consumer_start_runtime(&runtime, &registry, &listener,
@@ -566,7 +570,7 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(InterlockedCompareExchange(&dispatch.first_error, 0, 0) == 0);
 	LeaveCriticalSection(&dispatch.lock);
 
-	/* A retry while contention remains must preserve the pending handle. */
+	/* A retry while consumer-lock contention remains must preserve the handle. */
 	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch)
 			== -ERROR_BUSY);
 	EnterCriticalSection(&dispatch.lock);
@@ -578,8 +582,6 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(SetEvent(gate.release_event));
 	assert(WaitForSingleObject(lock_thread, 5000) == WAIT_OBJECT_0);
 	assert(CloseHandle(lock_thread));
-	assert(CloseHandle(gate.entered_event));
-	assert(CloseHandle(gate.release_event));
 	EnterCriticalSection(&consumer.lock);
 	assert(consumer.count == 0);
 	LeaveCriticalSection(&consumer.lock);
@@ -591,9 +593,56 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(!dispatch.pending_publish);
 	assert(dispatch.accept_pending);
 	LeaveCriticalSection(&dispatch.lock);
+	assert(CloseHandle(gate.entered_event));
+	assert(CloseHandle(gate.release_event));
+
+	/*
+	 * Repeat with the registry lock: consumer admission succeeds, but the
+	 * admitted registry lease try-acquire is still nonblocking and deferred.
+	 */
+	gate.lock = &registry.lock;
+	gate.entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	gate.release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(gate.entered_event != NULL && gate.release_event != NULL);
+	thread_value = _beginthreadex(NULL, 0, ck_net_consumer_lock_gate_main,
+			&gate, 0, NULL);
+	assert(thread_value != 0);
+	second_lock_thread = (HANDLE)thread_value;
+	assert(WaitForSingleObject(gate.entered_event, 5000) == WAIT_OBJECT_0);
+	second_client = ck_net_consumer_connect(&local_address);
+	ck_net_consumer_wait_pending_publish(&dispatch);
+	EnterCriticalSection(&dispatch.lock);
+	assert(dispatch.pending_publish);
+	assert(!dispatch.accept_pending);
+	assert(dispatch.pending_publish_handle.generation != 0);
+	assert(InterlockedCompareExchange(&dispatch.first_error, 0, 0) == 0);
+	LeaveCriticalSection(&dispatch.lock);
+	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch)
+			== -ERROR_BUSY);
+	EnterCriticalSection(&dispatch.lock);
+	assert(dispatch.pending_publish);
+	assert(!dispatch.accept_pending);
+	LeaveCriticalSection(&dispatch.lock);
+
+	assert(SetEvent(gate.release_event));
+	assert(WaitForSingleObject(second_lock_thread, 5000) == WAIT_OBJECT_0);
+	assert(CloseHandle(second_lock_thread));
+	assert(CloseHandle(gate.entered_event));
+	assert(CloseHandle(gate.release_event));
+	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch) == 0);
+	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
+	assert(ck_net_iocp_connection_consumer_accept_next(
+			&consumer, &second_handle) == 1);
+	assert(second_handle.generation != 0);
+	EnterCriticalSection(&dispatch.lock);
+	assert(!dispatch.pending_publish);
+	assert(dispatch.accept_pending);
+	LeaveCriticalSection(&dispatch.lock);
 
 	assert(closesocket(client) == 0);
 	client = INVALID_SOCKET;
+	assert(closesocket(second_client) == 0);
+	second_client = INVALID_SOCKET;
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
 	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);

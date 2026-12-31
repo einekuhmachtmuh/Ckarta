@@ -437,3 +437,23 @@ This is issue-tracker evidence, not a normative compiler guarantee. Treat MinGW 
 **Applicability boundary**
 
 These advisories concern specific server products and affected versions; they are not evidence that Ckarta has the same defects. The project's Tomcat reference is 11.0.25 and its Java baseline is 21, both beyond the cited Tomcat affected versions. Ckarta does not currently implement HTTP/2. Their value here is as threat models and regression-test prompts: request identity isolation, atomic check/use of shared resources, and deferred exactly-once object reclamation.
+
+
+### OpenSSL local server-certificate validity check
+
+OpenSSL Project, *OpenSSL 4.1, X509_check_certificate_times(3)*:
+
+https://docs.openssl.org/4.1/man3/X509_check_certificate_times/
+
+`X509_check_certificate_times()` checks a certificate's `notBefore` and `notAfter` fields against the current system time unless an explicit verification time is supplied through `X509_VERIFY_PARAM`. Its error output distinguishes malformed time fields, a not-yet-valid certificate, and an expired certificate. The API was added in OpenSSL 4.0; Ckarta's recorded MSYS2 UCRT64 OpenSSL package baseline is 4.1.1. Ckarta currently applies this API only to the configured local server leaf during context initialization. It is not a substitute for verifying a peer's complete chain, revocation status, or DNS/IP reference identity.
+
+### Bounded upstream review for local TLS certificate initialization
+
+- Nginx 1.30.4, pinned commit `017cf98dcce217946572a896f0992370475e189f`: `src/event/ngx_event_openssl.c`, `ngx_ssl_certificate()`, loads the certificate chain and private key into the SSL context; `src/http/modules/ngx_http_ssl_module.c`, `ngx_http_ssl_merge_srv_conf()`, configures certificate directives and separately invokes client-certificate trust and CRL setup. Sources:
+  https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/event/ngx_event_openssl.c#L475-L618
+  https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/modules/ngx_http_ssl_module.c#L805-L885
+- Apache Tomcat 11.0.25, pinned commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`: `OpenSSLContext.init()` configures client-certificate verification and trust managers/CA stores separately from `addCertificate()`, which loads the server certificate, key and chain and configures CRL paths. Sources:
+  https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/openssl/OpenSSLContext.java#L375-L415
+  https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/openssl/OpenSSLContext.java#L519-L545
+
+These paths support keeping local server credential loading/time checks distinct from peer authentication, trust and revocation policy. They do not establish that the upstream implementations perform the same explicit local leaf-time check, and no upstream source was copied into Ckarta.

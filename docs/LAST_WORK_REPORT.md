@@ -1,34 +1,33 @@
-# Ckarta TLS fixture repair report — 2026-12-31
+# Ckarta local TLS server-certificate validity check — 2026-12-31
 
 ## Branch and baseline
 
 - Branch: `UCRT64-dev`.
-- Starting HEAD: `6061272ba58fe30dc7730172d753a4445ff33805`.
-- New source/test fixture commit: `12375792b0bdd751e6cdf21ce4d75fa6271e21dc`.
-- The live branch and tree were checked; no open pull requests were returned. The active workflow is Windows 2022 + MSYS2 UCRT64 + Windows JDK 21.
-
-## Root cause
-
-- The TLS initializer calls `SSL_CTX_use_certificate_chain_file()` before `SSL_CTX_use_PrivateKey_file()` and `SSL_CTX_check_private_key()`.
-- The certificate fixture in commit `6061272` still failed X.509 ASN.1 parsing under OpenSSL 3.5.5. Therefore the test could fail during certificate loading before exercising the mismatched-key path.
-- This is a test-fixture defect. OpenSSL DLL staging, PE import audit and test executable compilation were already past their respective stages in the preceding Windows run; those successes do not establish TLS functional correctness.
+- Starting HEAD: `10ecb78563fa544a0fb2a327b13f09367f82ed0a`.
+- Implementation commit: `6b33dc8ad08a5db234efbd01822431981bc86794`.
+- Final source/fixture commit: `feeb20e7966828480d1a2eea830070461b86e8b9`.
+- The source/fixture commit is the current code acceptance target. No production listener/main/Servlet wiring was changed.
 
 ## Change
 
-- Replaced only `tests/tls/fixtures/server-cert.pem`.
-- The replacement is a parseable self-signed ECDSA P-256 localhost certificate with SAN `DNS:localhost`.
-- Kept `server-key.pem`, `mismatch-key.pem`, `encrypted-key.pem`, the TLS engine and the test logic unchanged. The diagnostic improvement from commit `6061272` remains in place.
-- The certificate public-key DER SHA-256 equals the unchanged server key's public-key DER SHA-256.
+- `ck_tls_server_init()` now validates the configured local leaf certificate's validity interval after certificate/key matching and before publishing the server context. It uses OpenSSL 4.1 `X509_check_certificate_times()` and includes the OpenSSL verification error code and description in the diagnostic.
+- Added expired and not-yet-valid test certificates, both using the existing test private key. The future fixture starts in 2099 so it does not become valid shortly after this commit.
+- Added regression assertions that both certificate states fail initialization. Updated the fixture README.
+- Updated SECURITY_BASELINE §8, WORK_STATE §34/§36, WORK_LOG and REFERENCE_SOURCES with the precise implementation boundary and verification limits. DOCUMENT_MAP ownership/routing did not change.
 
-## Verification and limits
+## Verification
 
-- Host OpenSSL 3.5.5 parsed the certificate successfully.
-- A small C probe using `SSL_CTX_use_certificate_chain_file()`, `SSL_CTX_use_PrivateKey_file()` and `SSL_CTX_check_private_key()` accepted the matching pair and rejected the mismatched key with OpenSSL's `key values mismatch` error.
-- These are host-side OpenSSL checks only; they are not a Windows/UCRT64 build or TLS component test.
-- Windows UCRT64 Actions run [#1307 / ID 52875328423](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52875328423), for exact source/test commit `12375792b0bdd751e6cdf21ce4d75fa6271e21dc`, was still in progress at report creation. No target-platform pass is claimed. The preceding #1304 and #1306 failures remain failed evidence.
+- Host OpenSSL 3.5.5 parsed the new fixtures. `openssl verify` reported `certificate has expired` for the expired fixture and `certificate is not yet valid` for the 2099 fixture.
+- The new API `X509_check_certificate_times()` was introduced in OpenSSL 4.0. The host OpenSSL 3.5.5 cannot compile or execute this source path; the selected UCRT64 package baseline is OpenSSL 4.1.1.
+- Pinned Nginx 1.30.4 `ngx_ssl_certificate()` / `ngx_http_ssl_merge_srv_conf()` and Tomcat 11.0.25 `OpenSSLContext.init()` / `addCertificate()` were inspected. They separate local server credential loading from client-certificate trust/verification and revocation setup; this review informed the boundary, not a claim of implementation equivalence.
+- Exact source/fixture commit `feeb20e7966828480d1a2eea830070461b86e8b9` Windows UCRT64 Actions run [#1310 / ID 52879846201](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52879846201) was **PENDING** when this report was written. Run #1309 targets the superseded fixture and is not the final acceptance gate.
+- No local MSYS2 UCRT64 build/test, sanitizer, fuzz, or production runtime test was run.
 
-## Next work
+## Remaining blockers
 
-1. Read back the completed run #1307 and require matching `head_sha`, Debug test, Release build and Clean success before marking the fixture slice verified.
-2. Then continue the TLS security implementation from SECURITY_BASELINE §8: define and implement the certificate validity, trust/revocation, reference-identity, SNI/Host and mTLS policy gates before any production authenticated TLS path is enabled.
-3. Keep TLS listener/IOCP/`main()` integration separate; the current engine remains a standalone BIO-pair component.
+This change checks only the configured server leaf's temporal validity. It does not validate peer trust chains, peer certificate time/revocation, DNS/IP SAN identity, SNI/HTTP Host binding, mTLS identity-to-principal mapping, or key-file ACL/renewal policy. The standalone BIO-pair engine still owns no SOCKET and is not integrated with Winsock/IOCP, listener configuration, production `main()`, HTTP dispatch or Servlet. SECURITY_BASELINE §8 remains PENDING/BLOCKED.
+
+## Next step
+
+1. Read back run #1310 and require exact `head_sha`, UCRT64 environment verification, Debug TLS regression, Release build, Clean and post-job success.
+2. Continue the remaining TLS trust/identity policy as a separate gated slice before enabling authenticated production request dispatch.

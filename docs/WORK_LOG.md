@@ -955,3 +955,12 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Host-side OpenSSL 3.5.5 checks: X.509 parsing succeeded; matching certificate/key pair passed; the mismatched key was rejected with the OpenSSL `key values mismatch` error. These checks do not substitute for UCRT64/Windows execution.
 - Exact-commit Windows UCRT64 Actions run #1307 / ID `52875328423` for commit `12375792b0bdd751e6cdf21ce4d75fa6271e21dc` was in progress when this entry was written. No UCRT64 pass is claimed. No product TLS source, test logic, build script, security policy or production wiring was changed in this slice.
 - Next gate: inspect the exact-commit Windows UCRT64 Debug test, Release build and Clean results. After the fixture regression is green, resume the TLS security work under SECURITY_BASELINE §8; the existing `SSL_VERIFY_NONE` and missing certificate identity policy remain explicit production blockers.
+
+
+## 2026-12-31 — Reject expired and not-yet-valid local TLS server certificates
+
+- Added a fail-closed server-context initialization check using OpenSSL 4.1 `X509_check_certificate_times()` on the configured leaf certificate after certificate/key matching and before publishing the context. Diagnostics retain the OpenSSL verification error code and description.
+- Added test-only expired and future-dated certificate fixtures and regression cases for both rejection paths. The future fixture is dated 2099 so it remains not-yet-valid for the practical lifetime of this test.
+- Pinned Nginx 1.30.4 and Tomcat 11.0.25 certificate-loading and client-certificate trust/CRL paths were reviewed to confirm that server credential loading and peer verification are separate concerns. No upstream code was copied.
+- Host OpenSSL 3.5.5 confirmed the fixture classifications with `openssl verify`; it cannot compile the OpenSSL 4.0+ API used by the source. Exact-commit UCRT64 run #1310 for final source/fixture commit `feeb20e7966828480d1a2eea830070461b86e8b9` is PENDING. No local UCRT64 build/test is claimed.
+- Peer trust, revocation, hostname/SAN, SNI/Host identity binding, mTLS, TLS socket transport and production runtime integration remain pending; the existing security gate is not lifted.

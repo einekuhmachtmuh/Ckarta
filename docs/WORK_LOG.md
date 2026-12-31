@@ -1323,3 +1323,11 @@ Limits retained:
 - Security advisory gap review: F5 `CVE-2026-120967` requires a non-default Nginx stream virtual server with client-certificate verification; Ckarta currently has no per-host SNI context selection. `CVE-2025-23419` requires TLS 1.3 session resumption across name-based hosts; the Ckarta engine disables the session cache and tickets. These advisories remain future review gates for multi-host/mTLS design and are not evidence that current Ckarta code is vulnerable.
 - Verification: exact-head UCRT64 workflow for this source/test and documentation commit is pending. This environment has no local MSYS2 UCRT64 compiler/runtime, so no local product build or Windows test is claimed.
 - Boundaries: the new network regression covers one IPv4 loopback address and one configured SSL_CTX; IPv6 no-SNI remains covered only by the memory-BIO engine test. Issuer-chain trust, peer reference-identity authentication, multi-host SNI selection, mTLS identity mapping, HTTP authority binding, production listener startup, OCSP and CRL refresh remain outside this slice.
+
+## 2026-12-31 — Exact-head UCRT64 verification of the no-SNI IOCP transport regression
+
+- Commit `55f77390754dc2b2e37b8e1e808b72efefd83ed3` passed Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow #1384 / ID 52993049490: https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52993049490 .
+- The `Build and test` step succeeded. Its output contains `CKARTA_IOCP_TLS_TRANSPORT_NO_SNI_IP_ID_OK`, `CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK`, the existing IPv4/IPv6 memory-BIO marker `CKARTA_TLS_SERVER_IP_ID_NO_SNI_OK`, and `CKARTA_TLS_ENGINE_TEST_OK`.
+- Debug and Release emitted `CKARTA_BUILD_OK`; the workflow completed the release build's PE import-closure and mitigation audits and the clean step successfully. The workflow conclusion is `success`.
+- The log also contains the existing intentionally injected Java task `AssertionError` diagnostic together with its expected negative-path marker `CKARTA_JNI_NATIVE_REJECTION_FAILED_RESOURCE_503_OK`; this did not fail the test step or workflow.
+- This is CI execution on Windows UCRT64, not a local build in the editing environment. Production listener/main integration, HTTP authority binding and issuer-chain trust remain outside the tested slice.

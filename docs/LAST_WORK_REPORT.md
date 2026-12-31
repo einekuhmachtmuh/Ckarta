@@ -21,9 +21,9 @@ TLS 1.3 no-SNI IP-ID certificate presentation through the standalone Winsock/IOC
 ## Verification
 
 - New marker: `CKARTA_IOCP_TLS_TRANSPORT_NO_SNI_IP_ID_OK`.
-- Exact-head Windows UCRT64 workflow: PENDING.
-- The environment used for this editing session has no local MSYS2 UCRT64 compiler/runtime; no local product compile or test is claimed.
-- Baseline exact-head workflow #1383 / ID 52991690027 passed before this transport-level regression; it does not verify the new test.
+- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1384 / ID 52993049490](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52993049490), for commit `55f77390754dc2b2e37b8e1e808b72efefd83ed3`: **PASS**.
+- The successful Debug test log contains `CKARTA_IOCP_TLS_TRANSPORT_NO_SNI_IP_ID_OK`, `CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK`, `CKARTA_TLS_SERVER_IP_ID_NO_SNI_OK` and `CKARTA_TLS_ENGINE_TEST_OK`. Debug and Release both emitted `CKARTA_BUILD_OK`; the release PE audit and final clean step also succeeded.
+- This editing environment has no local MSYS2 UCRT64 compiler/runtime, so no local product compile or test is claimed. The Windows workflow is the verification evidence.
 
 ## Remaining boundaries
 

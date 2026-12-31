@@ -2,6 +2,7 @@
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#include <openssl/x509_vfy.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -129,6 +130,30 @@ static void ck_tls_format_context_error(ck_tls_server_t *server,
 	}
 }
 
+static int ck_tls_validate_server_certificate_time(ck_tls_server_t *server,
+		SSL_CTX *context)
+{
+	X509 *certificate = SSL_CTX_get0_certificate(context);
+	int verify_error = X509_V_OK;
+	const char *detail;
+
+	if (certificate == NULL)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"SSL_CTX_get0_certificate returned no leaf certificate");
+		return 0;
+	}
+	if (X509_check_certificate_times(NULL, certificate, &verify_error) != 1)
+	{
+		detail = X509_verify_cert_error_string(verify_error);
+		(void)snprintf(server->error, sizeof(server->error),
+				"X509_check_certificate_times failed: %s (verification error %d)",
+				detail, verify_error);
+		return 0;
+	}
+	return 1;
+}
+
 static void ck_tls_release_session_reservation(ck_tls_server_t *server)
 {
 	EnterCriticalSection(&server->lock);
@@ -230,6 +255,11 @@ int ck_tls_server_init(ck_tls_server_t *server,
 	if (SSL_CTX_check_private_key(context) != 1)
 	{
 		ck_tls_format_context_error(server, "SSL_CTX_check_private_key");
+		goto failed;
+	}
+
+	if (!ck_tls_validate_server_certificate_time(server, context))
+	{
 		goto failed;
 	}
 

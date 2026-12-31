@@ -11,6 +11,8 @@
 #define TEST_PRIVATE_KEY "tests/tls/fixtures/server-key.pem"
 #define TEST_MISMATCHED_KEY "tests/tls/fixtures/mismatch-key.pem"
 #define TEST_ENCRYPTED_KEY "tests/tls/fixtures/encrypted-key.pem"
+#define TEST_EXPIRED_CERTIFICATE "tests/tls/fixtures/expired-cert.pem"
+#define TEST_NOT_YET_VALID_CERTIFICATE "tests/tls/fixtures/not-yet-valid-cert.pem"
 #define TEST_TRANSFER_SIZE (16U * 1024U)
 
 typedef struct test_peer
@@ -156,6 +158,29 @@ static void test_server_init(ck_tls_server_t *server, const char *key_path)
 			CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_OK);
 }
 
+static void test_reject_server_certificate_time(const char *certificate_path,
+		const char *expected_detail)
+{
+	ck_tls_server_t server;
+	int init_result;
+	const char *diagnostic;
+
+	memset(&server, 0, sizeof(server));
+	init_result = ck_tls_server_init(&server, certificate_path, TEST_PRIVATE_KEY,
+			CK_TLS_DEFAULT_BIO_BUFFER_SIZE);
+	diagnostic = ck_tls_server_error(&server);
+	if (init_result != CK_TLS_ERROR ||
+			strstr(diagnostic, "X509_check_certificate_times") == NULL ||
+			strstr(diagnostic, expected_detail) == NULL)
+	{
+		(void)fprintf(stderr,
+				"TLS invalid certificate time was not rejected: result=%d diagnostic=%s
+",
+				init_result, diagnostic);
+		abort();
+	}
+}
+
 static void test_context_and_certificate_validation(void)
 {
 	ck_tls_server_t server;
@@ -180,6 +205,10 @@ static void test_context_and_certificate_validation(void)
 			CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_ERROR);
 	assert(strstr(ck_tls_server_error(&server),
 			"SSL_CTX_use_PrivateKey_file") != NULL);
+	test_reject_server_certificate_time(TEST_EXPIRED_CERTIFICATE,
+			"certificate has expired");
+	test_reject_server_certificate_time(TEST_NOT_YET_VALID_CERTIFICATE,
+			"certificate is not yet valid");
 	memset(&server, 0, sizeof(server));
 	assert(ck_tls_server_init(&server, TEST_CERTIFICATE, TEST_PRIVATE_KEY,
 			CK_TLS_MIN_BIO_BUFFER_SIZE - 1U) == CK_TLS_INVALID);

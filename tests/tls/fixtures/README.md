@@ -11,3 +11,6 @@ unencrypted test private key. `mismatch-key.pem` is a different
 private key used to verify certificate/key mismatch rejection.
 `encrypted-key.pem` is an encrypted key used to verify that the
 non-interactive server initializer rejects encrypted private keys.
+`expired-cert.pem` and `not-yet-valid-cert.pem` use the same test key and
+verify that the initializer rejects a leaf certificate outside its validity
+period.

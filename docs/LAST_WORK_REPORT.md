@@ -2,29 +2,28 @@
 
 ## Slice
 
-TLS 1.3 no-SNI IP-ID certificate presentation through the standalone Winsock/IOCP TLS transport on `UCRT64-dev`.
+IPv4/IPv6-only Winsock/IOCP listener support and TLS 1.3 no-SNI IPv6 loopback coverage on UCRT64-dev.
 
 ## Implementation
 
-- Parameterized the existing shared-router TLS transport loopback to retain its TLS 1.2 `localhost`-SNI path and add a TLS 1.3 path with no SNI extension.
-- Reused `ip-server-cert.pem` and `server-key.pem`; the no-SNI case waits for the server to process application data through the IOCP adapter, confirms the server's negotiated SNI field is empty, retrieves the actual leaf presented to the client, and checks the IPv4 `127.0.0.1` IP SAN using `X509_VERIFY_PARAM_set1_ip_asc()` and `X509_verify_cert()`.
-- The temporary verification store contains only the observed leaf and uses `X509_V_FLAG_PARTIAL_CHAIN`. This checks the leaf IP SAN and does not establish issuer-chain trust or verify a production client's reference identity.
-- The original per-connection lease, completion callback pin, operation/result drain, socket close, registry retirement and worker/runtime teardown remain exercised. The new success marker is emitted only after cleanup completes.
-- No production code, Win32/Winsock API, Java/JNI code or configuration changed. `Host: localhost` remains opaque test plaintext; no HTTP authority processing is exercised.
+- Added family-aware ck_net_listener_open_sockaddr() / ck_net_listener_get_local_sockaddr() APIs accepting exactly sized SOCKADDR_IN or SOCKADDR_IN6 values. Kept the older listener open/local-address calls as IPv4-only wrappers.
+- Persisted the listener's address family and used it for both listening and AcceptEx sockets. Set IPV6_V6ONLY=1 before IPv6 bind; this slice adds separate IPv6-only operation, not dual-stack.
+- Changed each AcceptEx local/remote address region and the operation-owned buffer to sizeof(SOCKADDR_STORAGE)+16. The buffer remains owned by the accept operation through completion retirement.
+- Extended the shared-router TLS transport loopback with TLS 1.3/no-SNI over ::1, retaining TLS 1.2/localhost-SNI and TLS 1.3/no-SNI over IPv4 127.0.0.1. The IPv6 test checks truncated-address rejection, the explicit IPv6-only socket option, empty SNI metadata, the actual client-observed leaf's ::1 iPAddress SAN, application-data delivery, reciprocal close_notify, and ordered teardown before the new marker.
+- No production main() startup, production listener configuration, HTTP authority parser, Servlet dispatch, Java/JNI code or certificate/private-key fixture changed. Host: localhost remains opaque test plaintext. The IP SAN check uses a temporary store containing only the observed leaf; it does not establish issuer-chain trust or general production peer identity.
 
-## Reference review
+## Reference and security review
 
-- Pinned Nginx 1.30.4 `ngx_http_ssl_servername()` leaves the initially selected/default context when no SNI name is present; its nonblocking handshake/event processing retains TLS state across retryable I/O.
-- Pinned Tomcat 11.0.25 `SecureNioChannel.processSNI()/handshake()` separates SNI extraction from the TLS handshake state machine, and `AbstractEndpoint.getSSLHostConfig(null)` selects the configured default host. Ckarta currently has one SSL_CTX; its IOCP transport is not a virtual-host selector. No Nginx/Tomcat code was copied. No OpenJDK trace was required because Java/JNI/JVM behavior is unchanged.
-- Reviewed Nginx `CVE-2026-120967` (non-default stream virtual-server client-auth validation) and `CVE-2025-23419` (TLS 1.3 session resumption across name-based hosts). Ckarta currently has no SNI host-context selection and disables session cache/tickets. These are future multi-host/mTLS design gates, not evidence of current exposure.
+- Microsoft AcceptEx documents the additional 16 bytes required for each local/remote address region; Ckarta now uses SOCKADDR_STORAGE plus that padding. Microsoft documents IPV6_V6ONLY; the listener explicitly pins it to 1.
+- Reviewed pinned Nginx 1.30.4 ngx_sockaddr_t / ngx_event_accept() and Tomcat 11.0.25 NioEndpoint.bind()/accept as address-family/storage comparisons. No upstream source was copied; no OpenJDK trace was required because Java/JNI behavior is unchanged.
+- Checked the Nginx security advisory index as of 2026-12-31. Request-body-discard and underscore-header advisories are outside this listener-only code path; the TLS 1.3 keepalive advisory remains a future regression prompt because this slice does not implement HTTP keepalive. No equivalent Ckarta vulnerability is claimed.
 
 ## Verification
 
-- New marker: `CKARTA_IOCP_TLS_TRANSPORT_NO_SNI_IP_ID_OK`.
-- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1384 / ID 52993049490](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52993049490), for commit `55f77390754dc2b2e37b8e1e808b72efefd83ed3`: **PASS**.
-- The successful Debug test log contains `CKARTA_IOCP_TLS_TRANSPORT_NO_SNI_IP_ID_OK`, `CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK`, `CKARTA_TLS_SERVER_IP_ID_NO_SNI_OK` and `CKARTA_TLS_ENGINE_TEST_OK`. Debug and Release both emitted `CKARTA_BUILD_OK`; the release PE audit and final clean step also succeeded.
-- This editing environment has no local MSYS2 UCRT64 compiler/runtime, so no local product compile or test is claimed. The Windows workflow is the verification evidence.
+- New marker: CKARTA_IOCP_TLS_TRANSPORT_IPV6_NO_SNI_IP_ID_OK.
+- The immediately preceding source/test baseline on commit 1b15c206d8a6dae67737f551b0991e29c1215018 passed workflow #1386 / ID 52994740458; that older run does not verify this slice.
+- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow for this source/documentation commit is pending at report creation. The editing environment has no local MSYS2 UCRT64 compiler/runtime, so no local product compile or Windows test is claimed.
 
 ## Remaining boundaries
 
-This covers one IPv4 loopback connection through the standalone TLS/IOCP component and one configured SSL_CTX. IPv6 no-SNI remains engine memory-BIO-only. Issuer-chain trust, production peer reference-identity authentication, SNI multi-host selection, mTLS principal mapping, HTTP authority binding, production listener startup, OCSP and CRL refresh remain separate gates.
+The listener and TLS path remain standalone and are not started by production main(). The multi-listener completion-router test remains an IPv4 two-listener case; this slice adds a separate IPv6 TLS transport loopback, not dual-stack or production IPv6 configuration. Issuer-chain trust, general peer reference-identity authentication, SNI multi-host selection, mTLS principal mapping, HTTP authority binding, production listener startup, HTTP/Servlet dispatch, OCSP/CRL refresh, fuzzing, sanitizer coverage and Servlet 6.1 TCK remain separate gates.

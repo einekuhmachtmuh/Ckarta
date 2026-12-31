@@ -17,6 +17,8 @@ typedef struct ck_config
 	int tls_client_crl_configured;
 	int tls_client_auth_required;
 	int tls_client_auth_configured;
+	int tls_client_verify_depth;
+	int tls_client_verify_depth_configured;
 } ck_config_t;
 
 typedef int (*ck_config_directive_handler_pt)(
@@ -41,6 +43,8 @@ int ck_config_set_tls_client_ca(ck_config_t *config,
 int ck_config_set_tls_client_crl(ck_config_t *config,
 		const char *value, char *error, size_t error_size);
 int ck_config_set_tls_client_auth(ck_config_t *config,
+		const char *value, char *error, size_t error_size);
+int ck_config_set_tls_client_verify_depth(ck_config_t *config,
 		const char *value, char *error, size_t error_size);
 /*
  * Apply directives to a private configuration copy and commit only after the

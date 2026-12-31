@@ -1,0 +1,6 @@
+#ifndef CKARTA_TLS_POLICY_H
+#define CKARTA_TLS_POLICY_H
+
+#define CK_TLS_CLIENT_VERIFY_DEPTH_MAX 100
+
+#endif

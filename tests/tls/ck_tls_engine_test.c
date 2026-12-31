@@ -297,6 +297,64 @@ static void test_server_init_with_client_auth(ck_tls_server_t *server,
 	assert(ck_tls_server_init_with_options(server, &options) == CK_TLS_OK);
 }
 
+static int test_server_init_with_verify_depth(ck_tls_server_t *server,
+		int require_client_certificate, int depth_configured, int depth)
+{
+	ck_tls_server_options_t options;
+
+	memset(server, 0, sizeof(*server));
+	memset(&options, 0, sizeof(options));
+	options.certificate_chain_path = TEST_CERTIFICATE;
+	options.private_key_path = TEST_PRIVATE_KEY;
+	options.client_ca_path = require_client_certificate ? TEST_CLIENT_CA : NULL;
+	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	options.require_client_certificate = require_client_certificate;
+	options.client_verify_depth = depth;
+	options.client_verify_depth_configured = depth_configured;
+	return ck_tls_server_init_with_options(server, &options);
+}
+
+static void test_tls_client_certificate_verify_depth(void)
+{
+	ck_tls_server_t server;
+	X509_VERIFY_PARAM *verify_param;
+
+	assert(test_server_init_with_verify_depth(&server, 1, 0, 0) == CK_TLS_OK);
+	verify_param = SSL_CTX_get0_param((SSL_CTX *)server.native_context);
+	assert(verify_param != NULL);
+	assert(X509_VERIFY_PARAM_get_depth(verify_param) == 100);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	assert(test_server_init_with_verify_depth(&server, 1, 1, 0) == CK_TLS_OK);
+	verify_param = SSL_CTX_get0_param((SSL_CTX *)server.native_context);
+	assert(verify_param != NULL);
+	assert(X509_VERIFY_PARAM_get_depth(verify_param) == 0);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	assert(test_server_init_with_verify_depth(&server, 1, 1, 1) == CK_TLS_OK);
+	verify_param = SSL_CTX_get0_param((SSL_CTX *)server.native_context);
+	assert(verify_param != NULL);
+	assert(X509_VERIFY_PARAM_get_depth(verify_param) == 1);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	assert(test_server_init_with_verify_depth(&server, 1, 1,
+			CK_TLS_CLIENT_VERIFY_DEPTH_MAX + 1) == CK_TLS_INVALID);
+	assert(server.native_context == NULL && !server.initialized);
+	assert(test_server_init_with_verify_depth(&server, 1, 1, -1) ==
+			CK_TLS_INVALID);
+	assert(server.native_context == NULL && !server.initialized);
+	assert(test_server_init_with_verify_depth(&server, 0, 1, 1) ==
+			CK_TLS_INVALID);
+	assert(server.native_context == NULL && !server.initialized);
+	assert(test_server_init_with_verify_depth(&server, 1, 0, 1) ==
+			CK_TLS_INVALID);
+	assert(server.native_context == NULL && !server.initialized);
+	assert(test_server_init_with_verify_depth(&server, 1, 2, 1) ==
+			CK_TLS_INVALID);
+	assert(server.native_context == NULL && !server.initialized);
+	printf("CKARTA_TLS_CLIENT_CERT_VERIFY_DEPTH_OK\n");
+}
+
 static int test_required_client_certificate_handshake(
 		const char *client_certificate_path, const char *client_private_key_path)
 {
@@ -773,6 +831,7 @@ int main(void)
 {
 	test_context_and_certificate_validation();
 	test_tls_client_certificate_policy();
+	test_tls_client_certificate_verify_depth();
 	test_tls_client_certificate_crl_policy();
 	test_tls_early_data_policy_disabled();
 	test_tls_round_trip(TLS1_2_VERSION, "localhost", 1);

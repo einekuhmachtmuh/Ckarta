@@ -2,59 +2,40 @@
 
 ## Slice
 
-Add opt-in CRL revocation checking to required TLS client-certificate verification in the standalone OpenSSL server-session engine and startup configuration.
+Add opt-in `tls_client_verify_depth` for mTLS client-certificate path verification in the standalone OpenSSL TLS server-session engine and startup configuration.
 
-## Baseline and commits
+## Baseline
 
 - Branch: `UCRT64-dev`
-- Parent before slice: `cb63efcedfdb9b4604dace64a1442c48a8e55b4d`
-- Implementation commit: `91c6caddd5090ae427cf67390b13ebb8b54f4c2e`
-- Test-fixture correction commit: `b5caaa627eac0ff72b36dee2afa06b469da4050f`
-- Final exact-head Windows UCRT64 Actions run [#1355 / ID 52946832519](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52946832519): success.
+- Parent: `e9d826941fd68c43cbb28b69689fb5874967d846`
+- Parent exact-head Windows UCRT64 Actions run #1359 / ID 52949252308 passed before the source change. It does not verify this slice.
+- Exact-head Actions for this implementation: pending.
 
 ## Implementation
 
-- Added optional `tls_client_crl`, a PEM CRL bundle accepted only together with `tls_client_auth "required"`; `tls_client_auth "none"` and configurations without the CRL directive retain their prior behavior.
-- Extended `ck_config_t` ownership, deep clone, transactional rollback, initialization and destruction for `tls_client_crl_path` / `tls_client_crl_configured`.
-- Passed the CRL path through `main()` to `ck_tls_server_init_with_options()`. `-T` reports the configured CRL path and continues to redact the server private-key path.
-- Added `ck_tls_load_client_crl()`: obtains the `SSL_CTX` verification store, installs an `X509_LOOKUP_file()` lookup, loads the PEM CRL bundle, and sets `X509_V_FLAG_CRL_CHECK | X509_V_FLAG_CRL_CHECK_ALL`. The `SSL_CTX` owns the store and CRL lifetime.
-- With a CRL configured, revoked peers, expired CRLs and absent applicable CRLs fail verification. A malformed or missing CRL file fails context initialization. CRL checking cannot be enabled without required client authentication.
-- CRLs are loaded at context initialization; automatic refresh/reload and OCSP are not implemented.
-- Added test-only CA/client identities and CRL fixtures, plus configuration, handshake and `main -T` tests. Fixtures are not production credentials.
+- Added `tls_client_verify_depth` as a strict decimal integer in the range 0–100. It is valid only with `tls_client_auth "required"` and is an explicit opt-in; absence preserves OpenSSL's current default depth of 100.
+- Added `CK_TLS_CLIENT_VERIFY_DEPTH_MAX` in a shared TLS policy header. Extended configuration scalar value/presence state through deep clone, transactional commit/rollback, initialization and destruction.
+- Passed both the value and presence flag from configuration through `main()` to `ck_tls_server_init_with_options()`. The TLS engine validates both fields, applies `X509_VERIFY_PARAM_set_depth()` to the `SSL_CTX` verification parameters, and reads the configured value back to confirm it was retained.
+- `-T` reports the explicit depth setting and continues to redact the server private-key path. Added valid and negative configuration fixtures, transactional config coverage, and TLS option tests for default depth 100, explicit depths 0/1, invalid range and invalid mode/presence combinations.
+- Updated TLS security baseline, reference-source inventory, build/test inventory, architecture boundary, current work state, work log and handoff. No DOCUMENT_MAP change was required: existing TLS/security, build and current-state owners remain canonical.
 
 ## Verification
 
-Final exact-head Windows Actions run #1355 / ID 52946832519 passed:
-- MSYS2 UCRT64 / OpenSSL 4.1.1 environment verification.
-- Windows x64 JDK 21 verification.
-- Debug build and complete native/Java component tests.
-- Release build.
-- Generated build cleanup and post-job cleanup.
-
-The job log contains:
-- `CKARTA_CONFIG_LOAD_TRANSACTION_OK`
-- `CKARTA_TLS_CONFIG_FAIL_CLOSED_OK`
-- `CKARTA_TLS_CLIENT_CRL_CONFIG_OK`
-- `CKARTA_TLS_CLIENT_CERT_CRL_CHECK_OK`
-- `CKARTA_TLS_CONFIGURATION_OK`
-- `CKARTA_BUILD_OK mode=debug target=x86_64-w64-mingw32 jdk=21`
-- `CKARTA_BUILD_OK mode=release target=x86_64-w64-mingw32 jdk=21`
-
-The first run #1354 failed before the CRL handshake tests because the original test-only CRL PEM footer was malformed. The fixture set was regenerated; the final #1355 exact-head run passed. Local OpenSSL 3.5.5 verification and TLS socket probes independently confirmed valid-client success and rejection of revoked, expired-CRL and foreign-issuer cases. These local probes are supplementary and do not replace the Windows CI evidence.
-
-No local MSYS2 UCRT64 build was run outside GitHub Actions.
+- Pending exact-head Windows UCRT64 Actions for this source/test change.
+- No local MSYS2 UCRT64 compiler/build/test was run in this environment.
+- Parent run #1359 and prior run #1355 are baseline evidence only, not verification for this slice.
 
 ## Security and upstream review
 
-- Bounded review of the pinned Nginx 1.30.4 and Tomcat 11.0.25 sources covered trust-store setup, accepted issuer names, CRL configuration and verification mode.
-- OpenSSL 4.1 official API documentation was checked for file lookups and the `CRL_CHECK` / `CRL_CHECK_ALL` flags. No upstream code was copied.
-- No HTTP parser/framing changes were made; RFC 9112 review was not applicable. No Java/JNI/JVM changes were made; no OpenJDK source trace was applicable.
+- Pinned Nginx 1.30.4 `ngx_http_ssl_module.c`: `ssl_verify_depth` is separate from `ssl_verify_client`, defaults to 1 and is passed into client-certificate path verification.
+- Pinned Tomcat 11.0.25 `SSLHostConfig.java`: depth is stored separately from client-auth mode, defaults to 10 and tracks explicit configuration; `OpenSSLContext.java` passes it to `SSLContext.setVerify`.
+- OpenSSL 4.1 `X509_VERIFY_PARAM_set_depth()` documents the number of intermediate CA certificates and OpenSSL's default of 100 when the setter is not called. Ckarta preserves this existing default and caps explicit values at 100; no upstream code was copied.
+- No HTTP parser/framing or Java/JNI/JVM code changed. RFC 9112 review and OpenJDK/HotSpot source tracing were not applicable.
 
-## Explicit limits
+## Limits
 
-- CRL updates are not watched or reloaded. A context must be recreated after replacing the CRL bundle.
-- No OCSP, explicit verification-depth policy, certificate-to-principal mapping or authorization.
-- No client reference-identity, server SAN/name, SNI certificate-policy or HTTP Host/authority binding.
-- No production listener, request dispatch or production TLS transport integration. This slice configures and tests a standalone server-session engine only.
-- Test PEM keys and certificates must not be used for deployment.
-- The remote repository does not reveal any uncommitted files or changes in the user's local checkout.
+- This configures the depth of mTLS client-certificate path verification in the standalone TLS engine; it does not establish a client application identity or authorization principal.
+- CRL is opt-in and loaded only at context initialization; CRL reload/rotation and OCSP remain pending.
+- Client reference-identity, server SAN/name, SNI certificate policy, HTTP authority binding, certificate-to-principal mapping and production listener/request-dispatch integration remain pending.
+- Test certificates and keys under `tests/tls/fixtures/` are not deployment credentials.
+- Remote GitHub content cannot reveal uncommitted changes in the user's local checkout.

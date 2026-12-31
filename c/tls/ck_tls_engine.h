@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <windows.h>
+#include "ck_tls_policy.h"
 
 #define CK_TLS_DEFAULT_BIO_BUFFER_SIZE (64U * 1024U)
 #define CK_TLS_MIN_BIO_BUFFER_SIZE (17U * 1024U)
@@ -45,6 +46,8 @@ typedef struct ck_tls_server_options
 	const char *client_crl_path;
 	size_t bio_buffer_size;
 	int require_client_certificate;
+	int client_verify_depth;
+	int client_verify_depth_configured;
 } ck_tls_server_options_t;
 
 typedef struct ck_tls_session
@@ -98,7 +101,10 @@ typedef struct ck_tls_session_info
  * file is a PEM bundle. An optional client_crl_path is accepted only with
  * required client authentication; it names a PEM CRL bundle and enables
  * fail-closed CRL checking for the verified chain. CRLs are loaded into the
- * context at initialization and are not refreshed. OCSP and application-
+ * context at initialization and are not refreshed. An optional client verify
+ * depth is also accepted only with required client authentication; its range
+ * is 0..CK_TLS_CLIENT_VERIFY_DEPTH_MAX intermediate CA certificates. When
+ * not configured, OpenSSL's default depth is preserved. OCSP and application-
  * principal mapping are not provided by this engine API.
  */
 int ck_tls_server_init_with_options(ck_tls_server_t *server,

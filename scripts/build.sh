@@ -366,9 +366,12 @@ if [[ "$MODE" == "debug" ]]; then
   fi
   grep -Fq 'tls_client_crl "tests/tls/fixtures/client-crl.pem";' "$TLS_CRL_OUTPUT" ||
     fail "main -T did not report the configured client CRL path"
+  grep -Fq 'tls_client_verify_depth "1";' "$TLS_CRL_OUTPUT" ||
+    fail "main -T did not report the configured client verification depth"
   grep -Fq 'tls_private_key "[redacted]";' "$TLS_CRL_OUTPUT" ||
     fail "main -T did not redact the server private-key path"
   printf 'CKARTA_TLS_CLIENT_CRL_CONFIG_OK\n'
+  printf 'CKARTA_TLS_CLIENT_VERIFY_DEPTH_CONFIG_OK\n'
   "$TEST_DIR/error.exe"
   "$TEST_DIR/request-lifecycle.exe"
   "$TEST_DIR/jni-completion-status.exe"

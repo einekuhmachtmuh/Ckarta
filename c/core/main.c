@@ -166,6 +166,13 @@ static int apply_tls_client_crl(void *data, size_t argc,
 			ck_config_set_tls_client_crl, "tls_client_crl");
 }
 
+static int apply_tls_client_verify_depth(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_config_path(data, argc, argv, line, error, error_size,
+			ck_config_set_tls_client_verify_depth, "tls_client_verify_depth");
+}
+
 static int apply_tls_client_auth(void *data, size_t argc,
 		const char *const *argv, size_t line, char *error, size_t error_size)
 {
@@ -220,7 +227,8 @@ int main(int argc, char **argv)
 			{ "tls_private_key", apply_tls_private_key },
 			{ "tls_client_ca", apply_tls_client_ca },
 			{ "tls_client_crl", apply_tls_client_crl },
-			{ "tls_client_auth", apply_tls_client_auth }
+			{ "tls_client_auth", apply_tls_client_auth },
+			{ "tls_client_verify_depth", apply_tls_client_verify_depth }
 		};
 		result = ck_config_load_file(&config, config_path, directives,
 				sizeof(directives) / sizeof(directives[0]),
@@ -238,6 +246,9 @@ int main(int argc, char **argv)
 	tls_options.client_ca_path = config.tls_client_ca_path;
 	tls_options.client_crl_path = config.tls_client_crl_path;
 	tls_options.require_client_certificate = config.tls_client_auth_required;
+	tls_options.client_verify_depth = config.tls_client_verify_depth;
+	tls_options.client_verify_depth_configured =
+			config.tls_client_verify_depth_configured;
 	tls_options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
 	result = ck_tls_server_init_with_options(&tls_server, &tls_options);
 	if (result != CK_TLS_OK)

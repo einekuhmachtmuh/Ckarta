@@ -212,6 +212,8 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	const char *client_crl_path;
 	size_t bio_buffer_size;
 	int require_client_certificate;
+	int client_verify_depth;
+	int client_verify_depth_configured;
 	unsigned long required_options;
 	DWORD win_error;
 
@@ -225,10 +227,19 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	client_crl_path = options->client_crl_path;
 	bio_buffer_size = options->bio_buffer_size;
 	require_client_certificate = options->require_client_certificate;
+	client_verify_depth = options->client_verify_depth;
+	client_verify_depth_configured =
+			options->client_verify_depth_configured;
 	if (certificate_chain_path == NULL || private_key_path == NULL ||
 			certificate_chain_path[0] == '\0' || private_key_path[0] == '\0' ||
 			server->initialized || server->native_context != NULL ||
 			(require_client_certificate != 0 && require_client_certificate != 1) ||
+			(client_verify_depth_configured != 0 &&
+			client_verify_depth_configured != 1) ||
+			(client_verify_depth_configured &&
+			(!require_client_certificate || client_verify_depth < 0 ||
+			client_verify_depth > CK_TLS_CLIENT_VERIFY_DEPTH_MAX)) ||
+			(!client_verify_depth_configured && client_verify_depth != 0) ||
 			(require_client_certificate &&
 				(client_ca_path == NULL || client_ca_path[0] == '\0')) ||
 			(client_crl_path != NULL && client_crl_path[0] == '\0') ||
@@ -313,6 +324,24 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	else
 	{
 		SSL_CTX_set_verify(context, SSL_VERIFY_NONE, NULL);
+	}
+	if (client_verify_depth_configured)
+	{
+		X509_VERIFY_PARAM *verify_param = SSL_CTX_get0_param(context);
+
+		if (verify_param == NULL)
+		{
+			(void)snprintf(server->error, sizeof(server->error),
+					"SSL_CTX_get0_param returned no verification parameters");
+			goto failed;
+		}
+		X509_VERIFY_PARAM_set_depth(verify_param, client_verify_depth);
+		if (X509_VERIFY_PARAM_get_depth(verify_param) != client_verify_depth)
+		{
+			(void)snprintf(server->error, sizeof(server->error),
+					"OpenSSL did not retain the client verification depth");
+			goto failed;
+		}
 	}
 	SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
 	if (SSL_CTX_set_num_tickets(context, 0) != 1)

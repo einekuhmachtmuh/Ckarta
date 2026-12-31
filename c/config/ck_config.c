@@ -1,4 +1,5 @@
 #include "ck_config.h"
+#include "../tls/ck_tls_policy.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -102,6 +103,9 @@ static int ck_config_clone(ck_config_t *destination,
 	destination->tls_client_crl_configured = source->tls_client_crl_configured;
 	destination->tls_client_auth_required = source->tls_client_auth_required;
 	destination->tls_client_auth_configured = source->tls_client_auth_configured;
+	destination->tls_client_verify_depth = source->tls_client_verify_depth;
+	destination->tls_client_verify_depth_configured =
+			source->tls_client_verify_depth_configured;
 	destination->tls_certificate_chain_configured =
 			source->tls_certificate_chain_configured;
 	destination->tls_private_key_configured =
@@ -279,9 +283,87 @@ int ck_config_set_tls_client_auth(ck_config_t *config,
 	return 0;
 }
 
+int ck_config_set_tls_client_verify_depth(ck_config_t *config,
+		const char *value, char *error, size_t error_size)
+{
+	const unsigned char *cursor;
+	int depth = 0;
+
+	if (config == NULL || value == NULL || value[0] == '\0')
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_client_verify_depth must be an integer from 0 to %d",
+					CK_TLS_CLIENT_VERIFY_DEPTH_MAX);
+		}
+		return -1;
+	}
+	if (config->tls_client_verify_depth_configured)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"duplicate tls_client_verify_depth directive");
+		}
+		return -1;
+	}
+
+	for (cursor = (const unsigned char *)value; *cursor != '\0'; cursor++)
+	{
+		int digit;
+
+		if (*cursor < '0' || *cursor > '9')
+		{
+			if (error != NULL && error_size > 0)
+			{
+				(void)snprintf(error, error_size,
+						"tls_client_verify_depth must be an integer from 0 to %d",
+						CK_TLS_CLIENT_VERIFY_DEPTH_MAX);
+			}
+			return -1;
+		}
+		digit = (int)(*cursor - '0');
+		if (depth > (CK_TLS_CLIENT_VERIFY_DEPTH_MAX - digit) / 10)
+		{
+			if (error != NULL && error_size > 0)
+			{
+				(void)snprintf(error, error_size,
+						"tls_client_verify_depth must be between 0 and %d",
+						CK_TLS_CLIENT_VERIFY_DEPTH_MAX);
+			}
+			return -1;
+		}
+		depth = depth * 10 + digit;
+	}
+
+	config->tls_client_verify_depth = depth;
+	config->tls_client_verify_depth_configured = 1;
+	return 0;
+}
+
 static int ck_config_validate_tls_paths(const ck_config_t *config,
 		char *error, size_t error_size)
 {
+	if ((config->tls_client_verify_depth_configured != 0 &&
+			config->tls_client_verify_depth_configured != 1) ||
+			(!config->tls_client_verify_depth_configured &&
+			config->tls_client_verify_depth != 0) ||
+			(config->tls_client_verify_depth_configured &&
+			(!config->tls_client_auth_required ||
+			config->tls_client_verify_depth < 0 ||
+			config->tls_client_verify_depth >
+			CK_TLS_CLIENT_VERIFY_DEPTH_MAX)))
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_client_verify_depth requires tls_client_auth required and a value from 0 to %d",
+					CK_TLS_CLIENT_VERIFY_DEPTH_MAX);
+		}
+		return -1;
+	}
+
 	if (config->tls_certificate_chain_path == NULL ||
 			config->tls_private_key_path == NULL ||
 			!config->tls_certificate_chain_configured ||
@@ -466,6 +548,8 @@ int ck_config_init(ck_config_t *config)
 	config->tls_client_crl_configured = 0;
 	config->tls_client_auth_required = 0;
 	config->tls_client_auth_configured = 0;
+	config->tls_client_verify_depth = 0;
+	config->tls_client_verify_depth_configured = 0;
 	config->class_path = ck_config_copy_string(
 			CK_CONFIG_DEFAULT_CLASS_PATH,
 			sizeof(CK_CONFIG_DEFAULT_CLASS_PATH) - 1);
@@ -719,6 +803,11 @@ int ck_config_dump(const ck_config_t *config)
 	{
 		printf("tls_client_crl \"%s\";\n", config->tls_client_crl_path);
 	}
+	if (config->tls_client_verify_depth_configured)
+	{
+		printf("tls_client_verify_depth \"%d\";\n",
+				config->tls_client_verify_depth);
+	}
 	return 0;
 }
 
@@ -746,4 +835,6 @@ void ck_config_destroy(ck_config_t *config)
 	config->tls_client_crl_configured = 0;
 	config->tls_client_auth_required = 0;
 	config->tls_client_auth_configured = 0;
+	config->tls_client_verify_depth = 0;
+	config->tls_client_verify_depth_configured = 0;
 }

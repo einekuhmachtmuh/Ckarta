@@ -45,6 +45,7 @@ CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-engine.ex
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-engine.exe dll=libssl-4-x64.dll source=/ucrt64/bin/libssl-4-x64.dll
 CKARTA_CONFIG_LOAD_TRANSACTION_OK
 CKARTA_TLS_CONFIG_FAIL_CLOSED_OK
+CKARTA_TLS_CLIENT_CRL_CONFIG_OK
 CKARTA_FATAL_JAVA_TASK_ERROR request=103
 CKARTA_FATAL_COMPLETION_STATUS request=104 status=7
 CKARTA_SHUTDOWN_JOIN_ERROR wait=4294967295 os_error=6
@@ -80,6 +81,7 @@ CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK
 CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK
 CKARTA_TLS_CERTIFICATE_VALIDATION_OK
 CKARTA_TLS_CLIENT_CERT_AUTH_REQUIRED_OK
+CKARTA_TLS_CLIENT_CERT_CRL_CHECK_OK
 CKARTA_TLS_EARLY_DATA_DISABLED_OK
 CKARTA_TLS_ROUND_TRIP_OK protocol=0x303 alpn=1
 CKARTA_TLS_ROUND_TRIP_OK protocol=0x304 alpn=0
@@ -96,13 +98,13 @@ CKARTA_JAVA_TASK_REJECTED request=805500 type=java.util.concurrent.RejectedExecu
 CKARTA_JAVA_EXECUTOR_RELEASED
 CKARTA_FATAL_JAVA_TASK_ERROR request=805504
 Exception in thread "pool-1-thread-1" java.lang.AssertionError: injected end-to-end task Error
+CKARTA_JAVA_STOP
 	at org.ckarta.bootstrap.CkartaRuntimeTestSupport.lambda$submitFatalErrorTask$2(CkartaRuntimeTestSupport.java:160)
 	at org.ckarta.bootstrap.CkartaRuntime.executeTask(CkartaRuntime.java:163)
 	at org.ckarta.bootstrap.CkartaRuntimeTestSupport.lambda$submitFatalErrorTask$3(CkartaRuntimeTestSupport.java:156)
 	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
 	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)
 	at java.base/java.lang.Thread.run(Thread.java:1583)
-CKARTA_JAVA_STOP
 CKARTA_JNI_NATIVE_REJECTION_FAILED_RESOURCE_503_OK
 CKARTA_DISPATCH handle=805504 owner=805505 lifetime=805506 result=0 status=-2147483648
 CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK

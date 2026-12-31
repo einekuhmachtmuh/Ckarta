@@ -174,8 +174,7 @@ static void test_reject_server_certificate_time(const char *certificate_path,
 			strstr(diagnostic, expected_detail) == NULL)
 	{
 		(void)fprintf(stderr,
-				"TLS invalid certificate time was not rejected: result=%d diagnostic=%s
-",
+				"TLS invalid certificate time was not rejected: result=%d diagnostic=%s\n",
 				init_result, diagnostic);
 		abort();
 	}

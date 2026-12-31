@@ -964,3 +964,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Pinned Nginx 1.30.4 and Tomcat 11.0.25 certificate-loading and client-certificate trust/CRL paths were reviewed to confirm that server credential loading and peer verification are separate concerns. No upstream code was copied.
 - Host OpenSSL 3.5.5 confirmed the fixture classifications with `openssl verify`; it cannot compile the OpenSSL 4.0+ API used by the source. Exact-commit UCRT64 run #1310 for final source/fixture commit `feeb20e7966828480d1a2eea830070461b86e8b9` is PENDING. No local UCRT64 build/test is claimed.
 - Peer trust, revocation, hostname/SAN, SNI/Host identity binding, mTLS, TLS socket transport and production runtime integration remain pending; the existing security gate is not lifted.
+
+
+## 2026-12-31 — Correct TLS validity regression test compilation
+
+- Actions run #1309 exposed a source-generation error in the new test helper: a raw newline split the C diagnostic string and GCC reported a missing terminating quote at lines 177–178. The job stopped during Debug test compilation; no TLS test, Release build or Clean result was produced.
+- Corrected the diagnostic to use the escaped C newline sequence and documented the local leaf-time behavior in the public `ck_tls_server_init()` header comment. Clarified that remaining certificate expiry work concerns peer verification.
+- The corrected exact-commit UCRT64 workflow is the acceptance gate; the failed #1309 and runs against the same malformed test source remain failures/non-acceptance evidence.

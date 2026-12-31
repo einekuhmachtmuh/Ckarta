@@ -74,6 +74,11 @@ typedef struct ck_tls_session_info
  * ciphertext and must be between 17 KiB and 1 MiB. A value of zero selects
  * CK_TLS_DEFAULT_BIO_BUFFER_SIZE.
  *
+ * The configured leaf certificate must be valid at the current system time;
+ * initialization rejects malformed, not-yet-valid or expired validity dates.
+ * This local leaf-time check does not verify the certificate chain, revocation
+ * status or DNS/IP names served by the endpoint.
+ *
  * The context requires TLS 1.2 or later, disables compression, renegotiation,
  * session resumption and TLS early data, and supports HTTP/1.1 ALPN only. A
  * client that omits ALPN is accepted as HTTP/1.1; an ALPN list with no

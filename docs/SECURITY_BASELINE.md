@@ -167,7 +167,7 @@ TLS private key 必須：
 - 不進入一般日誌
 - 不進入 debug dump
 
-The current component tests cover TLS 1.2/1.3 handshakes, rejection below TLS 1.2, valid/mismatched/encrypted key loading, rejection of expired and not-yet-valid local leaf certificates, ALPN selection/rejection, SNI metadata, encrypted application data round-trip, bounded BIO backpressure, both-direction `close_notify`, malformed/truncated handshake input and unexpected transport EOF. Session resumption is intentionally disabled; mTLS, certificate trust/expiry validation and a production listener handshake suite remain future work.
+The current component tests cover TLS 1.2/1.3 handshakes, rejection below TLS 1.2, valid/mismatched/encrypted key loading, rejection of expired and not-yet-valid local leaf certificates, ALPN selection/rejection, SNI metadata, encrypted application data round-trip, bounded BIO backpressure, both-direction `close_notify`, malformed/truncated handshake input and unexpected transport EOF. Session resumption is intentionally disabled; mTLS, peer-certificate trust/expiry/revocation validation and a production listener handshake suite remain future work.
 
 For established TLS, a raw TCP EOF without authenticated TLS `close_notify` is not a clean end of the application byte stream. The transport owner must retain all IOCP operation buffers until their completions retire, drain ciphertext produced by handshake/read/write/shutdown even when OpenSSL reports WANT_READ, and only reclaim the session after transport operations and application-buffer borrows have ended. A completed TLS shutdown does not close the caller-owned SOCKET.
 

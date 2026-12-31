@@ -8,6 +8,11 @@ static int ck_http_response_valid_status(uint16_t status)
 	return status >= 200U && status <= 599U;
 }
 
+static int ck_http_response_status_forbids_body(uint16_t status)
+{
+	return status == 204U || status == 205U || status == 304U;
+}
+
 static void ck_http_response_fail(ck_http_response_t *response)
 {
 	response->state = CK_HTTP_RESPONSE_FAILED;
@@ -39,7 +44,8 @@ int ck_http_response_set_status(ck_http_response_t *response,
 	uint16_t status)
 {
 	if (response == NULL || !ck_http_response_valid_status(status)
-			|| response->state != CK_HTTP_RESPONSE_NEW)
+			|| response->state != CK_HTTP_RESPONSE_NEW
+			|| (status == 204U && response->content_length_set))
 	{
 		return -1;
 	}
@@ -52,7 +58,7 @@ int ck_http_response_set_content_length(ck_http_response_t *response,
 	uint64_t content_length)
 {
 	if (response == NULL || response->state != CK_HTTP_RESPONSE_NEW
-			|| content_length > SIZE_MAX)
+			|| response->status == 204U || content_length > SIZE_MAX)
 	{
 		return -1;
 	}
@@ -100,6 +106,11 @@ int ck_http_response_write_body(ck_http_response_t *response,
 	{
 		return -1;
 	}
+	if (length != 0 && ck_http_response_status_forbids_body(response->status))
+	{
+		ck_http_response_fail(response);
+		return -2;
+	}
 
 	if (response->state == CK_HTTP_RESPONSE_NEW
 			&& ck_http_response_commit(response) != 0)
@@ -124,7 +135,8 @@ int ck_http_response_write_body(ck_http_response_t *response,
 int ck_http_response_commit(ck_http_response_t *response)
 {
 	if (response == NULL || response->state != CK_HTTP_RESPONSE_NEW
-			|| !ck_http_response_valid_status(response->status))
+			|| !ck_http_response_valid_status(response->status)
+			|| (response->status == 204U && response->content_length_set))
 	{
 		return -1;
 	}
@@ -140,8 +152,11 @@ int ck_http_response_finish(ck_http_response_t *response)
 		return -1;
 	}
 
-	if (response->content_length_set
-			&& response->body_length != response->content_length)
+	if ((ck_http_response_status_forbids_body(response->status)
+			&& response->body_length != 0U)
+			|| (response->status == 204U && response->content_length_set)
+			|| (response->status != 304U && response->content_length_set
+				&& response->body_length != response->content_length))
 	{
 		ck_http_response_fail(response);
 		return -2;
@@ -166,18 +181,34 @@ int ck_http_response_serialize_headers(
 		return -1;
 	}
 
-	content_length = response->content_length_set
-			? response->content_length : (uint64_t)response->body_length;
-	if (content_length > SIZE_MAX)
+	if ((ck_http_response_status_forbids_body(response->status)
+			&& response->body_length != 0U)
+			|| (response->status == 204U && response->content_length_set))
 	{
 		return -1;
 	}
-
-	length = snprintf((char *)output, capacity,
-			"HTTP/1.1 %03u \r\nContent-Length: %llu\r\n%s\r\n",
-			(unsigned int)response->status,
-			(unsigned long long)content_length,
-			response->connection_close ? "Connection: close\r\n" : "");
+	if (response->status == 204U
+			|| (response->status == 304U && !response->content_length_set))
+	{
+		length = snprintf((char *)output, capacity,
+				"HTTP/1.1 %03u \r\n%s\r\n",
+				(unsigned int)response->status,
+				response->connection_close ? "Connection: close\r\n" : "");
+	}
+	else
+	{
+		content_length = response->content_length_set
+				? response->content_length : (uint64_t)response->body_length;
+		if (content_length > SIZE_MAX)
+		{
+			return -1;
+		}
+		length = snprintf((char *)output, capacity,
+				"HTTP/1.1 %03u \r\nContent-Length: %llu\r\n%s\r\n",
+				(unsigned int)response->status,
+				(unsigned long long)content_length,
+				response->connection_close ? "Connection: close\r\n" : "");
+	}
 	if (length < 0 || (size_t)length >= capacity)
 	{
 		return -2;

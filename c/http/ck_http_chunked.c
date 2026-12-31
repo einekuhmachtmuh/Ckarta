@@ -337,6 +337,11 @@ ck_http_chunked_result_t ck_http_chunked_feed(
 				{
 					return fail_decoder(decoder, consumed, position, CK_HTTP_CHUNKED_BAD_REQUEST);
 				}
+				if (decoder->trailer_bytes >= CK_HTTP_CHUNKED_MAX_TRAILER_BYTES)
+				{
+					return fail_decoder(decoder, consumed, position,
+							CK_HTTP_CHUNKED_TOO_LARGE);
+				}
 				position++;
 				decoder->trailer_bytes++;
 				finish_line(decoder);

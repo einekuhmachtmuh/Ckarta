@@ -192,6 +192,56 @@ static void test_trailer_controls_and_colon_whitespace(void)
 	}
 }
 
+static void build_trailer_limit_input(unsigned char *input,
+		size_t second_line_length, size_t *input_length)
+{
+	size_t position = 0;
+	size_t first_line_length = CK_HTTP_CHUNKED_MAX_LINE - 1U;
+
+	memcpy(input + position, "0\r\n", 3U);
+	position += 3U;
+	input[position] = 'X';
+	input[position + 1U] = ':';
+	input[position + 2U] = ' ';
+	memset(input + position + 3U, 'a', first_line_length - 3U);
+	position += first_line_length;
+	memcpy(input + position, "\r\n", 2U);
+	position += 2U;
+	input[position] = 'Y';
+	input[position + 1U] = ':';
+	input[position + 2U] = ' ';
+	memset(input + position + 3U, 'b', second_line_length - 3U);
+	position += second_line_length;
+	memcpy(input + position, "\r\n\r\n", 4U);
+	position += 4U;
+	*input_length = position;
+}
+
+static void test_trailer_byte_limit_is_exact(void)
+{
+	unsigned char input[CK_HTTP_CHUNKED_MAX_TRAILER_BYTES + 4U];
+	ck_http_chunked_decoder_t decoder;
+	size_t input_length = 0;
+	size_t consumed = 0;
+
+	build_trailer_limit_input(input, CK_HTTP_CHUNKED_MAX_TRAILER_BYTES
+			- (CK_HTTP_CHUNKED_MAX_LINE - 1U) - 6U, &input_length);
+	assert(input_length == CK_HTTP_CHUNKED_MAX_TRAILER_BYTES + 3U);
+	ck_http_chunked_init(&decoder);
+	assert(feed_one(input, input_length, &decoder, &consumed)
+			== CK_HTTP_CHUNKED_COMPLETE);
+	assert(consumed == input_length);
+	assert(ck_http_chunked_state(&decoder) == CK_HTTP_CHUNKED_DONE);
+
+	build_trailer_limit_input(input, CK_HTTP_CHUNKED_MAX_TRAILER_BYTES
+			- (CK_HTTP_CHUNKED_MAX_LINE - 1U) - 5U, &input_length);
+	assert(input_length == CK_HTTP_CHUNKED_MAX_TRAILER_BYTES + 4U);
+	ck_http_chunked_init(&decoder);
+	assert(feed_one(input, input_length, &decoder, &consumed)
+			== CK_HTTP_CHUNKED_TOO_LARGE);
+	assert(ck_http_chunked_state(&decoder) == CK_HTTP_CHUNKED_FAILED);
+}
+
 static void test_decoder_failure_is_terminal(void)
 {
 	ck_http_chunked_decoder_t decoder;
@@ -225,6 +275,7 @@ int main(void)
 	test_chunk_extensions_are_grammatical();
 	test_chunk_data_crlf_and_last_chunk_crlf();
 	test_trailer_controls_and_colon_whitespace();
+	test_trailer_byte_limit_is_exact();
 	test_decoder_failure_is_terminal();
 			return 0;
 }

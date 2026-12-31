@@ -155,6 +155,12 @@ static void test_connection_persistence(void)
 			"Host: x\r\n"
 			"Connection: keep-alive\r\n"
 			"\r\n";
+	static const char chunked_close_request[] =
+			"POST / HTTP/1.1\r\n"
+			"Host: x\r\n"
+			"Connection: close\r\n"
+			"Transfer-Encoding: chunked\r\n"
+			"\r\n";
 	ck_http_parser_t parser;
 	ck_http_request_t request;
 	size_t consumed;
@@ -171,6 +177,13 @@ static void test_connection_persistence(void)
 			strlen(keep_request), &consumed, &request);
 	assert(result == CK_HTTP_PARSE_COMPLETE);
 	assert(request.connection_close_required == 0);
+
+	ck_http_parser_init(&parser);
+	result = ck_http_parser_feed(&parser, chunked_close_request,
+			strlen(chunked_close_request), &consumed, &request);
+	assert(result == CK_HTTP_PARSE_COMPLETE);
+	assert(request.body_mode == CK_HTTP_BODY_CHUNKED);
+	assert(request.connection_close_required == 1);
 }
 
 

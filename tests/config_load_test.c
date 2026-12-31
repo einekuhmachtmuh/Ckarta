@@ -312,6 +312,15 @@ int main(void)
 			error, sizeof(error));
 	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
 	assert_server_dns_name(&incomplete_config, NULL);
+
+	/* Duplicate directives must be rejected on a live configuration object. */
+	expect_load_failure(&incomplete_config,
+			"tests/config/tls-server-ip-address-duplicate.conf",
+			error, sizeof(error));
+	assert_config(&incomplete_config, "build/classes", 0,
+			NULL, NULL, NULL, NULL, 0, 0, 0, 0);
+	assert_server_dns_name(&incomplete_config, NULL);
+	assert_server_ip_address(&incomplete_config, NULL);
 	ck_config_destroy(&incomplete_config);
 
 	/* A valid first directive must not leak through a later unknown one. */
@@ -331,11 +340,6 @@ int main(void)
 	assert_server_dns_name(&config, NULL);
 
 	/* A fully valid file commits its new value and configured flag. */
-	expect_load_failure(&incomplete_config,
-			"tests/config/tls-server-ip-address-duplicate.conf",
-			error, sizeof(error));
-	assert_server_ip_address(&incomplete_config, NULL);
-
 	assert(ck_config_load_file(&config, "tests/config/valid.conf", directives,
 			sizeof(directives) / sizeof(directives[0]),
 			error, sizeof(error)) == 0);

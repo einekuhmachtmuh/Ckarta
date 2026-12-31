@@ -678,7 +678,7 @@ static ck_http_parse_result_t parse_header_block(
 		if(unsupported)return CK_HTTP_PARSE_NOT_IMPLEMENTED;
 		if(!te_chunked)return CK_HTTP_PARSE_BAD_REQUEST;
 		r->body_mode=CK_HTTP_BODY_CHUNKED;r->content_length=0;
-		r->connection_close_required=0;
+		r->connection_close_required=close;
 	}
 	else if(has_cl)
 	{

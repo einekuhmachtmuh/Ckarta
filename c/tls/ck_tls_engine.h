@@ -1,0 +1,149 @@
+#ifndef CKARTA_TLS_ENGINE_H
+#define CKARTA_TLS_ENGINE_H
+
+#include <stddef.h>
+#include <stdint.h>
+#include <windows.h>
+
+#define CK_TLS_DEFAULT_BIO_BUFFER_SIZE (64U * 1024U)
+#define CK_TLS_MIN_BIO_BUFFER_SIZE (17U * 1024U)
+#define CK_TLS_MAX_BIO_BUFFER_SIZE (1024U * 1024U)
+#define CK_TLS_SERVER_NAME_SIZE 256U
+#define CK_TLS_ALPN_SIZE 32U
+
+typedef enum ck_tls_result
+{
+	CK_TLS_OK = 0,
+	CK_TLS_WANT_READ = 1,
+	CK_TLS_WANT_WRITE = 2,
+	CK_TLS_AGAIN = 3,
+	CK_TLS_PEER_CLOSED = 4,
+	CK_TLS_COMPLETE = 5,
+	CK_TLS_ERROR = -1,
+	CK_TLS_INVALID = -2,
+	CK_TLS_BUSY = -3
+} ck_tls_result_t;
+
+typedef struct ck_tls_server
+{
+	void *native_context;
+	CRITICAL_SECTION lock;
+	LONG active_sessions;
+	size_t bio_buffer_size;
+	int closing;
+	int lock_initialized;
+	int initialized;
+	char error[256];
+} ck_tls_server_t;
+
+typedef struct ck_tls_session
+{
+	ck_tls_server_t *server;
+	void *native_ssl;
+	void *transport_bio;
+	CRITICAL_SECTION lock;
+	const void *pending_write_buffer;
+	size_t pending_write_size;
+	unsigned long openssl_error_code;
+	int openssl_error_kind;
+	int handshake_complete;
+	int transport_eof;
+	int peer_closed;
+	int local_shutdown_started;
+	int write_pending;
+	int failed;
+	int lock_initialized;
+	int initialized;
+	int protocol_version;
+	char server_name[CK_TLS_SERVER_NAME_SIZE];
+	char alpn[CK_TLS_ALPN_SIZE];
+	char error[256];
+} ck_tls_session_t;
+
+typedef struct ck_tls_session_info
+{
+	int protocol_version;
+	char server_name[CK_TLS_SERVER_NAME_SIZE];
+	char alpn[CK_TLS_ALPN_SIZE];
+} ck_tls_session_info_t;
+
+/*
+ * Create an immutable server context from a PEM certificate-chain file and an
+ * unencrypted PEM private-key file. Storage must be zero-initialized. The
+ * bounded BIO capacity applies independently to inbound and outbound TLS
+ * ciphertext and must be between 17 KiB and 1 MiB. A value of zero selects
+ * CK_TLS_DEFAULT_BIO_BUFFER_SIZE.
+ *
+ * The context requires TLS 1.2 or later, disables compression, renegotiation,
+ * session resumption and TLS early data, and supports HTTP/1.1 ALPN only. A
+ * client that omits ALPN is accepted as HTTP/1.1; an ALPN list with no
+ * http/1.1 overlap is rejected. Client-certificate authentication is not
+ * enabled in this first engine slice.
+ */
+int ck_tls_server_init(ck_tls_server_t *server,
+		const char *certificate_chain_path, const char *private_key_path,
+		size_t bio_buffer_size);
+
+/*
+ * Stop new session creation and destroy the context after all sessions have
+ * been destroyed. Returns CK_TLS_BUSY while sessions remain; retry after
+ * their owners have retired them. No server/session-init caller may race the
+ * final successful destroy.
+ */
+int ck_tls_server_destroy(ck_tls_server_t *server);
+const char *ck_tls_server_error(const ck_tls_server_t *server);
+
+/*
+ * Create one server-side TLS session. Every session operation is internally
+ * serialized, but its owner must still retire outstanding transport I/O and
+ * all borrowed plaintext buffers before destroy. The server context must
+ * outlive the session. Storage must be zero-initialized.
+ */
+int ck_tls_session_init(ck_tls_session_t *session, ck_tls_server_t *server);
+
+/* Advance the nonblocking TLS handshake. Always drain pending ciphertext
+ * with pull_ciphertext() before waiting for another socket receive. */
+ck_tls_result_t ck_tls_session_handshake(ck_tls_session_t *session);
+
+/* Copy received socket bytes into the bounded inbound BIO. accepted_bytes may
+ * be smaller than size; retain and retry the unaccepted suffix. AGAIN means
+ * the bounded BIO has no remaining write capacity. */
+ck_tls_result_t ck_tls_session_feed_ciphertext(ck_tls_session_t *session,
+		const void *data, size_t size, size_t *accepted_bytes);
+
+/* Copy queued outbound ciphertext into the caller's send buffer. AGAIN means
+ * no TLS output is currently queued. */
+ck_tls_result_t ck_tls_session_pull_ciphertext(ck_tls_session_t *session,
+		void *buffer, size_t capacity, size_t *bytes_read);
+size_t ck_tls_session_pending_ciphertext(ck_tls_session_t *session);
+
+/* Read decrypted application bytes. PEER_CLOSED is returned only after an
+ * authenticated TLS close_notify has been processed. */
+ck_tls_result_t ck_tls_session_read_plaintext(ck_tls_session_t *session,
+		void *buffer, size_t capacity, size_t *bytes_read);
+
+/* Write application bytes. If WANT_READ/WANT_WRITE is returned, retry with
+ * the exact same pointer, size and unchanged bytes until the call succeeds or
+ * fails; the source buffer remains borrowed by the session in the meantime. */
+ck_tls_result_t ck_tls_session_write_plaintext(ck_tls_session_t *session,
+		const void *buffer, size_t size, size_t *bytes_written);
+
+/* Signal TCP EOF after all bytes already received have been fed. A transport
+ * EOF without a TLS close_notify is a TLS error, not authenticated EOF. */
+ck_tls_result_t ck_tls_session_notify_transport_eof(
+		ck_tls_session_t *session);
+
+/* Perform the TLS close_notify exchange. COMPLETE means both directions have
+ * exchanged close_notify; the caller still owns the underlying SOCKET. */
+ck_tls_result_t ck_tls_session_shutdown(ck_tls_session_t *session);
+
+/* Negotiated metadata is available only after a successful handshake. */
+int ck_tls_session_get_info(ck_tls_session_t *session,
+		ck_tls_session_info_t *info);
+const char *ck_tls_session_error(const ck_tls_session_t *session);
+
+/* Destroy only after the connection owner has cancelled/drained all socket
+ * I/O and no thread can enter another session operation. */
+int ck_tls_session_destroy(ck_tls_session_t *session);
+
+#endif

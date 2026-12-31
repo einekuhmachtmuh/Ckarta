@@ -173,6 +173,7 @@ PRODUCT_SOURCES=(
   c/http/ck_http_chunked.c
   c/http/ck_http_input.c
   c/output/ck_http_response.c
+  c/tls/ck_tls_engine.c
 )
 PRODUCT_HAS_TLS=0
 for source in "${PRODUCT_SOURCES[@]}"; do
@@ -230,7 +231,7 @@ if [[ "$MODE" == "debug" ]]; then
     stage_openssl_runtime "$TEST_DIR/$name.exe" "$test_has_tls"
   }
 
-  # Exercise dynamic OpenSSL imports even before a production TLS source exists.
+  # Keep the app-local DLL deployment probe independent from TLS engine tests.
   # The probe's direct libssl import pulls libcrypto transitively; staging must
   # still place both DLLs beside the probe before the recursive PE audit.
   OPENSSL_PROBE="$TEST_DIR/openssl-import-probe.exe"
@@ -304,6 +305,7 @@ if [[ "$MODE" == "debug" ]]; then
     c/http/ck_http_request_body.c
   compile_test http-response tests/output/ck_http_response_test.c \
     c/output/ck_http_response.c
+  compile_test tls-engine tests/tls/ck_tls_engine_test.c c/tls/ck_tls_engine.c
 
   JAVA_TEST_SOURCES_WIN=()
   for source in \
@@ -344,6 +346,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/http-input.exe"
   "$TEST_DIR/http-request-body.exe"
   "$TEST_DIR/http-response.exe"
+  "$TEST_DIR/tls-engine.exe"
 
   JAVA_TEST_CP_WIN="$JAVA_TEST_DIR_WIN;$CLASS_DIR_WIN;$SERVLET_API_WIN"
   MSYS2_ARG_CONV_EXCL='*' "$TEST_DIR/jni-rejection-integration.exe" "$JAVA_TEST_CP_WIN"
@@ -362,4 +365,4 @@ if [[ "$MODE" == "debug" ]]; then
 fi
 
 printf 'CKARTA_BUILD_OK mode=%s target=x86_64-w64-mingw32 jdk=21\n' "$MODE"
-printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke plus standalone IPv4 IOCP listener/connection/worker/consumer/router loopback tests; production main/Servlet integration pending\n'
+printf 'CKARTA_BUILD_SCOPE=UCRT64 JNI/software-completion smoke, standalone IPv4 IOCP loopback tests, and OpenSSL TLS session-engine regression; production listener/main/Servlet integration pending\n'

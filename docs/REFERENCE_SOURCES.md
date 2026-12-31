@@ -266,6 +266,41 @@ https://packages.msys2.org/packages/mingw-w64-ucrt-x86_64-openssl?repo=ucrt64
 
 The UCRT64 file list includes `/ucrt64/bin/libcrypto-4-x64.dll` and `/ucrt64/bin/libssl-4-x64.dll`; package metadata also declares `mingw-w64-ucrt-x86_64-ca-certificates` as a dependency. These are the currently selected shared runtime DLL names for Ckarta's UCRT64 OpenSSL linkage. The CA bundle remains separate runtime data: copying the two DLLs does not deploy it. Recheck the package file list when updating the OpenSSL package/ABI; a renamed DLL must not silently fall back to another path.
 
+### OpenSSL nonblocking server sessions and BIO pairs
+
+The TLS component follows the OpenSSL 4.1 public API contract; the package-specific UCRT64 DLL/import-library names are recorded above. These API documents are normative references for the calls used by the component:
+
+- OpenSSL 4.1, `BIO_s_bio(3)`, `BIO_new_bio_pair()`, finite BIO-pair capacity, the two endpoints and shutdown of the application-side write end:
+  https://docs.openssl.org/4.1/man3/BIO_s_bio/
+- OpenSSL 4.1, `SSL_do_handshake(3)`, nonblocking handshake and retry after the transport BIO becomes ready:
+  https://docs.openssl.org/4.1/man3/SSL_do_handshake/
+- OpenSSL 4.1, `SSL_get_error(3)`, classification of WANT_READ/WANT_WRITE and the requirement to call it immediately after the SSL I/O result on the same thread:
+  https://docs.openssl.org/4.1/man3/SSL_get_error/
+- OpenSSL 4.1, `SSL_shutdown(3)`, the two-way close_notify exchange; return value zero means shutdown is still in progress and is not an input to `SSL_get_error()`:
+  https://docs.openssl.org/4.1/man3/SSL_shutdown/
+- OpenSSL 4.1, `SSL_CTX_use_certificate(3)`, certificate-chain/private-key loading and pair matching:
+  https://docs.openssl.org/4.1/man3/SSL_CTX_use_certificate/
+- OpenSSL 4.1, `SSL_CTX_set_alpn_select_cb(3)`, server ALPN callback result handling:
+  https://docs.openssl.org/4.1/man3/SSL_CTX_set_alpn_select_cb/
+
+### Bounded upstream TLS implementation review
+
+The implementation review was restricted to relevant lifecycle and nonblocking paths; it did not port source code or infer semantic equivalence.
+
+- Nginx 1.30.4, pinned commit `017cf98dcce217946572a896f0992370475e189f`, `src/event/ngx_event_openssl.c`: `ngx_ssl_handshake()` and receive-side handling classify `SSL_do_handshake()` results and map WANT_READ/WANT_WRITE to event readiness. `src/http/modules/ngx_http_ssl_module.c` owns TLS directive/configuration merge behavior, including certificate and key directives.
+  https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/event/ngx_event_openssl.c
+  https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/modules/ngx_http_ssl_module.c
+- Apache Tomcat 11.0.25, pinned commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`, `OpenSSLContext.java`, `OpenSSLEngine.java`, `SSLHostConfigCertificate.java` and `AbstractEndpoint.java`: context/certificate construction, encrypted/plaintext separation and endpoint lifecycle.
+  https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/openssl/OpenSSLContext.java
+  https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/openssl/OpenSSLEngine.java
+  https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/SSLHostConfigCertificate.java
+  https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/AbstractEndpoint.java
+
+Nginx security-advisory index reviewed on 2026-12-31:
+https://nginx.org/en/security_advisories.html
+
+The TLS 1.3 state-transition, early-data and request/body-lifetime themes in the advisories were used only to design future regression cases. An upstream advisory is not evidence that Ckarta contains the same defect; no Ckarta vulnerability finding is inferred from this review.
+
 ### Windows PE DLL loading
 
 Microsoft, *Dynamic-link library search order*:

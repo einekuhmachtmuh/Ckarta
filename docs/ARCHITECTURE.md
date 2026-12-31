@@ -27,13 +27,14 @@ A DirectByteBuffer crossing is a borrow-only data view, not a transfer of native
 
 ## 4. Current implementation
 
-The current executable is a UCRT64 JNI/software-completion smoke target:
+The current executable remains a UCRT64 JNI/software-completion smoke target:
 - Windows JDK 21 `jvm.dll` dynamic loading.
 - `_beginthreadex` and Win32 synchronization.
 - Bounded software completion ring backed by a dedicated IOCP notification port.
-- C11 request lifecycle and portable HTTP parser/framing/input/body/response components.
+- C11 request lifecycle and transport-independent HTTP parser/framing/input/body/response components.
+- The standalone OpenSSL TLS server-session engine in `c/tls/ck_tls_engine.[ch]`, compiled into the product target and exercised by a dedicated Debug test. It uses a bounded BIO pair and does not own a Winsock socket.
 
-The completion IOCP is not associated with a Winsock SOCKET. There is no production listener, AcceptEx, WSARecv, WSASend, socket operation object, TLS implementation or production network server pipeline.
+The software completion IOCP is not associated with a Winsock SOCKET. Standalone Winsock/IOCP components and the TLS engine are not assembled into a production connection path: no production listener/TLS configuration, socket-to-TLS adapter, HTTP/Servlet dispatch or production network pipeline is started by `main()`.
 
 ## 5. Removed legacy
 
@@ -41,7 +42,7 @@ POSIX socket wrapper/listener, epoll/eventfd/io_uring implementation, synchronou
 
 ## 6. Explicitly pending
 
-Winsock startup/cleanup, SOCKET owner, listener/AcceptEx, WSARecv/WSASend, socket-attached IOCP, OVERLAPPED/buffer lifetime, cancellation/final completion retirement, production network connection owner, TLS implementation/handshake integration, static/proxy service, full HTTP/1.1 pipeline, Servlet container routing and Servlet 6.1 TCK.
+Production listener/TLS configuration, the IOCP-to-TLS ciphertext adapter, socket cancellation/close integration with TLS session lifetime, production network owner and `main()` startup/rollback, static/proxy service, full HTTP/1.1 pipeline, Servlet container routing and Servlet 6.1 TCK. The standalone TLS handshake engine exists, but it is not yet a production TLS transport.
 
 ## 7. Verification policy
 

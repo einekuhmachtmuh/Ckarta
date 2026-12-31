@@ -18,7 +18,7 @@ bash scripts/build.sh clean
 
 `make test`、`make debug`、`make release`、`make clean` 是 thin compatibility aliases；root Makefile 只呼叫 `scripts/build.sh`，不得自行維護 compiler flags 或 source list。
 
-- `debug`：編譯 smoke executable、standalone Winsock listener/connection、bounded connection registry、IOCP worker、AcceptEx-to-registry dispatch、HTTP ingress/egress adapters、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以 OpenSSL probe 驗證 app-local direct-import resolution.
+- `debug`：編譯 smoke executable、standalone Winsock listener/connection、bounded connection registry、IOCP worker、AcceptEx-to-registry dispatch、HTTP ingress/egress adapters、standalone OpenSSL TLS session engine、transport-independent HTTP core 與指定 native/Java tests，執行 tests，並檢查 product EXE 的 static PE import closure；另以獨立 OpenSSL probe 驗證 app-local direct-import resolution.
 - `release`：編譯相同 product source set、不編譯或封裝 test source/classes，並檢查 product EXE 的 static PE import closure.
 - `clean`：只刪除 repository-local `build/`；不要求 JDK、GCC 或 network。
 
@@ -81,7 +81,7 @@ The build script inspects each generated executable's direct PE import table. If
 
 This is an application-local deployment policy that keeps the product independent of the developer's `/ucrt64/bin` PATH. It is not a claim that the PE file format itself mandates the DLLs' location. Copying these two PE dependencies alone does not deploy certificate stores, OpenSSL configuration, application certificates/private keys, or other separately managed runtime data.
 
-The current source set has no production TLS implementation. The debug build nevertheless exercises the staging path using `tests/build/openssl_import_probe.c`, which imports `libssl`, causes both DLLs to be staged, checks that the probe's direct imports resolve to the app-local pair without traversing those DLLs' own imports, and starts with child `PATH` restricted to `System32`. This validates app-local deployment and loading, not the production TLS module, its dependency closure, or a TLS handshake.
+The product source set now includes `c/tls/ck_tls_engine.c`; the standalone session engine uses the selected OpenSSL shared DLLs and bounded BIO pairs but is not yet wired to Winsock/IOCP or production `main()`. The debug build separately compiles and runs `tests/tls/ck_tls_engine_test.c` against that engine. It also retains `tests/build/openssl_import_probe.c`, which imports `libssl`, stages both DLLs, checks the probe's direct imports resolve to the app-local pair without traversing those DLLs' own imports, and starts with child `PATH` restricted to `System32`. The probe validates deployment/load behavior, not a TLS handshake; the session-engine test validates an in-memory BIO-pair handshake, not Windows socket integration or production listener behavior.
 
 ## 6. Current product source set
 
@@ -107,10 +107,11 @@ UCRT64 smoke executable 編譯：
 - `c/http/ck_http_chunked.c`
 - `c/http/ck_http_input.c`
 - `c/output/ck_http_response.c`
+- `c/tls/ck_tls_engine.c` (standalone bounded-BIO OpenSSL TLS server-session engine; no SOCKET ownership or production IOCP integration)
 
 Java product source set 由 `java/` 編譯。
 
-**這仍不是 production network server。** Product source set compiles the standalone IPv4 listener, connection-owner, low-level IOCP worker pool, AcceptEx-to-registry dispatcher, downstream connection consumer, shared multi-listener completion router, and HTTP input/output adapters. Debug tests exercise two listeners through one shared IOCP worker pool and common consumer, but `main()` does not start the listener, worker pool, dispatcher, consumer or router. Production listener configuration/TLS, request/Servlet dispatch, response facade mapping, worker sharding, global network completion drain, JVM/process shutdown integration, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input.
+**這仍不是 production network server。** Product source set compiles the standalone IPv4 listener, connection-owner, low-level IOCP worker pool, AcceptEx-to-registry dispatcher, downstream connection consumer, shared multi-listener completion router, and HTTP input/output adapters. Debug tests exercise two listeners through one shared IOCP worker pool and common consumer, but `main()` does not start the listener, worker pool, dispatcher, consumer or router. Production listener/TLS configuration, socket-to-TLS IOCP integration, request/Servlet dispatch, response facade mapping, worker sharding, global network completion drain, JVM/process shutdown integration, static/proxy and Servlet routing remain unsupported. 未列入的舊 Linux transport不會因為在 tree 中存在就自動成為 build input.
 
 ## 7. Debug native/Java test inventory
 
@@ -122,6 +123,7 @@ Native tests：
 - Shared multi-listener completion-router loopback (`iocp-completion-router`): two IPv4 listeners and two worker threads share one runtime/IOCP/registry/consumer. Covers immutable route registration/sealing, duplicate-route rejection, unsealed setup rollback, listener-owner ACCEPT routing, shared RECEIVE/HTTP parsing, SEND fallback retirement/result release, cancellation completion routing and destruction only after worker join.
 - Process-level network shutdown loopback (`iocp-network-shutdown`): two listeners, dispatchers and workers are assembled through a sealed router; two accepted registry leases are left in the consumer queue. The retryable coordinator first stops all dispatcher/listener admission, then closes runtime admission and waits for existing submitters; it retires pending ACCEPT completions, drains queued connection owners, joins workers while closed listener objects remain alive, then destroys router, dispatchers, listeners, consumer, registry and runtime in dependency order. Initialization rejects a runtime whose active listener count is not represented by the sealed router routes.
 
+- OpenSSL TLS session-engine regression (`tls-engine`): bounded BIO-pair transport, TLS 1.2/1.3 handshake and application-data round-trip, TLS 1.0 rejection, SNI metadata, HTTP/1.1 ALPN selection (and no-ALPN handshake), unsupported-ALPN rejection, certificate/private-key mismatch and encrypted-key rejection, bounded outbound backpressure with same-buffer retry, authenticated `close_notify` exchange, malformed/truncated handshake input and abrupt TCP EOF rejection. The certificate and all private keys in `tests/tls/fixtures/` are test-only; they are not production credentials. This is a component-level memory-BIO regression, not an IOCP/socket integration test.
 - config load（valid/invalid config）。
 - error record。
 - OpenSSL shared-DLL deployment probe: dynamically link a small `SSL_CTX_new(TLS_method())` executable against UCRT64 OpenSSL, stage both `libssl-4-x64.dll` and `libcrypto-4-x64.dll` beside it, verify only that its direct imports resolve from the application directory, then execute with child `PATH` restricted to Windows `System32`. The probe does not inspect the OpenSSL DLLs' own PE imports and does not implement or test a TLS handshake.

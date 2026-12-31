@@ -1,0 +1,503 @@
+#include "../../c/tls/ck_tls_engine.h"
+
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define TEST_CERTIFICATE "tests/tls/fixtures/server-cert.pem"
+#define TEST_PRIVATE_KEY "tests/tls/fixtures/server-key.pem"
+#define TEST_MISMATCHED_KEY "tests/tls/fixtures/mismatch-key.pem"
+#define TEST_ENCRYPTED_KEY "tests/tls/fixtures/encrypted-key.pem"
+#define TEST_TRANSFER_SIZE (16U * 1024U)
+
+typedef struct test_peer
+{
+	SSL_CTX *context;
+	SSL *ssl;
+	BIO *read_bio;
+	BIO *write_bio;
+	int handshake_complete;
+} test_peer_t;
+
+static void test_peer_init(test_peer_t *peer, int minimum_version,
+		int maximum_version, const unsigned char *alpn, unsigned int alpn_size)
+{
+	memset(peer, 0, sizeof(*peer));
+	peer->context = SSL_CTX_new(TLS_client_method());
+	assert(peer->context != NULL);
+	assert(SSL_CTX_set_min_proto_version(peer->context, minimum_version) == 1);
+	assert(SSL_CTX_set_max_proto_version(peer->context, maximum_version) == 1);
+	SSL_CTX_set_verify(peer->context, SSL_VERIFY_NONE, NULL);
+	SSL_CTX_set_security_level(peer->context, 0);
+	peer->ssl = SSL_new(peer->context);
+	assert(peer->ssl != NULL);
+	peer->read_bio = BIO_new(BIO_s_mem());
+	peer->write_bio = BIO_new(BIO_s_mem());
+	assert(peer->read_bio != NULL && peer->write_bio != NULL);
+	SSL_set_bio(peer->ssl, peer->read_bio, peer->write_bio);
+	SSL_set_connect_state(peer->ssl);
+	assert(SSL_set_tlsext_host_name(peer->ssl, "localhost") == 1);
+	if (alpn != NULL)
+	{
+		assert(SSL_set_alpn_protos(peer->ssl, alpn, alpn_size) == 0);
+	}
+}
+
+static void test_peer_destroy(test_peer_t *peer)
+{
+	SSL_free(peer->ssl);
+	SSL_CTX_free(peer->context);
+	memset(peer, 0, sizeof(*peer));
+}
+
+static size_t test_transfer_client_to_server(test_peer_t *peer,
+		ck_tls_session_t *server)
+{
+	unsigned char buffer[TEST_TRANSFER_SIZE];
+	size_t total = 0;
+	while (BIO_ctrl_pending(peer->write_bio) != 0)
+	{
+		long pending = BIO_ctrl_pending(peer->write_bio);
+		int amount = pending > (long)sizeof(buffer) ?
+				(int)sizeof(buffer) : (int)pending;
+		int read_count = BIO_read(peer->write_bio, buffer, amount);
+		size_t accepted = 0;
+		ck_tls_result_t result;
+		assert(read_count > 0);
+		result = ck_tls_session_feed_ciphertext(server, buffer,
+				(size_t)read_count, &accepted);
+		assert(result == CK_TLS_OK && accepted == (size_t)read_count);
+		total += accepted;
+	}
+	return total;
+}
+
+static size_t test_transfer_server_to_client(ck_tls_session_t *server,
+		test_peer_t *peer)
+{
+	unsigned char buffer[TEST_TRANSFER_SIZE];
+	size_t total = 0;
+	while (ck_tls_session_pending_ciphertext(server) != 0)
+	{
+		size_t received = 0;
+		ck_tls_result_t result = ck_tls_session_pull_ciphertext(server,
+				buffer, sizeof(buffer), &received);
+		assert(result == CK_TLS_OK && received != 0);
+		assert(BIO_write(peer->read_bio, buffer, (int)received) ==
+				(int)received);
+		total += received;
+	}
+	return total;
+}
+
+static ck_tls_result_t test_server_handshake(ck_tls_session_t *server)
+{
+	return ck_tls_session_handshake(server);
+}
+
+static int test_peer_handshake_step(test_peer_t *peer)
+{
+	int result;
+	int ssl_error;
+	if (peer->handshake_complete)
+	{
+		return 1;
+	}
+	ERR_clear_error();
+	result = SSL_do_handshake(peer->ssl);
+	if (result == 1)
+	{
+		peer->handshake_complete = 1;
+		return 1;
+	}
+	ssl_error = SSL_get_error(peer->ssl, result);
+	if (ssl_error == SSL_ERROR_WANT_READ || ssl_error == SSL_ERROR_WANT_WRITE)
+	{
+		return 0;
+	}
+	return -1;
+}
+
+static int test_complete_handshake(test_peer_t *peer,
+		ck_tls_session_t *server)
+{
+	unsigned int attempt;
+	for (attempt = 0; attempt < 1000U; attempt++)
+	{
+		int client_result = test_peer_handshake_step(peer);
+		ck_tls_result_t server_result;
+		(void)test_transfer_client_to_server(peer, server);
+		server_result = test_server_handshake(server);
+		(void)test_transfer_server_to_client(server, peer);
+		if (server_result == CK_TLS_ERROR)
+		{
+			(void)test_peer_handshake_step(peer);
+			return -1;
+		}
+		assert(server_result == CK_TLS_COMPLETE ||
+				server_result == CK_TLS_WANT_READ ||
+				server_result == CK_TLS_WANT_WRITE);
+		if (client_result == 1 && server_result == CK_TLS_COMPLETE)
+		{
+			return 0;
+		}
+		assert(client_result >= 0);
+	}
+	return -1;
+}
+
+static void test_server_init(ck_tls_server_t *server, const char *key_path)
+{
+	memset(server, 0, sizeof(*server));
+	assert(ck_tls_server_init(server, TEST_CERTIFICATE, key_path,
+			CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_OK);
+}
+
+static void test_context_and_certificate_validation(void)
+{
+	ck_tls_server_t server;
+	memset(&server, 0, sizeof(server));
+	assert(ck_tls_server_init(&server, TEST_CERTIFICATE, TEST_MISMATCHED_KEY,
+			CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_ERROR);
+	assert(strstr(ck_tls_server_error(&server),
+			"SSL_CTX_check_private_key") != NULL ||
+			strstr(ck_tls_server_error(&server),
+				"SSL_CTX_use_PrivateKey_file") != NULL);
+	memset(&server, 0, sizeof(server));
+	assert(ck_tls_server_init(&server, TEST_CERTIFICATE, TEST_ENCRYPTED_KEY,
+			CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_ERROR);
+	assert(strstr(ck_tls_server_error(&server),
+			"SSL_CTX_use_PrivateKey_file") != NULL);
+	memset(&server, 0, sizeof(server));
+	assert(ck_tls_server_init(&server, TEST_CERTIFICATE, TEST_PRIVATE_KEY,
+			CK_TLS_MIN_BIO_BUFFER_SIZE - 1U) == CK_TLS_INVALID);
+	memset(&server, 0, sizeof(server));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	printf("CKARTA_TLS_CERTIFICATE_VALIDATION_OK\n");
+}
+
+static void test_tls_round_trip(int protocol_version, const char *expected_name,
+		int offer_alpn)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	unsigned char alpn[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+	ck_tls_session_info_t info;
+	const char request[] = "GET /tls HTTP/1.1\r\nHost: localhost\r\n\r\n";
+	const char response[] = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK";
+	char plaintext[128];
+	size_t bytes = 0;
+	ck_tls_result_t result;
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init(&peer, protocol_version, protocol_version,
+			offer_alpn ? alpn : NULL, offer_alpn ? sizeof(alpn) : 0U);
+	assert(test_complete_handshake(&peer, &tls_session) == 0);
+	assert(ck_tls_session_get_info(&tls_session, &info) == CK_TLS_OK);
+	assert(info.protocol_version == protocol_version);
+	assert(strcmp(info.server_name, expected_name) == 0);
+	if (offer_alpn)
+	{
+		assert(strcmp(info.alpn, "http/1.1") == 0);
+	}
+	else
+	{
+		assert(info.alpn[0] == '\0');
+	}
+
+	assert(SSL_write_ex(peer.ssl, request, sizeof(request) - 1U, &bytes) == 1);
+	assert(bytes == sizeof(request) - 1U);
+	(void)test_transfer_client_to_server(&peer, &tls_session);
+	memset(plaintext, 0, sizeof(plaintext));
+	bytes = 0;
+	result = ck_tls_session_read_plaintext(&tls_session, plaintext,
+			sizeof(plaintext), &bytes);
+	assert(result == CK_TLS_OK);
+	assert(bytes == sizeof(request) - 1U);
+	assert(memcmp(plaintext, request, bytes) == 0);
+
+	bytes = 0;
+	result = ck_tls_session_write_plaintext(&tls_session, response,
+			sizeof(response) - 1U, &bytes);
+	assert(result == CK_TLS_OK && bytes == sizeof(response) - 1U);
+	(void)test_transfer_server_to_client(&tls_session, &peer);
+	memset(plaintext, 0, sizeof(plaintext));
+	bytes = 0;
+	assert(SSL_read_ex(peer.ssl, plaintext, sizeof(plaintext), &bytes) == 1);
+	assert(bytes == sizeof(response) - 1U);
+	assert(memcmp(plaintext, response, bytes) == 0);
+
+	/* An authenticated close_notify must be distinguishable from TCP EOF. */
+	assert(SSL_shutdown(peer.ssl) == 0);
+	(void)test_transfer_client_to_server(&peer, &tls_session);
+	bytes = 0;
+	result = ck_tls_session_read_plaintext(&tls_session, plaintext,
+			sizeof(plaintext), &bytes);
+	assert(result == CK_TLS_PEER_CLOSED);
+	result = ck_tls_session_shutdown(&tls_session);
+	assert(result == CK_TLS_COMPLETE);
+	(void)test_transfer_server_to_client(&tls_session, &peer);
+	bytes = 0;
+	assert(SSL_read_ex(peer.ssl, plaintext, sizeof(plaintext), &bytes) == 0);
+	assert(SSL_get_error(peer.ssl, 0) == SSL_ERROR_ZERO_RETURN);
+	assert(SSL_shutdown(peer.ssl) == 1);
+
+	assert(ck_tls_server_destroy(&server) == CK_TLS_BUSY);
+	{
+		ck_tls_session_t rejected_session;
+		memset(&rejected_session, 0, sizeof(rejected_session));
+		assert(ck_tls_session_init(&rejected_session, &server) == CK_TLS_BUSY);
+	}
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	printf("CKARTA_TLS_ROUND_TRIP_OK protocol=0x%x alpn=%d\n",
+			(unsigned int)protocol_version, offer_alpn);
+}
+
+static size_t test_read_available_peer_plaintext(test_peer_t *peer,
+		unsigned char *destination, size_t capacity)
+{
+	size_t total = 0;
+	for (;;)
+	{
+		size_t received = 0;
+		int result;
+		int ssl_error;
+		ERR_clear_error();
+		result = SSL_read_ex(peer->ssl, destination + total,
+				capacity - total, &received);
+		if (result == 1)
+		{
+			total += received;
+			if (total == capacity)
+			{
+				return total;
+			}
+			continue;
+		}
+		ssl_error = SSL_get_error(peer->ssl, result);
+		assert(ssl_error == SSL_ERROR_WANT_READ);
+		return total;
+	}
+}
+
+static void test_large_write_backpressure(void)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	unsigned char alpn[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+	unsigned char *payload;
+	unsigned char *received;
+	size_t total_received = 0;
+	size_t length = 256U * 1024U;
+	unsigned int attempt;
+	int blocked = 0;
+	int write_complete = 0;
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn));
+	assert(test_complete_handshake(&peer, &tls_session) == 0);
+	payload = (unsigned char *)malloc(length);
+	received = (unsigned char *)malloc(length);
+	assert(payload != NULL && received != NULL);
+	for (attempt = 0; attempt < length; attempt++)
+	{
+		payload[attempt] = (unsigned char)((attempt * 37U + 11U) & 0xffU);
+	}
+
+	for (attempt = 0; attempt < 1000U && !write_complete; attempt++)
+	{
+		size_t written = 0;
+		ck_tls_result_t result = ck_tls_session_write_plaintext(&tls_session,
+				payload, length, &written);
+		if (result == CK_TLS_OK)
+		{
+			assert(written == length);
+			write_complete = 1;
+			break;
+		}
+		assert(result == CK_TLS_WANT_WRITE || result == CK_TLS_WANT_READ);
+		blocked = 1;
+		assert(written == 0);
+		assert(ck_tls_session_shutdown(&tls_session) == CK_TLS_BUSY);
+		assert(ck_tls_session_write_plaintext(&tls_session, payload + 1,
+				length - 1U, &written) == CK_TLS_BUSY);
+		(void)test_transfer_server_to_client(&tls_session, &peer);
+		total_received += test_read_available_peer_plaintext(&peer,
+				received + total_received, length - total_received);
+	}
+	assert(blocked);
+	assert(write_complete);
+	while (total_received < length)
+	{
+		(void)test_transfer_server_to_client(&tls_session, &peer);
+		total_received += test_read_available_peer_plaintext(&peer,
+				received + total_received, length - total_received);
+		assert(total_received <= length);
+	}
+	assert(memcmp(payload, received, length) == 0);
+	free(received);
+	free(payload);
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	printf("CKARTA_TLS_BOUNDED_WRITE_BACKPRESSURE_OK\n");
+}
+
+static void test_unsupported_alpn_rejected(void)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	unsigned char alpn[] = { 2, 'h', '2' };
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn));
+	assert(test_complete_handshake(&peer, &tls_session) == -1);
+	assert(strstr(ck_tls_session_error(&tls_session),
+			"SSL_do_handshake") != NULL);
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	printf("CKARTA_TLS_UNSUPPORTED_ALPN_REJECTED_OK\n");
+}
+
+static void test_malformed_and_truncated_input(void)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	unsigned char invalid_record[] = { 'N', 'O', 'P', 'E', 0 };
+	unsigned char client_hello_prefix[5];
+	test_peer_t peer;
+	size_t accepted = 0;
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	assert(ck_tls_session_feed_ciphertext(&tls_session, invalid_record,
+			sizeof(invalid_record), &accepted) == CK_TLS_OK);
+	assert(accepted == sizeof(invalid_record));
+	assert(ck_tls_session_handshake(&tls_session) == CK_TLS_ERROR);
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init(&peer, TLS1_3_VERSION, TLS1_3_VERSION, NULL, 0);
+	assert(test_peer_handshake_step(&peer) == 0);
+	assert(BIO_read(peer.write_bio, client_hello_prefix,
+			(int)sizeof(client_hello_prefix)) == (int)sizeof(client_hello_prefix));
+	assert(ck_tls_session_feed_ciphertext(&tls_session, client_hello_prefix,
+			sizeof(client_hello_prefix), &accepted) == CK_TLS_OK);
+	assert(accepted == sizeof(client_hello_prefix));
+	assert(ck_tls_session_notify_transport_eof(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_session_handshake(&tls_session) == CK_TLS_ERROR);
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	printf("CKARTA_TLS_MALFORMED_AND_TRUNCATED_INPUT_REJECTED_OK\n");
+}
+
+static void test_minimum_protocol_version(void)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init(&peer, TLS1_VERSION, TLS1_VERSION, NULL, 0);
+	assert(test_complete_handshake(&peer, &tls_session) == -1);
+	assert(strstr(ck_tls_session_error(&tls_session),
+			"SSL_do_handshake") != NULL);
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	printf("CKARTA_TLS_MINIMUM_PROTOCOL_VERSION_OK\n");
+}
+
+static void test_local_shutdown(void)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	char plaintext[16];
+	size_t bytes = 0;
+	int read_result;
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init(&peer, TLS1_3_VERSION, TLS1_3_VERSION, NULL, 0);
+	assert(test_complete_handshake(&peer, &tls_session) == 0);
+	assert(ck_tls_session_shutdown(&tls_session) == CK_TLS_WANT_READ);
+	(void)test_transfer_server_to_client(&tls_session, &peer);
+	read_result = SSL_read_ex(peer.ssl, plaintext, sizeof(plaintext), &bytes);
+	assert(read_result == 0);
+	assert(SSL_get_error(peer.ssl, read_result) == SSL_ERROR_ZERO_RETURN);
+	assert(SSL_shutdown(peer.ssl) == 1);
+	(void)test_transfer_client_to_server(&peer, &tls_session);
+	assert(ck_tls_session_shutdown(&tls_session) == CK_TLS_COMPLETE);
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	printf("CKARTA_TLS_LOCAL_CLOSE_NOTIFY_EXCHANGE_OK\n");
+}
+
+static void test_unexpected_transport_eof_rejected(void)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	unsigned char alpn[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+	char plaintext[16];
+	size_t bytes = 0;
+	ck_tls_result_t result;
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+	test_peer_init(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn));
+	assert(test_complete_handshake(&peer, &tls_session) == 0);
+	assert(ck_tls_session_notify_transport_eof(&tls_session) == CK_TLS_OK);
+	result = ck_tls_session_read_plaintext(&tls_session, plaintext,
+				sizeof(plaintext), &bytes);
+	assert(result == CK_TLS_ERROR);
+	assert(strstr(ck_tls_session_error(&tls_session), "SSL_read_ex") != NULL);
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+	printf("CKARTA_TLS_UNEXPECTED_TRANSPORT_EOF_REJECTED_OK\n");
+}
+
+int main(void)
+{
+	test_context_and_certificate_validation();
+	test_tls_round_trip(TLS1_2_VERSION, "localhost", 1);
+	test_tls_round_trip(TLS1_3_VERSION, "localhost", 0);
+	test_minimum_protocol_version();
+	test_large_write_backpressure();
+	test_unsupported_alpn_rejected();
+	test_malformed_and_truncated_input();
+	test_local_shutdown();
+	test_unexpected_transport_eof_rejected();
+	printf("CKARTA_TLS_ENGINE_TEST_OK\n");
+	return 0;
+}

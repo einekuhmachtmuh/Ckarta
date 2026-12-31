@@ -105,29 +105,29 @@ CI 應規劃 AddressSanitizer、UndefinedBehaviorSanitizer 等工具；實際工
 
 TLS is a core component of the C data plane. The default product configuration MUST enable a TLS listener. Missing/invalid certificate or key material must fail configuration validation or startup; it must not silently turn the default listener into plaintext HTTP. A plaintext endpoint, if explicitly supported, must be separately configured and must not be treated as a secure connection.
 
-The selected implementation is OpenSSL through the UCRT64 external shared DLLs. Exact PE import, application-local DLL deployment and runtime dependency closure rules belong to `docs/BUILD_SYSTEM.md`. The source implementation and production TLS listener are not yet present; this section specifies the target security contract, not current runtime behavior.
+A standalone TLS server-session engine now exists at `c/tls/ck_tls_engine.[ch]`. It uses OpenSSL through the UCRT64 external shared DLLs and a bounded `BIO_new_bio_pair()` rather than a socket BIO. The engine requires TLS 1.2 or later, negotiates only HTTP/1.1 when ALPN is offered, rejects an offered ALPN list with no overlap, disables compression, renegotiation, session resumption/tickets and TLS early data, and does not request or verify client certificates. A client that omits ALPN is accepted with no negotiated ALPN value; the future HTTP layer must apply the documented default HTTP/1.1 policy.
+
+The current engine loads a PEM certificate-chain file and an unencrypted PEM private-key file and checks that the leaf certificate and private key match. It rejects encrypted private keys rather than prompting. This is not full PKI validation: certificate time validity, trust-chain construction, hostname/authority binding, revocation, renewal and production key-file ACL policy are not yet implemented by the engine. These remain configuration/deployment gates; do not describe a successful PEM load and key-pair check as proof that a certificate is valid for a production hostname or trusted by clients.
+
+The engine has no SOCKET, listener, IOCP, `WSARecv`/`WSASend`, TLS transport adapter, certificate configuration directive or production `main()` integration. Its SNI value is client-supplied connection metadata only; it is not an authenticated or authorized virtual-host identity. The TLS session must be bound later to an explicit certificate-selection and HTTP authority policy before the request can reach Servlet security constraints.
 
 TLS private key 必須：
-
 - 最小檔案權限
 - 最小程序權限
 - 不進入一般日誌
 - 不進入 debug dump
 
-需建立：
+The current component tests cover TLS 1.2/1.3 handshakes, rejection below TLS 1.2, valid/mismatched/encrypted key loading, ALPN selection/rejection, SNI metadata, encrypted application data round-trip, bounded BIO backpressure, both-direction `close_notify`, malformed/truncated handshake input and unexpected transport EOF. Session resumption is intentionally disabled; mTLS, certificate trust/expiry validation and a production listener handshake suite remain future work.
 
-- protocol test
-- certificate test
-- handshake failure test
-- session resumption test
-- invalid input test
+For established TLS, a raw TCP EOF without authenticated TLS `close_notify` is not a clean end of the application byte stream. The transport owner must retain all IOCP operation buffers until their completions retire, drain ciphertext produced by handshake/read/write/shutdown even when OpenSSL reports WANT_READ, and only reclaim the session after transport operations and application-buffer borrows have ended. A completed TLS shutdown does not close the caller-owned SOCKET.
 
 Nginx TLS 模組文件：
 https://nginx.org/en/docs/http/ngx_http_ssl_module.html
 
-TLS identity binding is a precondition for virtual-host selection and authorization: when TLS is implemented, the authenticated SNI hostname, effective HTTP Host/authority and client-certificate authentication result must be bound into one request context before Servlet security constraints are evaluated. No layer may authorize from an incomplete identity supplied only by that layer.
+TLS identity binding is a precondition for virtual-host selection and authorization: the negotiated SNI, effective HTTP Host/authority and any future client-certificate authentication result must be bound into one request context before Servlet security constraints are evaluated. No layer may authorize from an incomplete identity supplied only by that layer.
 
-Until TLS is implemented, the runtime must not claim a request is secure or fabricate Jakarta Servlet secure-transport attributes such as jakarta.servlet.request.secure_protocol, cipher suite, key size or SSL session id. Populate those attributes only from the actual negotiated TLS connection and its validated request context.
+Until the TLS transport is connected to production request dispatch and its negotiated identity is validated, the runtime must not claim a request is secure or fabricate Jakarta Servlet secure-transport attributes such as `jakarta.servlet.request.secure_protocol`, cipher suite, key size or SSL session id. Populate those attributes only from the actual negotiated TLS connection and its validated request context.
+
 ## 9. HTTP security headers
 
 可由 C output filter（輸出過濾器）提供設定化安全標頭。

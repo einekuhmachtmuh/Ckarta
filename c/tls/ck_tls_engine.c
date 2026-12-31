@@ -1,0 +1,774 @@
+#include "ck_tls_engine.h"
+
+#include <openssl/err.h>
+#include <openssl/ssl.h>
+#include <stdio.h>
+#include <string.h>
+
+#define CK_TLS_MAX_WRITE_SIZE (16U * 1024U * 1024U)
+#define CK_TLS_HTTP11_ALPN "http/1.1"
+#define CK_TLS_HTTP11_ALPN_SIZE (sizeof(CK_TLS_HTTP11_ALPN) - 1U)
+
+static int ck_tls_reject_private_key_password(char *buffer, int size,
+		int writing, void *data)
+{
+	(void)writing;
+	(void)data;
+	if (buffer != NULL && size > 0)
+	{
+		buffer[0] = '\0';
+	}
+	return 0;
+}
+
+static int ck_tls_select_alpn(SSL *ssl, const unsigned char **selected,
+		unsigned char *selected_size, const unsigned char *offered,
+		unsigned int offered_size, void *data)
+{
+	unsigned int offset = 0;
+	(void)ssl;
+	(void)data;
+
+	while (offset < offered_size)
+	{
+		unsigned int protocol_size = offered[offset++];
+		if (protocol_size == 0 || protocol_size > offered_size - offset)
+		{
+			return SSL_TLSEXT_ERR_ALERT_FATAL;
+		}
+		if (protocol_size == CK_TLS_HTTP11_ALPN_SIZE &&
+				memcmp(offered + offset, CK_TLS_HTTP11_ALPN,
+					CK_TLS_HTTP11_ALPN_SIZE) == 0)
+		{
+			*selected = offered + offset;
+			*selected_size = (unsigned char)protocol_size;
+			return SSL_TLSEXT_ERR_OK;
+		}
+		offset += protocol_size;
+	}
+
+	return SSL_TLSEXT_ERR_ALERT_FATAL;
+}
+
+static unsigned long ck_tls_format_openssl_error(char *buffer,
+		size_t buffer_size, const char *operation, int ssl_error)
+{
+	unsigned long error_code;
+	char detail[160];
+
+	error_code = ERR_get_error();
+	if (error_code != 0)
+	{
+		ERR_error_string_n(error_code, detail, sizeof(detail));
+		(void)snprintf(buffer, buffer_size, "%s failed (SSL error %d): %s",
+				operation, ssl_error, detail);
+	}
+	else
+	{
+		(void)snprintf(buffer, buffer_size,
+				"%s failed (SSL error %d; no OpenSSL error detail)",
+				operation, ssl_error);
+	}
+
+	while (ERR_get_error() != 0)
+	{
+		/* Drain the thread-local queue so a later SSL_get_error is unambiguous. */
+	}
+	return error_code;
+}
+
+static ck_tls_result_t ck_tls_map_ssl_failure(ck_tls_session_t *session,
+		int result, const char *operation)
+{
+	SSL *ssl = (SSL *)session->native_ssl;
+	int ssl_error;
+
+	/* SSL_get_error must immediately follow the failed SSL I/O on this thread. */
+	ssl_error = SSL_get_error(ssl, result);
+	session->openssl_error_kind = ssl_error;
+
+	if (ssl_error == SSL_ERROR_WANT_READ)
+	{
+		return CK_TLS_WANT_READ;
+	}
+	if (ssl_error == SSL_ERROR_WANT_WRITE)
+	{
+		return CK_TLS_WANT_WRITE;
+	}
+	if (ssl_error == SSL_ERROR_ZERO_RETURN)
+	{
+		session->peer_closed = 1;
+		return CK_TLS_PEER_CLOSED;
+	}
+
+	session->failed = 1;
+	session->openssl_error_code = ck_tls_format_openssl_error(
+			session->error, sizeof(session->error), operation, ssl_error);
+	return CK_TLS_ERROR;
+}
+
+static void ck_tls_format_context_error(ck_tls_server_t *server,
+		const char *operation)
+{
+	unsigned long error_code = ERR_get_error();
+	char detail[160];
+
+	if (error_code != 0)
+	{
+		ERR_error_string_n(error_code, detail, sizeof(detail));
+		(void)snprintf(server->error, sizeof(server->error),
+				"%s failed: %s", operation, detail);
+	}
+	else
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"%s failed without OpenSSL error detail", operation);
+	}
+	while (ERR_get_error() != 0)
+	{
+	}
+}
+
+static void ck_tls_release_session_reservation(ck_tls_server_t *server)
+{
+	EnterCriticalSection(&server->lock);
+	if (server->active_sessions > 0)
+	{
+		server->active_sessions--;
+	}
+	LeaveCriticalSection(&server->lock);
+}
+
+int ck_tls_server_init(ck_tls_server_t *server,
+		const char *certificate_chain_path, const char *private_key_path,
+		size_t bio_buffer_size)
+{
+	SSL_CTX *context;
+	unsigned long required_options;
+	DWORD win_error;
+
+	if (server == NULL || certificate_chain_path == NULL ||
+			private_key_path == NULL || certificate_chain_path[0] == '\0' ||
+			private_key_path[0] == '\0' || server->initialized ||
+			server->native_context != NULL)
+	{
+		return CK_TLS_INVALID;
+	}
+	if (bio_buffer_size == 0)
+	{
+		bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
+	}
+	if (bio_buffer_size < CK_TLS_MIN_BIO_BUFFER_SIZE ||
+			bio_buffer_size > CK_TLS_MAX_BIO_BUFFER_SIZE)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"BIO buffer size must be between %u and %u bytes",
+				(unsigned int)CK_TLS_MIN_BIO_BUFFER_SIZE,
+				(unsigned int)CK_TLS_MAX_BIO_BUFFER_SIZE);
+		return CK_TLS_INVALID;
+	}
+
+	memset(server->error, 0, sizeof(server->error));
+	ERR_clear_error();
+	if (OPENSSL_init_ssl(0, NULL) != 1)
+	{
+		ck_tls_format_context_error(server, "OPENSSL_init_ssl");
+		return CK_TLS_ERROR;
+	}
+
+	context = SSL_CTX_new(TLS_server_method());
+	if (context == NULL)
+	{
+		ck_tls_format_context_error(server, "SSL_CTX_new");
+		return CK_TLS_ERROR;
+	}
+
+	if (SSL_CTX_set_min_proto_version(context, TLS1_2_VERSION) != 1)
+	{
+		ck_tls_format_context_error(server, "SSL_CTX_set_min_proto_version");
+		goto failed;
+	}
+
+	required_options = SSL_OP_NO_COMPRESSION | SSL_OP_NO_RENEGOTIATION |
+			SSL_OP_NO_TICKET;
+	if ((SSL_CTX_set_options(context, required_options) & required_options)
+			!= required_options)
+	{
+		ck_tls_format_context_error(server, "SSL_CTX_set_options");
+		goto failed;
+	}
+
+	SSL_CTX_set_default_passwd_cb(context,
+			ck_tls_reject_private_key_password);
+	SSL_CTX_set_verify(context, SSL_VERIFY_NONE, NULL);
+	SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);
+	if (SSL_CTX_set_num_tickets(context, 0) != 1)
+	{
+		ck_tls_format_context_error(server, "SSL_CTX_set_num_tickets");
+		goto failed;
+	}
+	if (SSL_CTX_set_max_early_data(context, 0) != 1)
+	{
+		ck_tls_format_context_error(server, "SSL_CTX_set_max_early_data");
+		goto failed;
+	}
+	SSL_CTX_set_alpn_select_cb(context, ck_tls_select_alpn, NULL);
+
+	if (SSL_CTX_use_certificate_chain_file(context,
+			certificate_chain_path) != 1)
+	{
+		ck_tls_format_context_error(server,
+				"SSL_CTX_use_certificate_chain_file");
+		goto failed;
+	}
+	if (SSL_CTX_use_PrivateKey_file(context, private_key_path,
+			SSL_FILETYPE_PEM) != 1)
+	{
+		ck_tls_format_context_error(server, "SSL_CTX_use_PrivateKey_file");
+		goto failed;
+	}
+	if (SSL_CTX_check_private_key(context) != 1)
+	{
+		ck_tls_format_context_error(server, "SSL_CTX_check_private_key");
+		goto failed;
+	}
+
+	if (!InitializeCriticalSectionEx(&server->lock, 0, 0))
+	{
+		win_error = GetLastError();
+		(void)snprintf(server->error, sizeof(server->error),
+				"InitializeCriticalSectionEx failed: Win32 error %lu",
+				(unsigned long)win_error);
+		goto failed;
+	}
+
+	server->native_context = context;
+	server->bio_buffer_size = bio_buffer_size;
+	server->active_sessions = 0;
+	server->closing = 0;
+	server->lock_initialized = 1;
+	server->initialized = 1;
+	return CK_TLS_OK;
+
+failed:
+	SSL_CTX_free(context);
+	return CK_TLS_ERROR;
+}
+
+int ck_tls_server_destroy(ck_tls_server_t *server)
+{
+	SSL_CTX *context;
+
+	if (server == NULL || !server->initialized ||
+			!server->lock_initialized || server->native_context == NULL)
+	{
+		return CK_TLS_INVALID;
+	}
+
+	EnterCriticalSection(&server->lock);
+	server->closing = 1;
+	if (server->active_sessions != 0)
+	{
+		LeaveCriticalSection(&server->lock);
+		return CK_TLS_BUSY;
+	}
+	context = (SSL_CTX *)server->native_context;
+	server->native_context = NULL;
+	LeaveCriticalSection(&server->lock);
+
+	DeleteCriticalSection(&server->lock);
+	SSL_CTX_free(context);
+	memset(server, 0, sizeof(*server));
+	return CK_TLS_OK;
+}
+
+const char *ck_tls_server_error(const ck_tls_server_t *server)
+{
+	return server == NULL ? "invalid TLS server" : server->error;
+}
+
+int ck_tls_session_init(ck_tls_session_t *session, ck_tls_server_t *server)
+{
+	SSL *ssl = NULL;
+	BIO *internal_bio = NULL;
+	BIO *transport_bio = NULL;
+	SSL_CTX *context;
+	DWORD win_error;
+
+	if (session == NULL || server == NULL || !server->initialized ||
+			!server->lock_initialized || session->initialized)
+	{
+		return CK_TLS_INVALID;
+	}
+	memset(session->error, 0, sizeof(session->error));
+
+	EnterCriticalSection(&server->lock);
+	if (server->closing || !server->initialized ||
+			server->native_context == NULL)
+	{
+		LeaveCriticalSection(&server->lock);
+		return CK_TLS_BUSY;
+	}
+	server->active_sessions++;
+	context = (SSL_CTX *)server->native_context;
+	LeaveCriticalSection(&server->lock);
+
+	ERR_clear_error();
+	ssl = SSL_new(context);
+	if (ssl == NULL)
+	{
+		ck_tls_format_openssl_error(session->error, sizeof(session->error),
+				"SSL_new", SSL_ERROR_SSL);
+		goto failed;
+	}
+	if (BIO_new_bio_pair(&internal_bio, server->bio_buffer_size,
+			&transport_bio, server->bio_buffer_size) != 1)
+	{
+		ck_tls_format_openssl_error(session->error, sizeof(session->error),
+				"BIO_new_bio_pair", SSL_ERROR_SSL);
+		goto failed;
+	}
+
+	/* SSL owns internal_bio; the session owns the application-side BIO. */
+	SSL_set_bio(ssl, internal_bio, internal_bio);
+	internal_bio = NULL;
+	SSL_set_accept_state(ssl);
+
+	if (!InitializeCriticalSectionEx(&session->lock, 0, 0))
+	{
+		win_error = GetLastError();
+		(void)snprintf(session->error, sizeof(session->error),
+				"InitializeCriticalSectionEx failed: Win32 error %lu",
+				(unsigned long)win_error);
+		goto failed;
+	}
+
+	session->server = server;
+	session->native_ssl = ssl;
+	session->transport_bio = transport_bio;
+	session->lock_initialized = 1;
+	session->initialized = 1;
+	return CK_TLS_OK;
+
+failed:
+	if (internal_bio != NULL)
+	{
+		BIO_free(internal_bio);
+	}
+	if (transport_bio != NULL)
+	{
+		BIO_free(transport_bio);
+	}
+	if (ssl != NULL)
+	{
+		SSL_free(ssl);
+	}
+	ck_tls_release_session_reservation(server);
+	return CK_TLS_ERROR;
+}
+
+ck_tls_result_t ck_tls_session_handshake(ck_tls_session_t *session)
+{
+	SSL *ssl;
+	int result;
+	ck_tls_result_t mapped;
+
+	if (session == NULL || !session->initialized ||
+			!session->lock_initialized)
+	{
+		return CK_TLS_INVALID;
+	}
+	EnterCriticalSection(&session->lock);
+	if (session->failed)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_ERROR;
+	}
+	if (session->handshake_complete)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_COMPLETE;
+	}
+	ssl = (SSL *)session->native_ssl;
+	ERR_clear_error();
+	result = SSL_do_handshake(ssl);
+	if (result == 1)
+	{
+		session->handshake_complete = 1;
+		session->protocol_version = SSL_version(ssl);
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_COMPLETE;
+	}
+	mapped = ck_tls_map_ssl_failure(session, result, "SSL_do_handshake");
+	LeaveCriticalSection(&session->lock);
+	return mapped;
+}
+
+ck_tls_result_t ck_tls_session_feed_ciphertext(ck_tls_session_t *session,
+		const void *data, size_t size, size_t *accepted_bytes)
+{
+	BIO *transport_bio;
+	size_t accepted = 0;
+	int result;
+
+	if (accepted_bytes != NULL)
+	{
+		*accepted_bytes = 0;
+	}
+	if (session == NULL || !session->initialized || accepted_bytes == NULL ||
+			(data == NULL && size != 0))
+	{
+		return CK_TLS_INVALID;
+	}
+	if (size == 0)
+	{
+		return CK_TLS_OK;
+	}
+	EnterCriticalSection(&session->lock);
+	if (session->failed || session->transport_eof)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_INVALID;
+	}
+	transport_bio = (BIO *)session->transport_bio;
+	result = BIO_write_ex(transport_bio, data, size, &accepted);
+	*accepted_bytes = accepted;
+	if (result == 1)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_OK;
+	}
+	if (BIO_should_retry(transport_bio))
+	{
+		LeaveCriticalSection(&session->lock);
+		return accepted == 0 ? CK_TLS_AGAIN : CK_TLS_OK;
+	}
+	(void)snprintf(session->error, sizeof(session->error),
+			"BIO_write_ex failed while feeding TLS ciphertext");
+	session->failed = 1;
+	LeaveCriticalSection(&session->lock);
+	return CK_TLS_ERROR;
+}
+
+ck_tls_result_t ck_tls_session_pull_ciphertext(ck_tls_session_t *session,
+		void *buffer, size_t capacity, size_t *bytes_read)
+{
+	BIO *transport_bio;
+	size_t received = 0;
+	int result;
+
+	if (bytes_read != NULL)
+	{
+		*bytes_read = 0;
+	}
+	if (session == NULL || !session->initialized || bytes_read == NULL ||
+			(buffer == NULL && capacity != 0))
+	{
+		return CK_TLS_INVALID;
+	}
+	if (capacity == 0)
+	{
+		return CK_TLS_AGAIN;
+	}
+	EnterCriticalSection(&session->lock);
+	transport_bio = (BIO *)session->transport_bio;
+	result = BIO_read_ex(transport_bio, buffer, capacity, &received);
+	*bytes_read = received;
+	if (result == 1 && received != 0)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_OK;
+	}
+	if (BIO_should_retry(transport_bio))
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_AGAIN;
+	}
+	if (result == 0 && received == 0 && BIO_eof(transport_bio))
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_AGAIN;
+	}
+	(void)snprintf(session->error, sizeof(session->error),
+			"BIO_read_ex failed while draining TLS ciphertext");
+	session->failed = 1;
+	LeaveCriticalSection(&session->lock);
+	return CK_TLS_ERROR;
+}
+
+size_t ck_tls_session_pending_ciphertext(ck_tls_session_t *session)
+{
+	size_t pending;
+	if (session == NULL || !session->initialized || !session->lock_initialized)
+	{
+		return 0;
+	}
+	EnterCriticalSection(&session->lock);
+	pending = BIO_ctrl_pending((BIO *)session->transport_bio);
+	LeaveCriticalSection(&session->lock);
+	return pending;
+}
+
+ck_tls_result_t ck_tls_session_read_plaintext(ck_tls_session_t *session,
+		void *buffer, size_t capacity, size_t *bytes_read)
+{
+	SSL *ssl;
+	size_t received = 0;
+	int result;
+	ck_tls_result_t mapped;
+
+	if (bytes_read != NULL)
+	{
+		*bytes_read = 0;
+	}
+	if (session == NULL || !session->initialized || bytes_read == NULL ||
+			buffer == NULL || capacity == 0)
+	{
+		return CK_TLS_INVALID;
+	}
+	EnterCriticalSection(&session->lock);
+	if (session->failed || !session->handshake_complete)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_INVALID;
+	}
+	ssl = (SSL *)session->native_ssl;
+	ERR_clear_error();
+	result = SSL_read_ex(ssl, buffer, capacity, &received);
+	if (result == 1)
+	{
+		*bytes_read = received;
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_OK;
+	}
+	mapped = ck_tls_map_ssl_failure(session, result, "SSL_read_ex");
+	LeaveCriticalSection(&session->lock);
+	return mapped;
+}
+
+ck_tls_result_t ck_tls_session_write_plaintext(ck_tls_session_t *session,
+		const void *buffer, size_t size, size_t *bytes_written)
+{
+	SSL *ssl;
+	size_t written = 0;
+	int result;
+	ck_tls_result_t mapped;
+
+	if (bytes_written != NULL)
+	{
+		*bytes_written = 0;
+	}
+	if (session == NULL || !session->initialized || bytes_written == NULL ||
+			(buffer == NULL && size != 0) || size > CK_TLS_MAX_WRITE_SIZE)
+	{
+		return CK_TLS_INVALID;
+	}
+	if (size == 0)
+	{
+		return CK_TLS_OK;
+	}
+	EnterCriticalSection(&session->lock);
+	if (session->failed || !session->handshake_complete ||
+			session->local_shutdown_started)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_INVALID;
+	}
+	if (session->write_pending &&
+			(session->pending_write_buffer != buffer ||
+			session->pending_write_size != size))
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_BUSY;
+	}
+
+	ssl = (SSL *)session->native_ssl;
+	ERR_clear_error();
+	result = SSL_write_ex(ssl, buffer, size, &written);
+	if (result == 1)
+	{
+		*bytes_written = written;
+		session->write_pending = 0;
+		session->pending_write_buffer = NULL;
+		session->pending_write_size = 0;
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_OK;
+	}
+	mapped = ck_tls_map_ssl_failure(session, result, "SSL_write_ex");
+	if (mapped == CK_TLS_WANT_READ || mapped == CK_TLS_WANT_WRITE)
+	{
+		session->write_pending = 1;
+		session->pending_write_buffer = buffer;
+		session->pending_write_size = size;
+	}
+	else
+	{
+		session->write_pending = 0;
+		session->pending_write_buffer = NULL;
+		session->pending_write_size = 0;
+	}
+	LeaveCriticalSection(&session->lock);
+	return mapped;
+}
+
+ck_tls_result_t ck_tls_session_notify_transport_eof(
+		ck_tls_session_t *session)
+{
+	int result;
+	if (session == NULL || !session->initialized)
+	{
+		return CK_TLS_INVALID;
+	}
+	EnterCriticalSection(&session->lock);
+	if (session->transport_eof || session->failed)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_INVALID;
+	}
+	result = BIO_shutdown_wr((BIO *)session->transport_bio);
+	if (result != 1)
+	{
+		(void)snprintf(session->error, sizeof(session->error),
+				"BIO_shutdown_wr failed while signalling transport EOF");
+		session->failed = 1;
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_ERROR;
+	}
+	session->transport_eof = 1;
+	LeaveCriticalSection(&session->lock);
+	return CK_TLS_OK;
+}
+
+ck_tls_result_t ck_tls_session_shutdown(ck_tls_session_t *session)
+{
+	SSL *ssl;
+	int result;
+	ck_tls_result_t mapped;
+
+	if (session == NULL || !session->initialized)
+	{
+		return CK_TLS_INVALID;
+	}
+	EnterCriticalSection(&session->lock);
+	if (session->write_pending)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_BUSY;
+	}
+	if (session->failed || !session->handshake_complete)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_INVALID;
+	}
+	ssl = (SSL *)session->native_ssl;
+	ERR_clear_error();
+	result = SSL_shutdown(ssl);
+	if (result == 1)
+	{
+		session->local_shutdown_started = 1;
+		session->peer_closed = 1;
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_COMPLETE;
+	}
+	session->local_shutdown_started = 1;
+	if (result == 0)
+	{
+		/* Zero is an in-progress shutdown, not an SSL_get_error input. */
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_WANT_READ;
+	}
+	mapped = ck_tls_map_ssl_failure(session, result, "SSL_shutdown");
+	LeaveCriticalSection(&session->lock);
+	return mapped;
+}
+
+int ck_tls_session_get_info(ck_tls_session_t *session,
+		ck_tls_session_info_t *info)
+{
+	SSL *ssl;
+	const char *server_name;
+	const unsigned char *alpn = NULL;
+	unsigned int alpn_size = 0;
+	size_t server_name_size = 0;
+
+	if (session == NULL || !session->initialized || info == NULL)
+	{
+		return CK_TLS_INVALID;
+	}
+	EnterCriticalSection(&session->lock);
+	if (!session->handshake_complete || session->failed)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_INVALID;
+	}
+	ssl = (SSL *)session->native_ssl;
+	session->server_name[0] = '\0';
+	session->alpn[0] = '\0';
+	server_name = SSL_get_servername(ssl, TLSEXT_NAMETYPE_host_name);
+	if (server_name != NULL)
+	{
+		while (server_name_size < sizeof(session->server_name) - 1U &&
+				server_name[server_name_size] != '\0')
+		{
+			server_name_size++;
+		}
+		if (server_name[server_name_size] != '\0')
+		{
+			(void)snprintf(session->error, sizeof(session->error),
+					"negotiated SNI name exceeds the supported length");
+			session->failed = 1;
+			LeaveCriticalSection(&session->lock);
+			return CK_TLS_ERROR;
+		}
+		memcpy(session->server_name, server_name, server_name_size);
+		session->server_name[server_name_size] = '\0';
+	}
+	SSL_get0_alpn_selected(ssl, &alpn, &alpn_size);
+	if (alpn_size >= sizeof(session->alpn))
+	{
+		(void)snprintf(session->error, sizeof(session->error),
+				"negotiated ALPN value exceeds the supported length");
+		session->failed = 1;
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_ERROR;
+	}
+	if (alpn_size != 0)
+	{
+		memcpy(session->alpn, alpn, alpn_size);
+		session->alpn[alpn_size] = '\0';
+	}
+	session->protocol_version = SSL_version(ssl);
+	info->protocol_version = session->protocol_version;
+	memcpy(info->server_name, session->server_name,
+			sizeof(info->server_name));
+	memcpy(info->alpn, session->alpn, sizeof(info->alpn));
+	LeaveCriticalSection(&session->lock);
+	return CK_TLS_OK;
+}
+
+const char *ck_tls_session_error(const ck_tls_session_t *session)
+{
+	return session == NULL ? "invalid TLS session" : session->error;
+}
+
+int ck_tls_session_destroy(ck_tls_session_t *session)
+{
+	ck_tls_server_t *server;
+	SSL *ssl;
+	BIO *transport_bio;
+
+	if (session == NULL || !session->initialized ||
+			!session->lock_initialized || session->server == NULL)
+	{
+		return CK_TLS_INVALID;
+	}
+	server = session->server;
+	ssl = (SSL *)session->native_ssl;
+	transport_bio = (BIO *)session->transport_bio;
+	DeleteCriticalSection(&session->lock);
+	SSL_free(ssl);
+	BIO_free(transport_bio);
+	memset(session, 0, sizeof(*session));
+	ck_tls_release_session_reservation(server);
+	return CK_TLS_OK;
+}

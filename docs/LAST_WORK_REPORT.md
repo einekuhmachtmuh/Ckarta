@@ -1,25 +1,40 @@
-# Ckarta implementation report — active-owner IOCP shutdown regression — 2026-12-31
+# Ckarta implementation report — standalone OpenSSL TLS session engine — 2026-12-31
 
-## Branch and verified baseline
+## Branch and starting state
 
 - Branch: `UCRT64-dev`.
-- Session starting HEAD: `3c15128dfe8d864ef65f266935fbb546f7a4ad83`.
-- The process-level coordinator implementation and its original queued-lease test passed exact-commit Windows UCRT64 Actions run [#1300 / ID 52800469454](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52800469454); workflow `head_sha` matched.
+- Session starting HEAD: `e91d899af2da6da3b4bf3c358e83891f41c5c69e`.
+- The starting HEAD's Windows UCRT64 Actions run #1303 passed; that run predates this TLS implementation and is not evidence for the new source.
 
 ## Implementation
 
-- Extended `tests/net/ck_iocp_network_shutdown_test.c` to cover three concurrent shutdown ownership states on one two-listener/two-worker stack: a borrowed HTTP POST body span, a second connection with its first WSARecv pending, and a third connection lease still queued.
-- The test requires coordinator retries to return `-ERROR_BUSY` while these owners remain; it checks that acceptors are drained, the queued item is discarded, and both IOCP worker reservations remain live. It then acknowledges the existing body span after drain starts, closes client-side sockets before runtime `WSACleanup`, and retries until RECEIVE cancellation and dependency-ordered teardown complete.
-- Added marker `CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK`; retained `CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK`. Source/test commit: [`dbe5fec354024eca0a00adbef770cf80f0135bc3`](https://github.com/einekuhmachtmuh/Ckarta/commit/dbe5fec354024eca0a00adbef770cf80f0135bc3). No production source or build wiring changed.
+- Added `c/tls/ck_tls_engine.[ch]`: a nonblocking OpenSSL server-session engine using one bounded BIO pair per session. It owns no SOCKET and makes no Winsock/IOCP calls.
+- Added `tests/tls/ck_tls_engine_test.c` and TEST ONLY certificate/private-key fixtures.
+- Added the engine to the product source set and a Debug TLS component regression to `scripts/build.sh`; existing dynamic OpenSSL linkage and app-local DLL staging are reused.
+- Updated the TLS security baseline, architecture, build-system, event-backend, working-tree, references, work-state and work-log documents.
 
-## Verification status
+## Behavior and explicit limits
 
-- Exact-commit Windows UCRT64 Actions run [#1301 / ID 52862322927](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52862322927) passed with matching `head_sha`. UCRT64/JDK environment verification, Debug Build and test, Release build, Clean and every post-job cleanup step succeeded. Both shutdown markers appeared exactly once; Debug/Release build success markers and PE import-closure/mitigation audits passed.
-- No local MSYS2 UCRT64/Windows build or test, sanitizer, or fuzz run was performed in this environment. User-reported previous local tests are not attributed to this new commit.
-- Run #1300 verifies the original coordinator test; run #1301 separately verifies the extended active-owner regression.
+- TLS 1.2+; HTTP/1.1 ALPN selected only when offered; unsupported offered ALPN rejected; no ALPN remains accepted.
+- Compression, renegotiation, session cache/tickets and early data disabled. Client certificate verification disabled.
+- PEM certificate chain and unencrypted PEM key are loaded; key-pair match is checked. This does not validate public trust, certificate dates, SAN/hostname, revocation or production file ACLs. SNI is metadata only and is not bound to HTTP Host/authority.
+- Ciphertext feed/pull, plaintext read/write, bounded BIO backpressure, same-buffer retry after WANT_READ/WANT_WRITE and close_notify are implemented. Raw TCP EOF without close_notify fails closed.
+- The engine is not connected to IOCP WSARecv/WSASend, the listener, network shutdown coordinator, production `main()`, HTTP dispatch or Servlet security attributes. No production TLS listener exists yet.
 
-## Remaining boundaries and next step
+## Development verification
 
-- The coordinator remains a standalone owner for an already initialized IOCP stack. Production `main()` does not start listeners/workers or invoke the coordinator.
-- Do not wire a plaintext listener into production startup: the project contract requires the default listener to use TLS, while TLS listener/handshake/data path is not implemented. The current config supports `class_path` only; listener/TLS directives remain design candidates rather than a committed public config API.
-- Next implementation gate: complete a Windows-native OpenSSL TLS data path and its handshake/close/cancellation/lifetime tests; only then finalize listener configuration and production startup/rollback wiring. HTTP response routing, request registry, Servlet dispatch/TCK and Java/JVM shutdown coordination remain separate gates.
+Local Linux development checks used a temporary Win32 critical-section shim and host OpenSSL 3.5.x:
+- Strict C11/`-Werror` compile and TLS component test passed.
+- Release compile check passed.
+- AddressSanitizer/UndefinedBehaviorSanitizer test passed.
+- Test output covered TLS 1.2/1.3 round-trip, minimum protocol, bounded BIO write backpressure, unsupported ALPN, malformed/truncated input, local close_notify exchange and unexpected transport EOF rejection.
+
+These results are not Windows UCRT64 evidence. The exact-commit Windows UCRT64 Actions run is pending. Do not claim target compiler/API/link compatibility or product acceptance until the workflow for the source commit is read back.
+
+## Next gates
+
+1. Build/test this exact source revision on Windows UCRT64 and resolve any failures.
+2. Implement the socket-to-TLS IOCP adapter with overlapped buffer lifetime, WANT_READ/WANT_WRITE progression, cancellation and close ordering.
+3. Define default-on listener configuration, certificate validity/trust/hostname policy, SNI/Host identity binding and explicit client-certificate policy.
+4. Integrate listener/router/consumer/TLS/network-shutdown into production startup/rollback and Java/JVM termination.
+5. Continue HTTP request identity, Servlet routing/security and Servlet 6.1 TCK work.

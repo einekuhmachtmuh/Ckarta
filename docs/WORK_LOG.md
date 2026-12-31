@@ -1072,3 +1072,5 @@ make: *** [Makefile:10: test] Error 1
 - Exact-head Windows UCRT64 Actions run #1324 / ID 52899417505 for `d6bb5f3d32d73e1f4f6267e49c292b8d063b2cc8` failed at the new `iocp-connection-handler` test compile: `_beginthreadex` argument 6 expected `unsigned int *` but received `DWORD *`. Environment setup and PE import/mitigation audit completed; Debug Build/test then failed, so Release build and Clean were skipped. Corrected the test's thread-id variable to `unsigned int` in the next source commit. This is a real failure, not a passing test result.
 
 - A post-implementation canonical-doc audit found older pre-router wording still present in EVENT_BACKEND and SECURITY_BASELINE. Updated it to reflect the shared-router TLS loopback while retaining the accurate limitations: production `main()`, process-level network shutdown ownership, peer authentication and HTTP/Servlet dispatch are still pending.
+
+- Final contract cross-check aligned CONNECTION_OWNERSHIP, THREAD_MODEL and EVENT_BACKEND with the enforced detach precondition: a handler cannot be cleared until its SOCKET is closed, in addition to zero in-flight dispatch pins, operations and results.

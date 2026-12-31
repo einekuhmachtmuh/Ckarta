@@ -44,11 +44,12 @@ Updated canonical owners: THREAD_MODEL.md, CONCURRENCY_MODEL.md, EVENT_BACKEND.m
 
 ## Verification and limitations
 
-- Initial source/test commit 17d8ac1c52bea031c5e2de8f00b3dcec931009cb failed exact-head workflow #1402 / ID 53014949394 because the registry-lock test held the lock before registry_publish(), timing out before the notifier's registry try-lock was reached. The docs-only replay #1403 failed for the same old test schedule.
-- Corrective source/test commit: 00975a5bd66ef28b1ac71e27784bbaa1aa08199c. It adds a CKARTA_TEST_BUILD-only event gate immediately before the registry try-lock, after registry_publish() has already completed. The exact-head UCRT64 workflow #1404 / ID 53015825761 was in progress at the last status read; it is not called passed unless that exact run concludes successfully.
-- The earlier incremental source commit 90f6897d3072d7db0f1926b3c343af7730708286 passed workflow #1400, but it predates the final callback-quiescence guard and registry-lock regression. It is not the verification for the final source/test commit.
+- Corrected source/test commit: `00975a5bd66ef28b1ac71e27784bbaa1aa08199c`.
+- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1404 / ID 53015825761](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53015825761) completed successfully. Environment/JDK verification, Debug build/test, Release build and clean succeeded.
+- The workflow log contains both exact regression markers: `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_RETRY_OK` and `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`. It also contains one Debug and one Release `CKARTA_BUILD_OK`.
+- The first registry-lock test schedule failed #1402, and its docs-only replay failed #1403, because the test held `registry.lock` before `registry_publish()`; this blocked the earlier publish operation rather than the consumer try-lock. The test was corrected with a `CKARTA_TEST_BUILD`-only event gate immediately before the registry try-lock and after `registry_publish()`. The corrected exact-head run #1404 passed. The product build omits this test gate.
 - No local MSYS2 UCRT64 checkout/toolchain was available. No local product build/test, sanitizer run, fuzz campaign, TSan run, Servlet TCK or benchmark is claimed.
-- The retry API is explicit, not self-scheduling. Production process/control-plane integration must still trigger retries when the consumer/registry becomes available. main() still does not start the network stack, so this is a component-level availability fix, not production network readiness.
+- The retry API is explicit, not self-scheduling. Production process/control-plane integration must still trigger retries when the consumer/registry becomes available. `main()` still does not start the network stack, so this is a component-level availability fix, not production network readiness.
 
 ## Next gate
 

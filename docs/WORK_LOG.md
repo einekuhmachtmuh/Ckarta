@@ -1404,3 +1404,12 @@ Limits retained:
 - Corrected the schedule with a `CKARTA_TEST_BUILD`-only pair of Win32 event hooks in `ck_net_connection_registry_t`. The hook is placed after the registry entry is published and immediately before `TryEnterCriticalSection(&registry->lock)` in `ck_net_connection_registry_try_acquire_admitted()`. The test waits for this exact phase, starts a helper that acquires the registry lock, then releases the hook so the intended try-lock must fail. Product builds do not compile the fields or hook.
 - Updated the consumer test to clear the hook pointers and close both event handles after the schedule. Re-read the final patch; no registry lock is held across the earlier registry publish anymore.
 - Corrective source/test commit: `00975a5bd66ef28b1ac71e27784bbaa1aa08199c`. Exact-head UCRT64 workflow #1404 / ID 53015825761 was still running when this correction note was written; no success is claimed here.
+
+
+## 2027-01-01 — Verify the corrected deferred-publication regression
+
+- Exact source/test HEAD `00975a5bd66ef28b1ac71e27784bbaa1aa08199c` passed Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1404 / ID 53015825761](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53015825761).
+- Confirmed in the workflow job log that each new regression marker was emitted: `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_RETRY_OK` and `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`. The run also emitted `CKARTA_BUILD_OK` for Debug and Release; the workflow completed successfully after its clean step.
+- This verifies the fixed deterministic test schedule, including the post-`registry_publish()` test-only gate that makes the registry try-lock contention deterministic. The earlier #1402/#1403 failures remain in history as the pre-fix test-schedule failures; they are not hidden or reclassified.
+- No local MSYS2 UCRT64 run was performed. Sanitizer, fuzz, TSan, Servlet TCK and benchmark gates remain open.
+- The deferred retry API remains explicit and is not driven by production `main()`; production process/control-plane retry scheduling and full listener/HTTP/Servlet integration remain future gates.

@@ -55,6 +55,7 @@ CKARTA_UNKNOWN_COMPLETION_FATAL_STATUS_OK
 CKARTA_JNI_CALLBACK_BINDING_RETIREMENT_OK
 CKARTA_REQUEST_FAILING_PUBLICATION_OK
 CKARTA_IOCP_CONNECTION_REGISTRY_OK
+CKARTA_IOCP_CONNECTION_COMPLETION_HANDLER_PIN_OK
 CKARTA_HTTP_INPUT_CONNECTION_IDENTITY_OK
 CKARTA_HTTP_OUTPUT_CONNECTION_IDENTITY_OK
 CKARTA_HTTP_OUTPUT_REQUEST_IDENTITY_OK
@@ -86,8 +87,8 @@ CKARTA_JAVA_READY
 CKARTA_JAVA_EXECUTOR_SATURATED
 CKARTA_JAVA_TASK_REJECTED request=805500 type=java.util.concurrent.RejectedExecutionException message=Task org.ckarta.bootstrap.CkartaRuntime$$Lambda/0x0000000021002a10@e2e606b rejected from java.util.concurrent.ThreadPoolExecutor@30f39991[Running, pool size = 1, active threads = 1, queued tasks = 16, completed tasks = 0]
 CKARTA_JAVA_EXECUTOR_RELEASED
-CKARTA_FATAL_JAVA_TASK_ERROR request=805504
-Exception in thread "pool-1-thread-1" java.lang.AssertionError: injected end-to-end task Error
+CKARTA_FATAL_JAVA_TASK_ERROR requeException in thread "pool-1-thread-1" st=805504
+java.lang.AssertionError: injected end-to-end task Error
 CKARTA_JAVA_STOP
 	at org.ckarta.bootstrap.CkartaRuntimeTestSupport.lambda$submitFatalErrorTask$2(CkartaRuntimeTestSupport.java:160)
 	at org.ckarta.bootstrap.CkartaRuntime.executeTask(CkartaRuntime.java:163)

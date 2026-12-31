@@ -134,7 +134,7 @@ static void wait_for_operations(ck_net_runtime_t *runtime,
 }
 
 static void run_tls_transport_loopback(int protocol_version,
-		const char *server_name, int verify_ip_id)
+		const char *server_name, const char *ip_address, int address_family)
 {
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -147,8 +147,10 @@ static void run_tls_transport_loopback(int protocol_version,
 	ck_net_tls_router_test_context_t test_context;
 	ck_net_connection_t *connection;
 	ck_tls_server_t tls_server;
-	SOCKADDR_IN listen_address;
-	SOCKADDR_IN local_address;
+	SOCKADDR_STORAGE listen_address;
+	SOCKADDR_STORAGE local_address;
+	int listen_address_length;
+	int local_address_length;
 	SOCKET client_socket = INVALID_SOCKET;
 	SSL_CTX *client_context = NULL;
 	SSL *client_ssl = NULL;
@@ -160,7 +162,8 @@ static void run_tls_transport_loopback(int protocol_version,
 	size_t bytes_read = 0;
 	int result;
 
-	assert((server_name == NULL) == (verify_ip_id != 0));
+	assert((server_name == NULL) == (ip_address != NULL));
+	assert(address_family == AF_INET || address_family == AF_INET6);
 
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
@@ -184,12 +187,40 @@ static void run_tls_transport_loopback(int protocol_version,
 	assert(ck_net_iocp_connection_consumer_init(&consumer, &registry,
 			ck_net_tls_router_fallback, &test_context) == 0);
 	memset(&listen_address, 0, sizeof(listen_address));
-	listen_address.sin_family = AF_INET;
-	listen_address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-	listen_address.sin_port = 0;
-	assert(ck_net_listener_open(&runtime, &listener, &listen_address, 8)
-			== 0);
-	assert(ck_net_listener_get_local_address(&listener, &local_address) == 0);
+	if (address_family == AF_INET6)
+	{
+		SOCKADDR_IN6 *ipv6_address = (SOCKADDR_IN6 *)&listen_address;
+		ipv6_address->sin6_family = AF_INET6;
+		ipv6_address->sin6_addr.u.Byte[15] = 1;
+		listen_address_length = (int)sizeof(*ipv6_address);
+		assert(ip_address == NULL || strcmp(ip_address, "::1") == 0);
+	}
+	else
+	{
+		SOCKADDR_IN *ipv4_address = (SOCKADDR_IN *)&listen_address;
+		ipv4_address->sin_family = AF_INET;
+		ipv4_address->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		listen_address_length = (int)sizeof(*ipv4_address);
+		assert(ip_address == NULL || strcmp(ip_address, "127.0.0.1") == 0);
+	}
+	assert(ck_net_listener_open_sockaddr(&runtime, &listener,
+			(const SOCKADDR *)&listen_address, listen_address_length - 1, 8)
+			== -ERROR_INVALID_PARAMETER);
+	assert(!listener.initialized);
+	assert(ck_net_listener_open_sockaddr(&runtime, &listener,
+			(const SOCKADDR *)&listen_address, listen_address_length, 8) == 0);
+	assert(ck_net_listener_get_local_sockaddr(&listener, &local_address,
+			&local_address_length) == 0);
+	assert(local_address.ss_family == address_family);
+	assert(listener.address_family == address_family);
+	if (address_family == AF_INET6)
+	{
+		DWORD ipv6_only = 0;
+		int ipv6_only_length = (int)sizeof(ipv6_only);
+		assert(getsockopt(listener.socket, IPPROTO_IPV6, IPV6_V6ONLY,
+				(char *)&ipv6_only, &ipv6_only_length) == 0);
+		assert(ipv6_only == 1);
+	}
 
 	assert(ck_tls_server_init(&tls_server, TEST_CERTIFICATE,
 			TEST_PRIVATE_KEY, CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_OK);
@@ -203,7 +234,7 @@ static void run_tls_transport_loopback(int protocol_version,
 			ck_net_iocp_completion_router_completion, &router) == 0);
 	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
 
-	client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+	client_socket = WSASocketW(address_family, SOCK_STREAM, IPPROTO_TCP,
 			NULL, 0, 0);
 	assert(client_socket != INVALID_SOCKET);
 	assert(setsockopt(client_socket, SOL_SOCKET, SO_RCVTIMEO,
@@ -211,7 +242,7 @@ static void run_tls_transport_loopback(int protocol_version,
 	assert(setsockopt(client_socket, SOL_SOCKET, SO_SNDTIMEO,
 			(const char *)&timeout, (int)sizeof(timeout)) == 0);
 	assert(connect(client_socket, (const SOCKADDR *)&local_address,
-			(int)sizeof(local_address)) == 0);
+			local_address_length) == 0);
 	assert(WaitForSingleObject(test_context.published_event, 5000)
 			== WAIT_OBJECT_0);
 	assert(test_context.signal_error == ERROR_SUCCESS);
@@ -264,7 +295,7 @@ static void run_tls_transport_loopback(int protocol_version,
 		assert(ck_tls_session_get_info(&transport.session, &session_info)
 				== CK_TLS_OK);
 		assert(session_info.protocol_version == protocol_version);
-		if (server_name == NULL)
+		if (ip_address != NULL)
 		{
 			X509 *server_certificate;
 
@@ -272,7 +303,7 @@ static void run_tls_transport_loopback(int protocol_version,
 			server_certificate = SSL_get1_peer_certificate(client_ssl);
 			assert(server_certificate != NULL);
 			assert(test_server_certificate_matches_ip_id(server_certificate,
-					"127.0.0.1") == 1);
+					ip_address) == 1);
 			X509_free(server_certificate);
 		}
 		else
@@ -331,16 +362,21 @@ static void run_tls_transport_loopback(int protocol_version,
 	assert(CloseHandle(test_context.published_event));
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 
-	if (verify_ip_id)
+	if (ip_address != NULL && address_family == AF_INET)
 	{
 		printf("CKARTA_IOCP_TLS_TRANSPORT_NO_SNI_IP_ID_OK\n");
+	}
+	if (ip_address != NULL && address_family == AF_INET6)
+	{
+		printf("CKARTA_IOCP_TLS_TRANSPORT_IPV6_NO_SNI_IP_ID_OK\n");
 	}
 }
 
 int main(void)
 {
-	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", 0);
-	run_tls_transport_loopback(TLS1_3_VERSION, NULL, 1);
+	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL, AF_INET);
+	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "127.0.0.1", AF_INET);
+	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "::1", AF_INET6);
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");
 	return 0;
 }

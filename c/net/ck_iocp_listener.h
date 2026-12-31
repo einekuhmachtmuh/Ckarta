@@ -2,6 +2,7 @@
 #define CKARTA_NET_IOCP_LISTENER_H
 
 #include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <mswsock.h>
 #include <stdint.h>
@@ -43,6 +44,7 @@ typedef struct ck_net_listener
 	CRITICAL_SECTION lock;
 	SOCKET socket;
 	LPFN_ACCEPTEX accept_ex;
+	int address_family;
 	volatile LONG pending_accepts;
 	int initialized;
 	int closing;
@@ -54,7 +56,7 @@ typedef struct ck_net_accept_operation
 	ck_net_operation_header_t base;
 	ck_net_listener_t *listener;
 	SOCKET accept_socket;
-	char address_buffer[2U * (sizeof(SOCKADDR_IN) + 16U)];
+	char address_buffer[2U * (sizeof(SOCKADDR_STORAGE) + 16U)];
 } ck_net_accept_operation_t;
 
 typedef struct ck_net_iocp_completion
@@ -82,7 +84,14 @@ void ck_net_runtime_submission_leave(ck_net_runtime_t *runtime);
 int ck_net_runtime_destroy(ck_net_runtime_t *runtime);
 
 /* If cleanup of a failed open cannot close its SOCKET, listener remains
- * initialized/closing and must be closed and destroyed by the caller. */
+ * initialized/closing and must be closed and destroyed by the caller.
+ * The legacy API is IPv4-only. The sockaddr API accepts exactly one
+ * SOCKADDR_IN or SOCKADDR_IN6; AF_INET6 listeners are IPv6-only. */
+int ck_net_listener_open_sockaddr(ck_net_runtime_t *runtime,
+		ck_net_listener_t *listener, const SOCKADDR *address,
+		int address_length, int backlog);
+int ck_net_listener_get_local_sockaddr(ck_net_listener_t *listener,
+		SOCKADDR_STORAGE *address, int *address_length);
 int ck_net_listener_open(ck_net_runtime_t *runtime,
 		ck_net_listener_t *listener, const SOCKADDR_IN *address,
 		int backlog);

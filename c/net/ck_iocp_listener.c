@@ -178,16 +178,39 @@ static int ck_net_listener_release_socket(ck_net_listener_t *listener)
 	return 0;
 }
 
+static int ck_net_listener_address_is_valid(const SOCKADDR *address,
+		int address_length)
+{
+	if (address == NULL
+			|| address_length < (int)sizeof(address->sa_family))
+	{
+		return 0;
+	}
+
+	if (address->sa_family == AF_INET)
+	{
+		return address_length == (int)sizeof(SOCKADDR_IN);
+	}
+	if (address->sa_family == AF_INET6)
+	{
+		return address_length == (int)sizeof(SOCKADDR_IN6);
+	}
+	return 0;
+}
+
 static int ck_net_listener_open_admitted(ck_net_runtime_t *runtime,
-	ck_net_listener_t *listener, const SOCKADDR_IN *address, int backlog)
+	ck_net_listener_t *listener, const SOCKADDR *address,
+	int address_length, int backlog)
 {
 	DWORD bytes_returned = 0;
+	DWORD ipv6_only = 1;
 	GUID accept_ex_guid = WSAID_ACCEPTEX;
 	SOCKET socket_value;
 	int result;
 
 	if (runtime == NULL || !runtime->initialized || listener == NULL
-			|| address == NULL || backlog <= 0)
+			|| !ck_net_listener_address_is_valid(address, address_length)
+			|| backlog <= 0)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
@@ -195,10 +218,11 @@ static int ck_net_listener_open_admitted(ck_net_runtime_t *runtime,
 	memset(listener, 0, sizeof(*listener));
 	listener->socket = INVALID_SOCKET;
 	listener->runtime = runtime;
+	listener->address_family = address->sa_family;
 	InitializeCriticalSection(&listener->lock);
 	listener->lock_initialized = 1;
 
-	socket_value = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+	socket_value = WSASocketW(address->sa_family, SOCK_STREAM, IPPROTO_TCP,
 			NULL, 0, WSA_FLAG_OVERLAPPED);
 	if (socket_value == INVALID_SOCKET)
 	{
@@ -207,6 +231,15 @@ static int ck_net_listener_open_admitted(ck_net_runtime_t *runtime,
 	}
 	listener->socket = socket_value;
 	InterlockedIncrement(&runtime->open_sockets);
+
+	if (address->sa_family == AF_INET6
+			&& setsockopt(socket_value, IPPROTO_IPV6, IPV6_V6ONLY,
+					(const char *)&ipv6_only, (int)sizeof(ipv6_only))
+				== SOCKET_ERROR)
+	{
+		result = -WSAGetLastError();
+		goto fail;
+	}
 
 	if (CreateIoCompletionPort((HANDLE)socket_value,
 			runtime->completion_port, (ULONG_PTR)runtime, 0) == NULL)
@@ -225,8 +258,7 @@ static int ck_net_listener_open_admitted(ck_net_runtime_t *runtime,
 		goto fail;
 	}
 
-	if (bind(socket_value, (const SOCKADDR *)address,
-			(int)sizeof(*address)) == SOCKET_ERROR)
+	if (bind(socket_value, address, address_length) == SOCKET_ERROR)
 	{
 		result = -WSAGetLastError();
 		goto fail;
@@ -257,8 +289,9 @@ fail:
 	return result;
 }
 
-int ck_net_listener_open(ck_net_runtime_t *runtime,
-	ck_net_listener_t *listener, const SOCKADDR_IN *address, int backlog)
+int ck_net_listener_open_sockaddr(ck_net_runtime_t *runtime,
+	ck_net_listener_t *listener, const SOCKADDR *address,
+	int address_length, int backlog)
 {
 	int result = ck_net_runtime_submission_enter(runtime);
 
@@ -266,18 +299,26 @@ int ck_net_listener_open(ck_net_runtime_t *runtime,
 	{
 		return result;
 	}
-	result = ck_net_listener_open_admitted(runtime, listener, address, backlog);
+	result = ck_net_listener_open_admitted(runtime, listener, address,
+			address_length, backlog);
 	ck_net_runtime_submission_leave(runtime);
 	return result;
 }
 
-int ck_net_listener_get_local_address(ck_net_listener_t *listener,
-	SOCKADDR_IN *address)
+int ck_net_listener_open(ck_net_runtime_t *runtime,
+	ck_net_listener_t *listener, const SOCKADDR_IN *address, int backlog)
 {
-	int address_length = (int)sizeof(*address);
+	return ck_net_listener_open_sockaddr(runtime, listener,
+			(const SOCKADDR *)address, (int)sizeof(*address), backlog);
+}
+
+int ck_net_listener_get_local_sockaddr(ck_net_listener_t *listener,
+	SOCKADDR_STORAGE *address, int *address_length)
+{
 	int result;
 
-	if (listener == NULL || address == NULL || !listener->initialized)
+	if (listener == NULL || address == NULL || address_length == NULL
+			|| !listener->initialized)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
@@ -288,14 +329,41 @@ int ck_net_listener_get_local_address(ck_net_listener_t *listener,
 		LeaveCriticalSection(&listener->lock);
 		return -WSAESHUTDOWN;
 	}
+	*address_length = (int)sizeof(*address);
 	result = getsockname(listener->socket, (SOCKADDR *)address,
-			&address_length);
+			address_length);
 	if (result == SOCKET_ERROR)
 	{
 		result = -WSAGetLastError();
 	}
 	LeaveCriticalSection(&listener->lock);
 	return result;
+}
+
+int ck_net_listener_get_local_address(ck_net_listener_t *listener,
+	SOCKADDR_IN *address)
+{
+	SOCKADDR_STORAGE address_storage;
+	int address_length;
+	int result;
+
+	if (address == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	result = ck_net_listener_get_local_sockaddr(listener, &address_storage,
+			&address_length);
+	if (result != 0)
+	{
+		return result;
+	}
+	if (address_storage.ss_family != AF_INET
+			|| address_length != (int)sizeof(SOCKADDR_IN))
+	{
+		return -WSAEAFNOSUPPORT;
+	}
+	memcpy(address, &address_storage, sizeof(*address));
+	return 0;
 }
 
 static int ck_net_listener_post_accept_admitted(ck_net_listener_t *listener,
@@ -328,7 +396,8 @@ static int ck_net_listener_post_accept_admitted(ck_net_listener_t *listener,
 	}
 
 	operation->base.kind = CK_NET_OPERATION_ACCEPT;
-	operation->accept_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+	operation->accept_socket = WSASocketW(listener->address_family,
+			SOCK_STREAM, IPPROTO_TCP,
 			NULL, 0, WSA_FLAG_OVERLAPPED);
 	if (operation->accept_socket == INVALID_SOCKET)
 	{
@@ -344,8 +413,8 @@ static int ck_net_listener_post_accept_admitted(ck_net_listener_t *listener,
 
 	accepted = listener->accept_ex(listener->socket,
 			operation->accept_socket, operation->address_buffer, 0,
-			(DWORD)(sizeof(SOCKADDR_IN) + 16U),
-			(DWORD)(sizeof(SOCKADDR_IN) + 16U),
+			(DWORD)(sizeof(SOCKADDR_STORAGE) + 16U),
+			(DWORD)(sizeof(SOCKADDR_STORAGE) + 16U),
 			&bytes_received, &operation->base.overlapped);
 	if (!accepted)
 	{

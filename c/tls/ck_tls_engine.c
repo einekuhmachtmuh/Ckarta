@@ -194,7 +194,11 @@ static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
 		SSL_CTX *context, const char *server_dns_name)
 {
 	X509 *certificate;
-	int name_result;
+	X509_STORE *store = NULL;
+	X509_STORE_CTX *verify_context = NULL;
+	X509_VERIFY_PARAM *verify_parameters;
+	int verify_result;
+	int verify_error;
 
 	if (server_dns_name == NULL)
 	{
@@ -207,25 +211,82 @@ static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
 				"SSL_CTX_get0_certificate returned no leaf certificate");
 		return 0;
 	}
+
+	/*
+	 * OpenSSL 4.1 deprecates X509_check_host(). Use the supported verification
+	 * parameter API. The temporary store trusts only this leaf and PARTIAL_CHAIN
+	 * makes it the verification endpoint; this deliberately checks the DNS-ID
+	 * without asserting trust in its issuer chain. No setting is applied to the
+	 * server SSL_CTX or its eventual peer-verification policy.
+	 */
 	ERR_clear_error();
-	name_result = X509_check_host(certificate, server_dns_name,
-			strlen(server_dns_name),
-			X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
-			X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS, NULL);
-	if (name_result == 1)
+	store = X509_STORE_new();
+	verify_context = X509_STORE_CTX_new();
+	if (store == NULL || verify_context == NULL)
 	{
+		ck_tls_format_context_error(server, "X509_STORE_CTX allocation");
+		goto failed;
+	}
+	if (X509_STORE_add_cert(store, certificate) != 1)
+	{
+		ck_tls_format_context_error(server, "X509_STORE_add_cert");
+		goto failed;
+	}
+	if (X509_STORE_CTX_init(verify_context, store, certificate, NULL) != 1)
+	{
+		ck_tls_format_context_error(server, "X509_STORE_CTX_init");
+		goto failed;
+	}
+	verify_parameters = X509_STORE_CTX_get0_param(verify_context);
+	if (verify_parameters == NULL)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"X509_STORE_CTX_get0_param returned no verification parameters");
+		goto failed;
+	}
+	X509_VERIFY_PARAM_set_hostflags(verify_parameters,
+			X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
+			X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+	if (X509_VERIFY_PARAM_set1_host(verify_parameters, server_dns_name, 0) != 1)
+	{
+		ck_tls_format_context_error(server, "X509_VERIFY_PARAM_set1_host");
+		goto failed;
+	}
+	if (X509_VERIFY_PARAM_set_flags(verify_parameters,
+			X509_V_FLAG_PARTIAL_CHAIN) != 1)
+	{
+		ck_tls_format_context_error(server, "X509_VERIFY_PARAM_set_flags");
+		goto failed;
+	}
+
+	verify_result = X509_verify_cert(verify_context);
+	if (verify_result == 1)
+	{
+		X509_STORE_CTX_free(verify_context);
+		X509_STORE_free(store);
 		return 1;
 	}
-	if (name_result < 0)
-	{
-		ck_tls_format_context_error(server, "X509_check_host");
-	}
-	else
+	verify_error = X509_STORE_CTX_get_error(verify_context);
+	if (verify_error == X509_V_ERR_HOSTNAME_MISMATCH)
 	{
 		(void)snprintf(server->error, sizeof(server->error),
 				"server certificate has no matching subjectAltName dNSName "
 				"for tls_server_dns_name '%s'", server_dns_name);
 	}
+	else if (verify_result < 0)
+	{
+		ck_tls_format_context_error(server, "X509_verify_cert");
+	}
+	else
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"X509_verify_cert failed during tls_server_dns_name "
+				"preflight (verification error %d: %s)",
+				verify_error, X509_verify_cert_error_string(verify_error));
+	}
+failed:
+	X509_STORE_CTX_free(verify_context);
+	X509_STORE_free(store);
 	return 0;
 }
 

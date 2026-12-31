@@ -9,7 +9,7 @@
 - The TLS ingress adapter installs its handler before posting its first WSARecv and removes it before session teardown.
 - Reworked `tests/net/ck_iocp_tls_transport_test.c` so AcceptEx is owned by the accept dispatcher and all subsequent TLS I/O is routed through the sealed shared router and two-worker pool. The test requires the consumer fallback not to receive that connection's completions.
 - Added `tests/net/ck_iocp_connection_handler_test.c`, which gates a real dequeued WSARecv callback and verifies clear/destroy remain busy until callback return and result retirement.
-- Updated canonical connection, event, thread, cancellation, TLS security, build, working-tree and reference-source documentation. `DOCUMENT_MAP.md` routing did not change.
+- Updated canonical connection, event, thread, cancellation, TLS security, build, working-tree and reference-source documentation. A follow-up consistency pass also removed stale pre-router descriptions from EVENT_BACKEND and SECURITY_BASELINE. `DOCUMENT_MAP.md` routing did not change.
 
 ## Starting baseline evidence
 

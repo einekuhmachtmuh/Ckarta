@@ -1090,3 +1090,11 @@ make: *** [Makefile:10: test] Error 1
 - Updated WORKING_TREE, CKARTA_FUNCTION_FLOW, EVENT_BACKEND, CONNECTION_OWNERSHIP, CANCELLATION_MODEL, THREAD_MODEL, SECURITY_BASELINE, BUILD_SYSTEM, WORK_STATE and LAST_WORK_REPORT to distinguish the tested component graph from production main/JVM integration. Existing document routing is sufficient; DOCUMENT_MAP remains unchanged.
 - Bounded upstream gap review reuses the pinned Nginx 1.30.4 TLS record pump/close path and Tomcat 11.0.25 OpenSSLEngine/AbstractEndpoint stop-path references recorded in REFERENCE_SOURCES. No source was copied. RFC 9112 parsing/framing and Java/JNI/JVM behavior are unchanged.
 - Verification: the new source/test commit must pass its exact-head Windows UCRT64 Actions run. This environment did not run MSYS2 UCRT64 or Winsock tests locally; existing compile-log markers are not evidence for this slice.
+
+
+## 2026-12-31 — Exact-head UCRT64 verification for the IOCP TLS shutdown slice
+
+- GitHub Actions Windows UCRT64 run #1331 (ID `52912278433`) completed with conclusion `success` and exact `head_sha` `70bae5110a666754803f2d061ec37920567d2cdb`.
+- The Debug `Build and test` step and Release build completed successfully. The new `CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_TRANSPORT_DRAIN_OK`, existing `CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK`, and `CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK` markers each appeared exactly once.
+- PE import-closure checks, the app-local OpenSSL load probe, `Clean generated build`, and post-job cleanup all completed successfully.
+- No local MSYS2/UCRT64 execution is claimed; this verification was performed by the exact-head Windows Actions runner.

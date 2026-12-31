@@ -36,6 +36,6 @@ Docs: `WORKING_TREE.md`, `CKARTA_FUNCTION_FLOW.md`, `EVENT_BACKEND.md`, `CONNECT
 
 ## Verification
 
-Exact-head Windows UCRT64 CI: PENDING.
+**Exact-head Windows UCRT64 CI passed**
 
-The new `CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_TRANSPORT_DRAIN_OK` marker, Debug test suite, Release build, PE audits, Clean and post-job cleanup must be confirmed on the exact implementation commit. No local MSYS2/Winsock execution, sanitizer run or fuzz run is claimed.
+GitHub Actions run #1331 (ID `52912278433`) completed successfully on exact implementation commit `70bae5110a666754803f2d061ec37920567d2cdb`. The new `CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_TRANSPORT_DRAIN_OK` marker and the existing ACTIVE_DRAIN_RETRY/GLOBAL_DRAIN markers each appeared exactly once. Debug `Build and test`, Release build, PE import-closure audits, app-local OpenSSL load probe, Clean generated build and post-job cleanup all passed. No local MSYS2/Winsock execution, sanitizer run or fuzz run is claimed.

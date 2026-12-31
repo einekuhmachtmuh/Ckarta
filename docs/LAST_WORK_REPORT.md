@@ -2,29 +2,26 @@
 
 ## Slice
 
-Optional local TLS server IP-ID preflight on `UCRT64-dev`.
-
-The optional `tls_server_ip_address` directive configures one IPv4 or IPv6 reference address for the local server leaf. OpenSSL `X509_VERIFY_PARAM_set1_ip_asc()` checks the configured address against `subjectAltName:iPAddress`; the comparison is against the address value, not a DNS SAN, subject CN, DNS lookup or reverse-DNS result. When `tls_server_dns_name` and `tls_server_ip_address` are both configured, both must match the same leaf. The config snapshot owns the IP string and reports it in `-T` output; private-key path redaction remains unchanged.
-
-This is only a preflight of the configured local leaf in the temporary `X509_STORE_CTX`. The temporary store contains only that leaf and uses `X509_V_FLAG_PARTIAL_CHAIN`; this does not establish issuer-chain trust, perform peer reference-identity verification, implement SNI/no-SNI certificate selection, or bind the certificate to HTTP authority. Production listener startup and complete identity coverage remain separate gates.
+TLS 1.3 IP-ID certificate presentation when the ClientHello omits SNI on `UCRT64-dev`.
 
 ## Implementation
 
-- Added `server_ip_address` to the TLS server options and `tls_server_ip_address` to the transactional startup configuration.
-- Extended config clone, validation, dump, destroy, main directive dispatch and TLS options wiring.
-- Added an IP SAN fixture for `127.0.0.1` and `::1`, using only the existing test-only server key; no new private-key fixture.
-- Added IPv4/IPv6, mismatch, invalid literal, dual DNS/IP identity, duplicate config and failed-load rollback regressions. `scripts/build.sh` now checks IP-ID reporting in `main -T`.
-- Updated SECURITY_BASELINE, STARTUP_CONFIGURATION_RESEARCH, ARCHITECTURE, DESIGN_DECISIONS, REFERENCE_SOURCES, BUILD_SYSTEM, WORK_STATE and WORK_LOG. DOCUMENT_MAP remains unchanged because ownership and document routing did not move.
+- Generalized the test client helper so an individual regression can omit the TLS `server_name` extension; existing TLS tests retain their `localhost` SNI behavior.
+- Added IPv4 and IPv6 TLS 1.3 memory-BIO handshakes using the existing `ip-server-cert.pem` fixture and configured `tls_server_ip_address`.
+- The server-side session metadata must contain no SNI name. The client then retrieves the actual presented leaf with `SSL_get1_peer_certificate()` and checks the configured IP-ID against that certificate via `X509_VERIFY_PARAM_set1_ip_asc()` and `X509_verify_cert()`.
+- The test's temporary store trusts only the observed leaf and uses `X509_V_FLAG_PARTIAL_CHAIN`; it checks the presented leaf's SAN and intentionally does not establish issuer-chain trust. It reuses the existing test-only private key and adds no production runtime behavior.
 
 ## Reference review
 
-RFC 9525 §§6.2, 6.4 and 7.4; OpenSSL 4.1 `X509_VERIFY_PARAM_set1_ip_asc(3)`; pinned Nginx 1.30.4 and Tomcat 11.0.25 source references already listed in `docs/REFERENCE_SOURCES.md`. The upstream review preserves the separation between certificate identity matching, SNI host selection and HTTP authority processing; no upstream code was copied. No Java/JNI/JVM behavior changed.
+RFC 9525 §7.4 specifies that SNI carries DNS names only, which is why an IP-ID connection may arrive without SNI. The pinned Nginx 1.30.4 `ngx_http_ssl_servername()` path leaves the default SSL context unchanged when no SNI name is present. The pinned Tomcat 11.0.25 `AbstractEndpoint.getSSLHostConfig(null)` resolves to its configured default SSL host. Ckarta currently has one configured SSL_CTX certificate and no SNI selection callback; copying either project's multi-host callback/map would exceed this slice. HTTP effective authority remains independent under RFC 9112 §§3.2.2–3.3. No Nginx/Tomcat code was copied.
 
 ## Verification
 
-- Test fixture inspection: OpenSSL parsed `ip-server-cert.pem`; SAN values are DNS `localhost`, IPv4 `127.0.0.1`, IPv6 `::1`; its EKU is TLS Web Server Authentication and OpenSSL reports SSL server purpose `Yes`.
-- Product Debug/Release build and Windows UCRT64 regressions: PENDING exact-head Actions result. No local MSYS2 UCRT64 product build or execution is claimed.
+- New marker: `CKARTA_TLS_SERVER_IP_ID_NO_SNI_OK`, emitted only after the IPv4 and IPv6 presented-leaf SAN checks both pass.
+- Exact-head Windows UCRT64 CI for the new source/test commit: PENDING.
+- This environment has no local MSYS2 UCRT64 compiler/runtime; no local product build or Windows test is claimed.
+- Prior baseline runs #1380 (IP-ID source/test parent) and #1381 (compile-log-only HEAD) passed, but neither includes the new no-SNI regression.
 
 ## Remaining boundaries
 
-Issuer-chain trust for the local certificate, peer reference-identity validation, no-SNI/default certificate presentation, multi-host SNI selection, HTTP authority binding, production listener/startup integration, OCSP/CRL refresh, certificate-to-principal mapping, authorization and complete server identity coverage remain separate gates.
+This is a standalone TLS engine memory-BIO test only. Issuer-chain trust, normal TLS-client reference-identity verification, production Winsock listener integration, multi-host SNI certificate selection, production no-SNI/default-certificate policy across listener configuration, client-certificate principal mapping, HTTP authority binding, OCSP/CRL refresh, and complete identity coverage remain separate gates.

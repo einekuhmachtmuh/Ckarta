@@ -48,10 +48,11 @@ typedef struct test_peer
 	int handshake_complete;
 } test_peer_t;
 
-static void test_peer_init_with_identity(test_peer_t *peer,
+static void test_peer_init_with_server_name(test_peer_t *peer,
 		int minimum_version, int maximum_version,
 		const unsigned char *alpn, unsigned int alpn_size,
-		const char *certificate_path, const char *private_key_path)
+		const char *server_name, const char *certificate_path,
+		const char *private_key_path)
 {
 	memset(peer, 0, sizeof(*peer));
 	peer->context = SSL_CTX_new(TLS_client_method());
@@ -76,11 +77,23 @@ static void test_peer_init_with_identity(test_peer_t *peer,
 	assert(peer->read_bio != NULL && peer->write_bio != NULL);
 	SSL_set_bio(peer->ssl, peer->read_bio, peer->write_bio);
 	SSL_set_connect_state(peer->ssl);
-	assert(SSL_set_tlsext_host_name(peer->ssl, "localhost") == 1);
+	if (server_name != NULL)
+	{
+		assert(SSL_set_tlsext_host_name(peer->ssl, server_name) == 1);
+	}
 	if (alpn != NULL)
 	{
 		assert(SSL_set_alpn_protos(peer->ssl, alpn, alpn_size) == 0);
 	}
+}
+
+static void test_peer_init_with_identity(test_peer_t *peer,
+		int minimum_version, int maximum_version,
+		const unsigned char *alpn, unsigned int alpn_size,
+		const char *certificate_path, const char *private_key_path)
+{
+	test_peer_init_with_server_name(peer, minimum_version, maximum_version,
+			alpn, alpn_size, "localhost", certificate_path, private_key_path);
 }
 
 static void test_peer_init(test_peer_t *peer, int minimum_version,
@@ -598,6 +611,88 @@ static void test_server_ip_address_preflight(void)
 	printf("CKARTA_TLS_SERVER_IP_ADDRESS_PREFLIGHT_OK\n");
 }
 
+static int test_server_certificate_matches_ip_id(X509 *certificate,
+		const char *ip_address)
+{
+	X509_STORE *store = NULL;
+	X509_STORE_CTX *verify_context = NULL;
+	X509_VERIFY_PARAM *verify_parameters;
+	int result = 0;
+
+	/*
+	 * Trust only the observed leaf for this component-level SAN check.
+	 * PARTIAL_CHAIN deliberately does not establish issuer-chain trust.
+	 */
+	ERR_clear_error();
+	store = X509_STORE_new();
+	verify_context = X509_STORE_CTX_new();
+	if (store == NULL || verify_context == NULL)
+	{
+		goto done;
+	}
+	if (X509_STORE_add_cert(store, certificate) != 1 ||
+			X509_STORE_CTX_init(verify_context, store, certificate, NULL) != 1)
+	{
+		goto done;
+	}
+	verify_parameters = X509_STORE_CTX_get0_param(verify_context);
+	if (verify_parameters == NULL ||
+			X509_VERIFY_PARAM_set1_ip_asc(verify_parameters, ip_address) != 1 ||
+			X509_VERIFY_PARAM_set_flags(verify_parameters,
+				X509_V_FLAG_PARTIAL_CHAIN) != 1)
+	{
+		goto done;
+	}
+	result = X509_verify_cert(verify_context);
+
+done:
+	X509_STORE_CTX_free(verify_context);
+	X509_STORE_free(store);
+	return result;
+}
+
+static void test_tls_server_ip_id_without_sni_for_address(
+		const char *ip_address)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t tls_session;
+	test_peer_t peer;
+	ck_tls_session_info_t session_info;
+	X509 *server_certificate;
+
+	memset(&tls_session, 0, sizeof(tls_session));
+	assert(test_server_init_with_ip_address(&server,
+			TEST_IP_SERVER_CERTIFICATE, ip_address) == CK_TLS_OK);
+	assert(ck_tls_session_init(&tls_session, &server) == CK_TLS_OK);
+
+	/*
+	 * An IP reference identity is not sent as a DNS SNI name. Passing NULL
+	 * leaves the ClientHello without the server_name extension.
+	 */
+	test_peer_init_with_server_name(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			NULL, 0U, NULL, NULL, NULL);
+	assert(test_complete_handshake(&peer, &tls_session) == 0);
+	assert(ck_tls_session_get_info(&tls_session, &session_info) == CK_TLS_OK);
+	assert(session_info.server_name[0] == '\0');
+
+	server_certificate = SSL_get1_peer_certificate(peer.ssl);
+	assert(server_certificate != NULL);
+	assert(test_server_certificate_matches_ip_id(server_certificate,
+			ip_address) == 1);
+	X509_free(server_certificate);
+
+	assert(ck_tls_session_destroy(&tls_session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+}
+
+static void test_tls_server_ip_id_without_sni(void)
+{
+	test_tls_server_ip_id_without_sni_for_address("127.0.0.1");
+	test_tls_server_ip_id_without_sni_for_address("::1");
+	printf("CKARTA_TLS_SERVER_IP_ID_NO_SNI_OK\n");
+}
+
 static void test_tls_client_certificate_policy(void)
 {
 	ck_tls_server_t server;
@@ -1090,6 +1185,7 @@ int main(void)
 	test_context_and_certificate_validation();
 	test_server_dns_name_preflight();
 	test_server_ip_address_preflight();
+	test_tls_server_ip_id_without_sni();
 	test_tls_client_certificate_policy();
 	test_tls_client_certificate_verify_depth();
 	test_tls_client_certificate_chain_depth();

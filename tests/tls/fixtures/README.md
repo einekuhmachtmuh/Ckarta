@@ -22,7 +22,9 @@ existing test-only server key and verifies that configuring
 
 `ip-server-cert.pem` has DNS SAN `localhost` and IP SAN values `127.0.0.1`
 and `::1`. It uses the existing test-only server key and verifies exact
-IPv4/IPv6 IP-ID matching and simultaneous DNS-ID/IP-ID preflight. The
+IPv4/IPv6 IP-ID matching and simultaneous DNS-ID/IP-ID preflight. It also supplies the leaf for a
+TLS 1.3 no-SNI handshake regression that verifies the actual presented
+certificate's IPv4 and IPv6 IP SAN values. The
 certificate and key are test-only and MUST NOT be deployed or reused as
 production identities.
 

@@ -3,6 +3,7 @@
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509_vfy.h>
+#include <openssl/x509v3.h>
 #include <openssl/x509.h>
 #include <stdio.h>
 #include <string.h>
@@ -153,6 +154,40 @@ static int ck_tls_validate_server_certificate_time(ck_tls_server_t *server,
 		return 0;
 	}
 	return 1;
+}
+
+static int ck_tls_validate_server_certificate_purpose(
+		ck_tls_server_t *server, SSL_CTX *context)
+{
+	X509 *certificate = SSL_CTX_get0_certificate(context);
+	int purpose_result;
+
+	if (certificate == NULL)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"SSL_CTX_get0_certificate returned no leaf certificate");
+		return 0;
+	}
+
+	ERR_clear_error();
+	purpose_result = X509_check_purpose(certificate,
+			X509_PURPOSE_SSL_SERVER, 0);
+	if (purpose_result == 1)
+	{
+		return 1;
+	}
+	if (purpose_result < 0)
+	{
+		ck_tls_format_context_error(server,
+				"X509_check_purpose(X509_PURPOSE_SSL_SERVER)");
+	}
+	else
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"server certificate is not suitable for TLS server authentication "
+				"(X509_PURPOSE_SSL_SERVER)");
+	}
+	return 0;
 }
 
 static int ck_tls_load_client_crl(ck_tls_server_t *server, SSL_CTX *context,
@@ -375,6 +410,10 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 		goto failed;
 	}
 
+	if (!ck_tls_validate_server_certificate_purpose(server, context))
+	{
+		goto failed;
+	}
 	if (!ck_tls_validate_server_certificate_time(server, context))
 	{
 		goto failed;

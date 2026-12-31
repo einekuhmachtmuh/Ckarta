@@ -249,6 +249,28 @@ static void test_reject_server_certificate_time(const char *certificate_path,
 	}
 }
 
+static void test_reject_client_only_certificate_as_server(void)
+{
+	ck_tls_server_t server;
+	int init_result;
+	const char *diagnostic;
+
+	memset(&server, 0, sizeof(server));
+	init_result = ck_tls_server_init(&server, TEST_CLIENT_CERTIFICATE,
+			TEST_CLIENT_PRIVATE_KEY, CK_TLS_DEFAULT_BIO_BUFFER_SIZE);
+	diagnostic = ck_tls_server_error(&server);
+	if (init_result != CK_TLS_ERROR ||
+			strstr(diagnostic, "X509_PURPOSE_SSL_SERVER") == NULL)
+	{
+		(void)fprintf(stderr,
+				"TLS client-only certificate was accepted as a server credential: "
+				"result=%d diagnostic=%s\n",
+				init_result, diagnostic);
+		abort();
+	}
+	printf("CKARTA_TLS_SERVER_CERT_PURPOSE_OK\n");
+}
+
 static void test_context_and_certificate_validation(void)
 {
 	ck_tls_server_t server;
@@ -919,6 +941,7 @@ static void test_unexpected_transport_eof_rejected(void)
 
 int main(void)
 {
+	test_reject_client_only_certificate_as_server();
 	test_context_and_certificate_validation();
 	test_tls_client_certificate_policy();
 	test_tls_client_certificate_verify_depth();

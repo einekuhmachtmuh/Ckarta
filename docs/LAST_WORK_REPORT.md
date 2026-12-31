@@ -29,7 +29,8 @@ Mixed IPv4/IPv6-only shared-router IOCP loopback coverage on `UCRT64-dev`.
 ## Verification
 
 - Pre-slice HEAD `0031367188da84db0b01175ea61172ca5764ed2a` passed exact-head UCRT64 workflow [#1390 / ID 52998994176](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52998994176): UCRT64/JDK verification, Debug build/test, Release build, PE audits, cleanup and post-job cleanup all succeeded. This verifies the baseline before this new test change only.
-- The new source/test commit's exact-head Windows UCRT64 workflow is pending at authoring time. The current editing environment does not provide MSYS2 UCRT64 or Windows Winsock, so no local product compile or loopback run is claimed.
+- Source/test commit `95da3e3bb083abb2202cc6b3cbbc4ee82f82f6ce` passed exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1391 / ID 53001220817](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53001220817). Environment verification, Debug build/test, Release build, PE import-closure and mitigation audits, clean, and post-job cleanup all succeeded. The job log contains exactly one mixed-family marker, one legacy multi-listener marker and one SEND-fallback marker; Debug and Release each emitted `CKARTA_BUILD_OK`.
+- No local MSYS2 UCRT64/Windows Winsock build or loopback test was run in this editing environment; the acceptance evidence above is the exact-head GitHub Actions run.
 
 ## Remaining boundaries
 

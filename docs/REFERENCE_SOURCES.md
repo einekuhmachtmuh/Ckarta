@@ -306,12 +306,24 @@ The official index lists:
 - CVE-2026-132779, “Excessive CPU usage in TLS 1.3 with ssl_early_data”: vulnerable 1.21.4–1.31.9; not vulnerable 1.30.8+ and 1.31.10+.
 - CVE-2026-120967, “SNI bypass when using client certificate validation in stream”: vulnerable 1.25.5–1.31.8; not vulnerable 1.30.7+ and 1.31.9+.
 
-The pinned Nginx 1.30.4 reference is within both listed affected ranges. This is a limitation of that reference revision, not a Ckarta vulnerability finding. Ckarta's current TLS engine sets maximum early data to zero and leaves client-certificate verification disabled; it does not implement the feature combinations described by these advisories. The resulting Ckarta-specific regression prompts are: explicitly assert the early-data limit remains zero; when mTLS is introduced, test absent/unknown SNI, certificate-selection and client-auth policy binding, and effective HTTP Host/authority co-binding. The linked F5 advisory detail page for CVE-2026-120967 did not render during this review; the affected/fixed ranges above are taken only from the NGINX official advisory index.
+The pinned Nginx 1.30.4 reference is within both listed affected ranges. This is a limitation of that reference revision, not a Ckarta vulnerability finding. Ckarta's current TLS engine sets maximum early data to zero and leaves client-certificate verification disabled; it does not implement the feature combinations described by these advisories. Ckarta now has a regression in `tests/tls/ck_tls_engine_test.c` that asserts the context-level and per-connection maximum early-data values remain zero, TLS session tickets remain disabled, and the session cache remains off (`CKARTA_TLS_EARLY_DATA_DISABLED_OK`). This pins the configured no-0-RTT boundary; it does not claim to exercise an external TLS 1.3 PSK/0-RTT exchange. Still-pending prompts are: when SNI virtual-host selection or mTLS is introduced, test absent/unknown SNI, certificate-selection and client-auth policy binding, and effective HTTP Host/authority co-binding. The linked F5 advisory detail page for CVE-2026-120967 did not render during this review; the affected/fixed ranges above are taken only from the NGINX official advisory index.
 
 Igor Sysoev (written by), Brian Mercer (edited by), *Configuring HTTPS servers*, NGINX documentation, accessed 2026-12-31:
 https://nginx.org/en/docs/http/configuring_https_servers.html
 
 The NGINX documentation describes the no-SNI case where the default server's SSL configuration is used to establish the connection and HTTP virtual-server selection may occur later. This is a concrete design warning for Ckarta's future SNI/client-certificate/HTTP authority binding. It is not a normative Windows, TLS or Servlet contract; those remain governed by the applicable specifications and Ckarta's security policy.
+
+### Bounded upstream review for TLS 1.3 early-data policy
+
+- Nginx 1.30.4, pinned commit `017cf98dcce217946572a896f0992370475e189f`: `src/http/modules/ngx_http_ssl_module.c` merges `ssl_early_data` with a default of `0` and invokes `ngx_ssl_early_data()` from the merged server configuration. `src/event/ngx_event_openssl.c` returns without enabling early data when the directive is off, and calls `SSL_CTX_set_max_early_data()` only on the enabled path. Relevant pinned source:
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/modules/ngx_http_ssl_module.c#L686-L698
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/modules/ngx_http_ssl_module.c#L952-L958
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/event/ngx_event_openssl.c#L1845-L1865
+- Tomcat 11.0.25, pinned commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`: the inspected `OpenSSLContext.init()` path configures session-ticket behavior and client-certificate verification; `addCertificate()` loads server certificate/key/chain material. No early-data enablement call was found in these inspected paths. This bounded observation is not a claim about every TLS provider or every Tomcat code path:
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/openssl/OpenSSLContext.java#L358-L389
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/openssl/OpenSSLContext.java#L519-L545
+- OpenSSL 4.1 documents `SSL_CTX_get_max_early_data()` and `SSL_get_max_early_data()` as the accessors for the configured maximum early-data allowance; nonzero server configuration permits early-data bytes. Ckarta deliberately pins both values to zero and does not call `SSL_read_early_data()`. Source: https://docs.openssl.org/4.1/man3/SSL_read_early_data/
+- Adopted: keep the feature disabled and assert the context and connection settings; rejected: adding an early-data opt-in because Ckarta has no replay-safe request admission, resumption lifecycle or idempotency contract. No upstream code was copied.
 
 ### Composite protocol state machines
 

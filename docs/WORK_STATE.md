@@ -519,3 +519,20 @@ Baseline: live `UCRT64-dev` HEAD `5611a56a62b14a3026d231dca5f0242a0e8fb79d`, who
 - Canonical owners updated: WORKING_TREE, CKARTA_FUNCTION_FLOW, EVENT_BACKEND, CONNECTION_OWNERSHIP, CANCELLATION_MODEL, THREAD_MODEL, SECURITY_BASELINE and BUILD_SYSTEM. REFERENCE_SOURCES retains the bounded pinned Nginx/Tomcat TLS pump and endpoint-stop review; no OpenJDK/JNI source behavior changed. DOCUMENT_MAP ownership/routing is unchanged because all changes refine existing IOCP/TLS ownership domains.
 - RFC 9112 message parsing/framing was not modified. Security gates remain PENDING/BLOCKED for peer trust, time/revocation, DNS/IP reference identity, SNI/HTTP authority binding, mTLS and production startup. TLS test credentials are not production credentials.
 - Verification: Windows UCRT64 Actions run #1331 (ID `52912278433`) passed on exact implementation commit `70bae5110a666754803f2d061ec37920567d2cdb`; the new TLS shutdown, active-drain retry and global-drain markers each appeared exactly once. No local MSYS2 UCRT64 execution is available in this editing environment; previous `log/compile.log` markers belong to earlier commits only. Sanitizer/fuzz results are not claimed.
+
+
+## 40. Retire Linux-only JNI benchmark harness and pin TLS early-data-off policy
+
+### 實際執行了什麼
+
+- 審查完整 `bench/` tree、其所有 source/Makefile/README、產品 build inputs、測試 inventory、工作樹文件與 UCRT64 benchmark plan。唯一有實質內容的是 `bench/jni/`；它使用 `pthread`、Linux JNI include、Linux library/rpath 與 `-ljvm`，只量測 primitive `long` JNI crossing，不是 UCRT64 harness，也不代表 Ckarta request、IOCP、TLS 或 Servlet workload。
+- 移除 `bench/jni/` 的四個舊 harness 檔案，以及 `bench/http`, `bench/proxy`, `bench/servlet`, `bench/static`, `bench/tls` 的空目錄佔位檔；整個無實際用途的 `bench/` tree 因而移除。確認 `scripts/build.sh`、root build entry points 與現行產品/test source set 不依賴這些檔案。
+- 保留 `docs/THREAD_BENCHMARK_PLAN.md` 作為唯一 canonical UCRT64 benchmark plan，並明確記錄目前沒有 executable benchmark harness 或 benchmark result。這次清理不產生任何性能結論。
+- 在 `tests/tls/ck_tls_engine_test.c` 加入 early-data policy regression：檢查 server `SSL_CTX` 與建立的 per-connection `SSL` 的最大 early-data 值都為零，session ticket 數為零、session cache 關閉，且 no-compression/no-renegotiation/no-ticket options 都持續設置。Marker: `CKARTA_TLS_EARLY_DATA_DISABLED_OK`。沒有修改 TLS product source 或啟用 0-RTT。
+- 更新 SECURITY_BASELINE、REFERENCE_SOURCES、BUILD_SYSTEM、THREAD_BENCHMARK_PLAN、本文件、WORK_LOG 與 LAST_WORK_REPORT。DOCUMENT_MAP 所有權路由不變；沒有新的 canonical document domain。RFC 9112 parsing/framing、production `main()`、SNI/HTTP Host co-binding、mTLS 與 peer-authentication policy 均未被本 slice 宣稱完成。
+
+### 如何驗證
+
+- 基準 branch HEAD `5a66c122c0056a5a2eca125392af9cd8b122e92e` 的 exact-head Windows UCRT64 Actions run #1333 / ID `52915327906` 已成功；該 run 只驗證基準 commit，不能當作本 slice 的測試證據。
+- 本 slice 的 exact-head Windows UCRT64 Actions verification: PENDING at implementation commit time. No local MSYS2 UCRT64/Winsock execution, sanitizer or fuzz result is claimed.
+- `log/compile.log` 已讀取作為既有 manual-build evidence；該檔案的舊 marker 不是本次 early-data regression 的測試結果。`log/debug.log` 不在 tracked tree 中。

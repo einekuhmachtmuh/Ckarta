@@ -158,6 +158,37 @@ static void test_server_init(ck_tls_server_t *server, const char *key_path)
 			CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_OK);
 }
 
+static void test_tls_early_data_policy_disabled(void)
+{
+	ck_tls_server_t server;
+	ck_tls_session_t session;
+	SSL_CTX *context;
+	SSL *native_ssl;
+	uint64_t required_options;
+
+	memset(&session, 0, sizeof(session));
+	test_server_init(&server, TEST_PRIVATE_KEY);
+	context = (SSL_CTX *)server.native_context;
+	assert(context != NULL);
+
+	required_options = (uint64_t)(SSL_OP_NO_COMPRESSION |
+			SSL_OP_NO_RENEGOTIATION | SSL_OP_NO_TICKET);
+	assert((SSL_CTX_get_options(context) & required_options) ==
+			required_options);
+	assert(SSL_CTX_get_num_tickets(context) == 0U);
+	assert(SSL_CTX_get_session_cache_mode(context) == SSL_SESS_CACHE_OFF);
+	assert(SSL_CTX_get_max_early_data(context) == 0U);
+
+	assert(ck_tls_session_init(&session, &server) == CK_TLS_OK);
+	native_ssl = (SSL *)session.native_ssl;
+	assert(native_ssl != NULL);
+	assert(SSL_get_max_early_data(native_ssl) == 0U);
+
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+	printf("CKARTA_TLS_EARLY_DATA_DISABLED_OK\\n");
+}
+
 static void test_reject_server_certificate_time(const char *certificate_path,
 		const char *expected_detail)
 {
@@ -527,6 +558,7 @@ static void test_unexpected_transport_eof_rejected(void)
 int main(void)
 {
 	test_context_and_certificate_validation();
+	test_tls_early_data_policy_disabled();
 	test_tls_round_trip(TLS1_2_VERSION, "localhost", 1);
 	test_tls_round_trip(TLS1_3_VERSION, "localhost", 0);
 	test_minimum_protocol_version();

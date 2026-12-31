@@ -2,6 +2,12 @@
 
 This document defines experiments; it does not select a winning topology in advance.
 
+## 0. Current repository disposition
+
+The former `bench/jni/` harness was a Linux/POSIX-only primitive JNI microbenchmark. It depended on `pthread`, `include/linux`, Linux shared-library paths and `-ljvm`; it was not a UCRT64 implementation, was not part of `scripts/build.sh`, and did not model Ckarta request, IOCP, TLS or Servlet work. It and the empty placeholder benchmark directories have been retired rather than presented as supported project tooling.
+
+This file remains the canonical UCRT64 benchmark plan. The repository currently contains no executable benchmark harness and no benchmark result. Add a new harness only when it targets the product platform and measures a defined Ckarta workload; do not treat the removed Linux microbenchmark as performance evidence.
+
 ## 1. Candidate models
 
 1. CRT-compatible C worker attaches to the JVM and performs JNI control/submission only; Java executor runs Servlet/application work.

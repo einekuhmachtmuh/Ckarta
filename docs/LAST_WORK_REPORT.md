@@ -6,7 +6,8 @@
 - Starting HEAD before this slice: `10ecb78563fa544a0fb2a327b13f09367f82ed0a`.
 - Implementation commit: `6b33dc8ad08a5db234efbd01822431981bc86794`.
 - Future-fixture stabilization commit: `feeb20e7966828480d1a2eea830070461b86e8b9`.
-- Corrected source/header/document commit: `1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310`.
+- Corrected source/header commit: `1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310`.
+- Documentation synchronization commit: `3d6f0908e31fb773b2cbc87ed3c4a9e38f2bdd3d`.
 - No production listener/main/Servlet wiring was changed.
 
 ## Change
@@ -16,13 +17,15 @@
 - Added regression assertions for both rejection paths and documented the behavior in the public `ck_tls_server_init()` header contract.
 - Updated SECURITY_BASELINE §8, WORK_STATE §3/§5/§9/§13/§34/§36, WORKING_TREE, BUILD_SYSTEM, WORK_LOG and REFERENCE_SOURCES. DOCUMENT_MAP ownership/routing did not change.
 
-## Verification and CI history
+## Verification
 
-- Host OpenSSL 3.5.5 parsed the new fixtures. `openssl verify` reported `certificate has expired` for the expired fixture and `certificate is not yet valid` for the 2099 fixture.
-- The new API `X509_check_certificate_times()` was introduced in OpenSSL 4.0. Host OpenSSL 3.5.5 cannot compile or execute this source path; the selected UCRT64 package baseline is OpenSSL 4.1.1.
+- Host OpenSSL 3.5.5 parsed the fixtures. `openssl verify` reported `certificate has expired` for the expired fixture and `certificate is not yet valid` for the 2099 fixture. This verifies fixture classifications, not the new OpenSSL 4 API call.
+- `X509_check_certificate_times()` was introduced in OpenSSL 4.0. Host OpenSSL 3.5.5 cannot compile or execute this source path; the selected UCRT64 package baseline is OpenSSL 4.1.1.
 - Pinned Nginx 1.30.4 `ngx_ssl_certificate()` / `ngx_http_ssl_merge_srv_conf()` and Tomcat 11.0.25 `OpenSSLContext.init()` / `addCertificate()` were inspected. They separate local server credential loading from client-certificate trust/verification and revocation setup; this review informed the boundary, not a claim of implementation equivalence.
-- Runs #1309, #1310 and #1311 failed during Debug test-source compilation because the new `fprintf` diagnostic contained a raw newline, producing GCC's missing-terminating-quote error at `tests/tls/ck_tls_engine_test.c:177-178`. No TLS functional test, Release build or Clean ran in those jobs. The test literal is corrected in commit `1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310`.
-- Exact-commit Windows UCRT64 Actions run [#1312 / ID 52880096384](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52880096384), with `head_sha=1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310`, was **PENDING** when this report was written. No local MSYS2 UCRT64 build/test, sanitizer, fuzz or production runtime test was run.
+- Runs #1309–#1311 failed during Debug test-source compilation because the new `fprintf` diagnostic contained a raw newline, producing GCC's missing-terminating-quote error at `tests/tls/ck_tls_engine_test.c:177-178`. No TLS functional test, Release build or Clean ran in those jobs. The test literal was corrected in commit `1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310`.
+- Exact-commit Windows UCRT64 Actions run [#1312 / ID 52880096384](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52880096384) passed with matching `head_sha`: UCRT64/JDK environment verification, Debug Build and test, Release build, Clean and every post-job cleanup step succeeded. The log contains `CKARTA_TLS_CERTIFICATE_VALIDATION_OK` and `CKARTA_TLS_ENGINE_TEST_OK`; TLS 1.2/1.3 round-trip, minimum protocol rejection, backpressure, ALPN rejection, malformed/truncated input, close_notify and abrupt EOF markers passed. Debug/Release PE import-closure and mitigation audits passed.
+- Documentation commit `3d6f0908e31fb773b2cbc87ed3c4a9e38f2bdd3d` Windows UCRT64 Actions run [#1313 / ID 52880411736](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52880411736) was **IN_PROGRESS** when this report was written.
+- No local MSYS2 UCRT64 build/test, sanitizer, fuzz or production runtime test was run.
 
 ## Remaining blockers
 
@@ -30,5 +33,5 @@ This change checks only the configured server leaf's temporal validity. It does 
 
 ## Next step
 
-1. Read back run #1312 and require exact `head_sha`, UCRT64 environment verification, Debug TLS regression, Release build, Clean and post-job success.
-2. Continue peer trust/identity policy as a separate gated slice before enabling authenticated production request dispatch.
+1. Read back run #1313 for the documentation synchronization commit and require exact `head_sha`, environment verification, Debug test, Release build, Clean and post-job success.
+2. Continue with the IOCP-to-TLS transport adapter as the next bounded runtime slice, keeping authenticated identity/Servlet dispatch blocked until peer trust, revocation and identity-binding policy is implemented.

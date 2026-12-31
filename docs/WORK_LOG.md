@@ -971,3 +971,10 @@ Append-only record. Add one concise entry per completed work session; keep techn
 - Actions run #1309 exposed a source-generation error in the new test helper: a raw newline split the C diagnostic string and GCC reported a missing terminating quote at lines 177–178. The job stopped during Debug test compilation; no TLS test, Release build or Clean result was produced.
 - Corrected the diagnostic to use the escaped C newline sequence and documented the local leaf-time behavior in the public `ck_tls_server_init()` header comment. Clarified that remaining certificate expiry work concerns peer verification.
 - The corrected exact-commit UCRT64 workflow is the acceptance gate; the failed #1309 and runs against the same malformed test source remain failures/non-acceptance evidence.
+
+
+## 2026-12-31 — Exact-commit verification of local TLS leaf-time rejection
+
+- Corrected source/header commit `1dcd4f36c2fe81eefe1f60bb5fa53d8f0b85d310` passed Windows UCRT64 Actions run #1312 with exact matching `head_sha`. UCRT64/JDK verification, Debug Build and test, Release build, Clean and post-job cleanup all succeeded.
+- The Debug log contains `CKARTA_TLS_CERTIFICATE_VALIDATION_OK` and `CKARTA_TLS_ENGINE_TEST_OK`, as well as TLS 1.2/1.3 round-trip, minimum protocol, backpressure, ALPN, malformed/truncated input, close_notify and abrupt EOF markers. Debug/Release PE import-closure and mitigation audits passed.
+- The follow-up documentation synchronization is run #1313 on commit `3d6f0908e31fb773b2cbc87ed3c4a9e38f2bdd3d`, still in progress at this entry. No local MSYS2 UCRT64 build/test was run.

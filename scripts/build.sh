@@ -202,13 +202,14 @@ MSYS2_ARG_CONV_EXCL='*' "$JAVAC" --release 21 -cp "$SERVLET_API_WIN" \
 
 CONFIG_FILE="$MODE_DIR/ckarta.conf"
 CONFIG_FILE_WIN="$(cygpath -am "$CONFIG_FILE")"
-TLS_CERTIFICATE_WIN="$(cygpath -am "$ROOT/tests/tls/fixtures/server-cert.pem")"
+TLS_CERTIFICATE_WIN="$(cygpath -am "$ROOT/tests/tls/fixtures/ip-server-cert.pem")"
 TLS_PRIVATE_KEY_WIN="$(cygpath -am "$ROOT/tests/tls/fixtures/server-key.pem")"
 {
   printf 'class_path "%s;%s";\n' "$CLASS_DIR_WIN" "$SERVLET_API_WIN"
   printf 'tls_certificate_chain "%s";\n' "$TLS_CERTIFICATE_WIN"
   printf 'tls_private_key "%s";\n' "$TLS_PRIVATE_KEY_WIN"
   printf 'tls_server_dns_name "localhost";\n'
+  printf 'tls_server_ip_address "127.0.0.1";\n'
   printf 'tls_client_auth "none";\n'
 } > "$CONFIG_FILE"
 
@@ -370,6 +371,9 @@ if [[ "$MODE" == "debug" ]]; then
   grep -Fq 'tls_server_dns_name "localhost";' "$TLS_CRL_OUTPUT" ||
     fail "main -T did not report the configured TLS server DNS name"
   printf 'CKARTA_TLS_SERVER_DNS_NAME_CONFIG_OK\n'
+  grep -Fq 'tls_server_ip_address "127.0.0.1";' "$TLS_CRL_OUTPUT" ||
+    fail "main -T did not report the configured TLS server IP address"
+  printf 'CKARTA_TLS_SERVER_IP_ADDRESS_CONFIG_OK\n'
   grep -Fq 'tls_client_verify_depth "1";' "$TLS_CRL_OUTPUT" ||
     fail "main -T did not report the configured client verification depth"
   grep -Fq 'tls_private_key "[redacted]";' "$TLS_CRL_OUTPUT" ||

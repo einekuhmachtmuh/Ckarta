@@ -20,6 +20,12 @@ its validity period.
 existing test-only server key and verifies that configuring
 `tls_server_dns_name` never falls back to the subject CN.
 
+`ip-server-cert.pem` has DNS SAN `localhost` and IP SAN values `127.0.0.1`
+and `::1`. It uses the existing test-only server key and verifies exact
+IPv4/IPv6 IP-ID matching and simultaneous DNS-ID/IP-ID preflight. The
+certificate and key are test-only and MUST NOT be deployed or reused as
+production identities.
+
 `wildcard-server-cert.pem` has SAN `DNS:*.example.com` and tests a complete
 leftmost wildcard matching exactly one DNS label.
 `partial-wildcard-server-cert.pem` has SAN `DNS:www*.example.com` and tests

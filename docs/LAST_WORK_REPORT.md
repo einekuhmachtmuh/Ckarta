@@ -2,39 +2,29 @@
 
 ## Slice
 
-Optional local TLS server DNS-ID preflight on `UCRT64-dev`.
+Optional local TLS server IP-ID preflight on `UCRT64-dev`.
 
-The startup directive `tls_server_dns_name` is optional. When configured, the local leaf certificate must match the supplied ASCII DNS name in its `subjectAltName:dNSName`. The check deliberately does not fall back to the subject CN. The configured value cannot be a wildcard or IP literal; certificate wildcards are evaluated by OpenSSL using complete-leftmost-label, one-label matching.
+The optional `tls_server_ip_address` directive configures one IPv4 or IPv6 reference address for the local server leaf. OpenSSL `X509_VERIFY_PARAM_set1_ip_asc()` checks the configured address against `subjectAltName:iPAddress`; the comparison is against the address value, not a DNS SAN, subject CN, DNS lookup or reverse-DNS result. When `tls_server_dns_name` and `tls_server_ip_address` are both configured, both must match the same leaf. The config snapshot owns the IP string and reports it in `-T` output; private-key path redaction remains unchanged.
 
-The implementation is a preflight of the one configured local leaf only. It does not establish issuer-chain trust, perform client-side reference-identity verification, select a certificate from SNI, validate an IP-ID, bind the result to HTTP Host/effective authority, or integrate TLS into the production listener.
+This is only a preflight of the configured local leaf in the temporary `X509_STORE_CTX`. The temporary store contains only that leaf and uses `X509_V_FLAG_PARTIAL_CHAIN`; this does not establish issuer-chain trust, perform peer reference-identity verification, implement SNI/no-SNI certificate selection, or bind the certificate to HTTP authority. Production listener startup and complete identity coverage remain separate gates.
 
-## Implementation commits
+## Implementation
 
-- `6540a1783ee9c343993edc9da37a6809d04792f7` — add the directive, snapshot ownership, TLS wiring, tests and initial documentation.
-- `f8cf8c374c5b36257d5562bcb9a5ba2f15bf2f20` — correct the test success marker's newline.
-- `84da8d23cc6e3446fd858256f867d11c2f212e21` — replace deprecated `X509_check_host()` with the OpenSSL verification-parameter API required by the 4.1.1 warnings-as-errors toolchain.
+- Added `server_ip_address` to the TLS server options and `tls_server_ip_address` to the transactional startup configuration.
+- Extended config clone, validation, dump, destroy, main directive dispatch and TLS options wiring.
+- Added an IP SAN fixture for `127.0.0.1` and `::1`, using only the existing test-only server key; no new private-key fixture.
+- Added IPv4/IPv6, mismatch, invalid literal, dual DNS/IP identity, duplicate config and failed-load rollback regressions. `scripts/build.sh` now checks IP-ID reporting in `main -T`.
+- Updated SECURITY_BASELINE, STARTUP_CONFIGURATION_RESEARCH, ARCHITECTURE, DESIGN_DECISIONS, REFERENCE_SOURCES, BUILD_SYSTEM, WORK_STATE and WORK_LOG. DOCUMENT_MAP remains unchanged because ownership and document routing did not move.
+
+## Reference review
+
+RFC 9525 §§6.2, 6.4 and 7.4; OpenSSL 4.1 `X509_VERIFY_PARAM_set1_ip_asc(3)`; pinned Nginx 1.30.4 and Tomcat 11.0.25 source references already listed in `docs/REFERENCE_SOURCES.md`. The upstream review preserves the separation between certificate identity matching, SNI host selection and HTTP authority processing; no upstream code was copied. No Java/JNI/JVM behavior changed.
 
 ## Verification
 
-Exact-head UCRT64 CI passed.
-
-Implementation commit `84da8d23cc6e3446fd858256f867d11c2f212e21` passed Windows x64 MSYS2 UCRT64 / OpenSSL 4.1.1 / OpenJDK 21 workflow [#1375](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52976340603). Environment verification, Debug build/test, Release build and cleanup all passed. The workflow log contains one each of:
-
-- `CKARTA_TLS_SERVER_DNS_NAME_PREFLIGHT_OK`
-- `CKARTA_TLS_SERVER_DNS_NAME_CONFIG_OK`
-- `CKARTA_TLS_ENGINE_TEST_OK`
-- the existing client verification-depth, chain-depth and CRL markers
-
-Debug and Release each emitted `CKARTA_BUILD_OK`.
-
-A separate local OpenSSL 3.5.5 API probe compiled with deprecation warnings treated as errors and exercised SAN match/mismatch, CN-only rejection, full wildcard one-label match, multi-label wildcard rejection and partial wildcard rejection. This was not a local build of the Windows product.
-
-## Files changed
-
-Source/config/tests: `c/tls/ck_tls_policy.h`, `c/config/ck_config.[ch]`, `c/tls/ck_tls_engine.[ch]`, `c/core/main.c`, `tests/config_load_test.c`, `tests/tls/ck_tls_engine_test.c`, `scripts/build.sh`, `conf/ckarta.conf`, configuration regression fixtures and three public-certificate fixtures. The three new certificates reuse the existing test-only server key; no private-key fixture was added.
-
-Canonical documentation: `SECURITY_BASELINE.md`, `STARTUP_CONFIGURATION_RESEARCH.md`, `DESIGN_DECISIONS.md`, `ARCHITECTURE.md`, `BUILD_SYSTEM.md`, `REFERENCE_SOURCES.md`, `CORE_CONFIGURATION_CANDIDATES.md`, `WORK_STATE.md`, and `WORK_LOG.md`. `DOCUMENT_MAP.md` remains unchanged because ownership was not reassigned.
+- Test fixture inspection: OpenSSL parsed `ip-server-cert.pem`; SAN values are DNS `localhost`, IPv4 `127.0.0.1`, IPv6 `::1`; its EKU is TLS Web Server Authentication and OpenSSL reports SSL server purpose `Yes`.
+- Product Debug/Release build and Windows UCRT64 regressions: PENDING exact-head Actions result. No local MSYS2 UCRT64 product build or execution is claimed.
 
 ## Remaining boundaries
 
-Production listener startup, SNI certificate/client-auth policy selection, effective HTTP authority binding, complete configured-host coverage, IP-ID validation, client reference-identity policy, issuer-chain trust for the local certificate, CRL reload/OCSP, certificate-to-principal mapping and authorization remain separate gates. No sanitizer, fuzz campaign, Servlet 6.1 TCK, local UCRT64 run or production network integration is claimed.
+Issuer-chain trust for the local certificate, peer reference-identity validation, no-SNI/default certificate presentation, multi-host SNI selection, HTTP authority binding, production listener/startup integration, OCSP/CRL refresh, certificate-to-principal mapping, authorization and complete server identity coverage remain separate gates.

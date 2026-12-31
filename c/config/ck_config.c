@@ -89,6 +89,16 @@ static int ck_config_clone(ck_config_t *destination,
 			goto failed;
 		}
 	}
+	if (source->tls_server_ip_address != NULL)
+	{
+		destination->tls_server_ip_address = ck_config_copy_string(
+				source->tls_server_ip_address,
+				strlen(source->tls_server_ip_address));
+		if (destination->tls_server_ip_address == NULL)
+		{
+			goto failed;
+		}
+	}
 	if (source->tls_client_ca_path != NULL)
 	{
 		destination->tls_client_ca_path = ck_config_copy_string(
@@ -111,6 +121,8 @@ static int ck_config_clone(ck_config_t *destination,
 	}
 	destination->tls_server_dns_name_configured =
 			source->tls_server_dns_name_configured;
+	destination->tls_server_ip_address_configured =
+			source->tls_server_ip_address_configured;
 	destination->tls_client_ca_configured = source->tls_client_ca_configured;
 	destination->tls_client_crl_configured = source->tls_client_crl_configured;
 	destination->tls_client_auth_required = source->tls_client_auth_required;
@@ -272,6 +284,46 @@ int ck_config_set_tls_server_dns_name(ck_config_t *config,
 	return 0;
 }
 
+int ck_config_set_tls_server_ip_address(ck_config_t *config,
+		const char *value, char *error, size_t error_size)
+{
+	char *address;
+	size_t length;
+
+	if (config == NULL || value == NULL || value[0] == '\0' ||
+			(length = strlen(value)) > 45)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_server_ip_address must be a non-empty IPv4 or IPv6 literal of at most 45 characters");
+		}
+		return -1;
+	}
+	if (config->tls_server_ip_address_configured)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"duplicate tls_server_ip_address directive");
+		}
+		return -1;
+	}
+	address = ck_config_copy_string(value, length);
+	if (address == NULL)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size, "out of memory");
+		}
+		return -1;
+	}
+	free(config->tls_server_ip_address);
+	config->tls_server_ip_address = address;
+	config->tls_server_ip_address_configured = 1;
+	return 0;
+}
+
 int ck_config_set_tls_client_ca(ck_config_t *config,
 		const char *value, char *error, size_t error_size)
 {
@@ -406,6 +458,23 @@ static int ck_config_validate_tls_paths(const ck_config_t *config,
 		{
 			(void)snprintf(error, error_size,
 					"inconsistent or invalid tls_server_dns_name configuration");
+		}
+		return -1;
+	}
+
+	if ((config->tls_server_ip_address_configured != 0 &&
+			config->tls_server_ip_address_configured != 1) ||
+			(!config->tls_server_ip_address_configured &&
+			config->tls_server_ip_address != NULL) ||
+			(config->tls_server_ip_address_configured &&
+			(config->tls_server_ip_address == NULL ||
+			config->tls_server_ip_address[0] == '\0' ||
+			strlen(config->tls_server_ip_address) > 45)))
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"inconsistent or invalid tls_server_ip_address configuration");
 		}
 		return -1;
 	}
@@ -617,6 +686,8 @@ int ck_config_init(ck_config_t *config)
 	config->tls_client_verify_depth_configured = 0;
 	config->tls_server_dns_name = NULL;
 	config->tls_server_dns_name_configured = 0;
+	config->tls_server_ip_address = NULL;
+	config->tls_server_ip_address_configured = 0;
 	config->class_path = ck_config_copy_string(
 			CK_CONFIG_DEFAULT_CLASS_PATH,
 			sizeof(CK_CONFIG_DEFAULT_CLASS_PATH) - 1);
@@ -865,6 +936,11 @@ int ck_config_dump(const ck_config_t *config)
 		printf("tls_server_dns_name \"%s\";\n",
 				config->tls_server_dns_name);
 	}
+	if (config->tls_server_ip_address != NULL)
+	{
+		printf("tls_server_ip_address \"%s\";\n",
+				config->tls_server_ip_address);
+	}
 	printf("tls_client_auth \"%s\";\n",
 			config->tls_client_auth_required ? "required" : "none");
 	if (config->tls_client_ca_path != NULL)
@@ -894,6 +970,7 @@ void ck_config_destroy(ck_config_t *config)
 	free(config->tls_certificate_chain_path);
 	free(config->tls_private_key_path);
 	free(config->tls_server_dns_name);
+	free(config->tls_server_ip_address);
 	free(config->tls_client_ca_path);
 	free(config->tls_client_crl_path);
 	config->class_path = NULL;
@@ -904,6 +981,8 @@ void ck_config_destroy(ck_config_t *config)
 	config->tls_private_key_configured = 0;
 	config->tls_server_dns_name = NULL;
 	config->tls_server_dns_name_configured = 0;
+	config->tls_server_ip_address = NULL;
+	config->tls_server_ip_address_configured = 0;
 	config->tls_client_ca_path = NULL;
 	config->tls_client_ca_configured = 0;
 	config->tls_client_crl_path = NULL;

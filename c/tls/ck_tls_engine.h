@@ -43,6 +43,7 @@ typedef struct ck_tls_server_options
 	const char *certificate_chain_path;
 	const char *private_key_path;
 	const char *server_dns_name;
+	const char *server_ip_address;
 	const char *client_ca_path;
 	const char *client_crl_path;
 	size_t bio_buffer_size;
@@ -93,9 +94,12 @@ typedef struct ck_tls_session_info
  * initialization rejects malformed, not-yet-valid or expired validity dates.
  * The optional server_dns_name requires a matching subjectAltName dNSName on
  * the local leaf; the subject CN is never used. It accepts one ASCII DNS name
- * in A-label form, not an IP address or wildcard. This preflight is not SNI
+ * in A-label form, not an IP address or wildcard. The optional server_ip_address
+ * requires an exact subjectAltName iPAddress match and accepts one IPv4 or IPv6
+ * literal without a zone identifier. When both are configured, both identities
+ * must match the same local leaf. These startup preflights are not SNI
  * certificate selection, client authentication or HTTP authority binding.
- * Without it, no server DNS identity check is performed.
+ * Without them, no corresponding server identity check is performed.
  *
  * The local leaf-time check does not verify the certificate chain or revocation
  * status.

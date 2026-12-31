@@ -10,6 +10,7 @@
 #include <string.h>
 
 #define TEST_CERTIFICATE "tests/tls/fixtures/server-cert.pem"
+#define TEST_IP_SERVER_CERTIFICATE "tests/tls/fixtures/ip-server-cert.pem"
 #define TEST_PRIVATE_KEY "tests/tls/fixtures/server-key.pem"
 #define TEST_MISMATCHED_KEY "tests/tls/fixtures/mismatch-key.pem"
 #define TEST_ENCRYPTED_KEY "tests/tls/fixtures/encrypted-key.pem"
@@ -311,8 +312,9 @@ static void test_context_and_certificate_validation(void)
 	printf("CKARTA_TLS_CERTIFICATE_VALIDATION_OK\n");
 }
 
-static int test_server_init_with_dns_name(ck_tls_server_t *server,
-		const char *certificate_path, const char *server_dns_name)
+static int test_server_init_with_identity(ck_tls_server_t *server,
+		const char *certificate_path, const char *server_dns_name,
+		const char *server_ip_address)
 {
 	ck_tls_server_options_t options;
 
@@ -321,8 +323,23 @@ static int test_server_init_with_dns_name(ck_tls_server_t *server,
 	options.certificate_chain_path = certificate_path;
 	options.private_key_path = TEST_PRIVATE_KEY;
 	options.server_dns_name = server_dns_name;
+	options.server_ip_address = server_ip_address;
 	options.bio_buffer_size = CK_TLS_DEFAULT_BIO_BUFFER_SIZE;
 	return ck_tls_server_init_with_options(server, &options);
+}
+
+static int test_server_init_with_dns_name(ck_tls_server_t *server,
+		const char *certificate_path, const char *server_dns_name)
+{
+	return test_server_init_with_identity(server, certificate_path,
+			server_dns_name, NULL);
+}
+
+static int test_server_init_with_ip_address(ck_tls_server_t *server,
+		const char *certificate_path, const char *server_ip_address)
+{
+	return test_server_init_with_identity(server, certificate_path,
+			NULL, server_ip_address);
 }
 
 static void test_server_init_with_client_auth(ck_tls_server_t *server,
@@ -519,6 +536,66 @@ static void test_server_dns_name_preflight(void)
 	assert(strstr(diagnostic, "ASCII DNS name") != NULL);
 
 	printf("CKARTA_TLS_SERVER_DNS_NAME_PREFLIGHT_OK\n");
+}
+
+static void test_server_ip_address_preflight(void)
+{
+	ck_tls_server_t server;
+	int init_result;
+	const char *diagnostic;
+
+	init_result = test_server_init_with_ip_address(&server,
+			TEST_IP_SERVER_CERTIFICATE, "127.0.0.1");
+	assert(init_result == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	init_result = test_server_init_with_ip_address(&server,
+			TEST_IP_SERVER_CERTIFICATE, "::1");
+	assert(init_result == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	init_result = test_server_init_with_ip_address(&server,
+			TEST_IP_SERVER_CERTIFICATE, "0:0:0:0:0:0:0:1");
+	assert(init_result == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	init_result = test_server_init_with_ip_address(&server,
+			TEST_IP_SERVER_CERTIFICATE, "127.0.0.2");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "subjectAltName iPAddress") != NULL);
+	assert(strstr(diagnostic, "tls_server_ip_address") != NULL);
+
+	init_result = test_server_init_with_ip_address(&server,
+			TEST_IP_SERVER_CERTIFICATE, "localhost");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "valid IPv4 or IPv6 literal") != NULL);
+
+	init_result = test_server_init_with_identity(&server,
+			TEST_IP_SERVER_CERTIFICATE, "localhost", "127.0.0.1");
+	assert(init_result == CK_TLS_OK);
+	assert(ck_tls_server_destroy(&server) == CK_TLS_OK);
+
+	init_result = test_server_init_with_identity(&server,
+			TEST_IP_SERVER_CERTIFICATE, "localhost", "127.0.0.2");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "tls_server_ip_address") != NULL);
+
+	init_result = test_server_init_with_identity(&server,
+			TEST_IP_SERVER_CERTIFICATE, "wrong.example", "127.0.0.1");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "tls_server_dns_name") != NULL);
+
+	init_result = test_server_init_with_ip_address(&server,
+			TEST_IP_SERVER_CERTIFICATE, "fe80::1%eth0");
+	diagnostic = ck_tls_server_error(&server);
+	assert(init_result == CK_TLS_ERROR);
+	assert(strstr(diagnostic, "valid IPv4 or IPv6 literal") != NULL);
+
+	printf("CKARTA_TLS_SERVER_IP_ADDRESS_PREFLIGHT_OK\n");
 }
 
 static void test_tls_client_certificate_policy(void)
@@ -1012,6 +1089,7 @@ int main(void)
 	test_reject_client_only_certificate_as_server();
 	test_context_and_certificate_validation();
 	test_server_dns_name_preflight();
+	test_server_ip_address_preflight();
 	test_tls_client_certificate_policy();
 	test_tls_client_certificate_verify_depth();
 	test_tls_client_certificate_chain_depth();

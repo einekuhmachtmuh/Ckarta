@@ -133,6 +133,22 @@ static int apply_tls_server_dns_name(void *data, size_t argc,
 	return ck_config_set_tls_server_dns_name(data, argv[0], error, error_size);
 }
 
+static int apply_tls_server_ip_address(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	(void)line;
+	if (argc != 1)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_server_ip_address requires one value");
+		}
+		return -1;
+	}
+	return ck_config_set_tls_server_ip_address(data, argv[0], error, error_size);
+}
+
 static const ck_config_directive_t directives[] = {
 	{ "class_path", apply_class_path },
 	{ "tls_certificate_chain", apply_tls_certificate_chain },
@@ -141,7 +157,8 @@ static const ck_config_directive_t directives[] = {
 	{ "tls_client_crl", apply_tls_client_crl },
 	{ "tls_client_auth", apply_tls_client_auth },
 	{ "tls_client_verify_depth", apply_tls_client_verify_depth },
-	{ "tls_server_dns_name", apply_tls_server_dns_name }
+	{ "tls_server_dns_name", apply_tls_server_dns_name },
+	{ "tls_server_ip_address", apply_tls_server_ip_address }
 };
 
 static void assert_config(const ck_config_t *config, const char *class_path,
@@ -197,6 +214,17 @@ static void assert_server_dns_name(const ck_config_t *config, const char *expect
 	}
 }
 
+static void assert_server_ip_address(const ck_config_t *config,
+		const char *expected)
+{
+	assert(config->tls_server_ip_address_configured == (expected != NULL));
+	assert((config->tls_server_ip_address != NULL) == (expected != NULL));
+	if (expected != NULL)
+	{
+		assert(strcmp(config->tls_server_ip_address, expected) == 0);
+	}
+}
+
 static void expect_load_failure(ck_config_t *config, const char *path,
 		char *error, size_t error_size)
 {
@@ -218,13 +246,30 @@ int main(void)
 	assert(ck_config_init(&config) == 0);
 	assert_config(&config, "build/classes", 0, NULL, NULL, NULL, NULL, 0, 0, 0, 0);
 	assert_server_dns_name(&config, NULL);
+	assert_server_ip_address(&config, NULL);
 
 	memset(&incomplete_config, 0, sizeof(incomplete_config));
 	assert(ck_config_init(&incomplete_config) == 0);
+	{
+		ck_config_t duplicate_config;
+		memset(&duplicate_config, 0, sizeof(duplicate_config));
+		assert(ck_config_init(&duplicate_config) == 0);
+		assert(ck_config_set_tls_server_ip_address(&duplicate_config,
+				"127.0.0.1", error, sizeof(error)) == 0);
+		assert(ck_config_set_tls_server_ip_address(&duplicate_config,
+				"::1", error, sizeof(error)) != 0);
+		assert_server_ip_address(&duplicate_config, "127.0.0.1");
+		ck_config_destroy(&duplicate_config);
+	}
 	assert(ck_config_set_tls_server_dns_name(&incomplete_config,
 			"*.example.com", error, sizeof(error)) != 0);
 	assert(ck_config_set_tls_server_dns_name(&incomplete_config,
 			"127.0.0.1", error, sizeof(error)) != 0);
+	assert(ck_config_set_tls_server_ip_address(&incomplete_config,
+			"", error, sizeof(error)) != 0);
+	assert(ck_config_set_tls_server_ip_address(&incomplete_config,
+			"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwx123", error,
+			sizeof(error)) != 0);
 	assert_server_dns_name(&incomplete_config, NULL);
 	expect_load_failure(&incomplete_config, "tests/config/missing-tls.conf",
 			error, sizeof(error));
@@ -286,6 +331,11 @@ int main(void)
 	assert_server_dns_name(&config, NULL);
 
 	/* A fully valid file commits its new value and configured flag. */
+	expect_load_failure(&incomplete_config,
+			"tests/config/tls-server-ip-address-duplicate.conf",
+			error, sizeof(error));
+	assert_server_ip_address(&incomplete_config, NULL);
+
 	assert(ck_config_load_file(&config, "tests/config/valid.conf", directives,
 			sizeof(directives) / sizeof(directives[0]),
 			error, sizeof(error)) == 0);
@@ -295,6 +345,7 @@ int main(void)
 			"tests/tls/fixtures/client-crl-ca.pem",
 			"tests/tls/fixtures/client-crl.pem", 1, 1, 1, 1);
 	assert_server_dns_name(&config, "localhost");
+	assert_server_ip_address(&config, "127.0.0.1");
 
 	/* A failed subsequent load cannot damage an already committed snapshot. */
 	expect_load_failure(&config, "tests/config/late-invalid.conf",
@@ -305,6 +356,7 @@ int main(void)
 			"tests/tls/fixtures/client-crl-ca.pem",
 			"tests/tls/fixtures/client-crl.pem", 1, 1, 1, 1);
 	assert_server_dns_name(&config, "localhost");
+	assert_server_ip_address(&config, "127.0.0.1");
 
 	ck_config_destroy(&config);
 	printf("CKARTA_CONFIG_LOAD_TRANSACTION_OK\n");

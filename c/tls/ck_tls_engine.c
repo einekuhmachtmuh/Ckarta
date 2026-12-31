@@ -190,8 +190,9 @@ static int ck_tls_validate_server_certificate_purpose(
 	return 0;
 }
 
-static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
-		SSL_CTX *context, const char *server_dns_name)
+static int ck_tls_validate_server_certificate_identity(ck_tls_server_t *server,
+		SSL_CTX *context, const char *server_dns_name,
+		const char *server_ip_address)
 {
 	X509 *certificate;
 	X509_STORE *store = NULL;
@@ -200,7 +201,7 @@ static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
 	int verify_result;
 	int verify_error;
 
-	if (server_dns_name == NULL)
+	if (server_dns_name == NULL && server_ip_address == NULL)
 	{
 		return 1;
 	}
@@ -215,9 +216,9 @@ static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
 	/*
 	 * OpenSSL 4.1 deprecates X509_check_host(). Use the supported verification
 	 * parameter API. The temporary store trusts only this leaf and PARTIAL_CHAIN
-	 * makes it the verification endpoint; this deliberately checks the DNS-ID
-	 * without asserting trust in its issuer chain. No setting is applied to the
-	 * server SSL_CTX or its eventual peer-verification policy.
+	 * makes it the verification endpoint; configured DNS-ID/IP-ID checks therefore
+	 * apply only to this leaf and do not assert trust in its issuer chain. No setting
+	 * is applied to the server SSL_CTX or its eventual peer-verification policy.
 	 */
 	ERR_clear_error();
 	store = X509_STORE_new();
@@ -244,12 +245,25 @@ static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
 				"X509_STORE_CTX_get0_param returned no verification parameters");
 		goto failed;
 	}
-	X509_VERIFY_PARAM_set_hostflags(verify_parameters,
-			X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
-			X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
-	if (X509_VERIFY_PARAM_set1_host(verify_parameters, server_dns_name, 0) != 1)
+	if (server_dns_name != NULL)
 	{
-		ck_tls_format_context_error(server, "X509_VERIFY_PARAM_set1_host");
+		X509_VERIFY_PARAM_set_hostflags(verify_parameters,
+				X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
+				X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+		if (X509_VERIFY_PARAM_set1_host(verify_parameters,
+				server_dns_name, 0) != 1)
+		{
+			ck_tls_format_context_error(server,
+					"X509_VERIFY_PARAM_set1_host");
+			goto failed;
+		}
+	}
+	if (server_ip_address != NULL &&
+			X509_VERIFY_PARAM_set1_ip_asc(verify_parameters,
+				server_ip_address) != 1)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"tls_server_ip_address must be a valid IPv4 or IPv6 literal");
 		goto failed;
 	}
 	if (X509_VERIFY_PARAM_set_flags(verify_parameters,
@@ -273,6 +287,12 @@ static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
 				"server certificate has no matching subjectAltName dNSName "
 				"for tls_server_dns_name '%s'", server_dns_name);
 	}
+	else if (verify_error == X509_V_ERR_IP_ADDRESS_MISMATCH)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"server certificate has no matching subjectAltName iPAddress "
+				"for tls_server_ip_address '%s'", server_ip_address);
+	}
 	else if (verify_result < 0)
 	{
 		ck_tls_format_context_error(server, "X509_verify_cert");
@@ -280,7 +300,7 @@ static int ck_tls_validate_server_certificate_dns_name(ck_tls_server_t *server,
 	else
 	{
 		(void)snprintf(server->error, sizeof(server->error),
-				"X509_verify_cert failed during tls_server_dns_name "
+				"X509_verify_cert failed during server certificate identity "
 				"preflight (verification error %d: %s)",
 				verify_error, X509_verify_cert_error_string(verify_error));
 	}
@@ -346,6 +366,7 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	const char *client_ca_path;
 	const char *client_crl_path;
 	const char *server_dns_name;
+	const char *server_ip_address;
 	size_t bio_buffer_size;
 	int require_client_certificate;
 	int client_verify_depth;
@@ -362,6 +383,7 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	client_ca_path = options->client_ca_path;
 	client_crl_path = options->client_crl_path;
 	server_dns_name = options->server_dns_name;
+	server_ip_address = options->server_ip_address;
 	bio_buffer_size = options->bio_buffer_size;
 	require_client_certificate = options->require_client_certificate;
 	client_verify_depth = options->client_verify_depth;
@@ -372,6 +394,13 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	{
 		(void)snprintf(server->error, sizeof(server->error),
 				"tls_server_dns_name must be an ASCII DNS name in A-label form");
+		return CK_TLS_INVALID;
+	}
+	if (server_ip_address != NULL &&
+			(server_ip_address[0] == '\0' || strlen(server_ip_address) > 45))
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"tls_server_ip_address must be a non-empty IPv4 or IPv6 literal of at most 45 characters");
 		return CK_TLS_INVALID;
 	}
 	if (certificate_chain_path == NULL || private_key_path == NULL ||
@@ -527,8 +556,8 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	{
 		goto failed;
 	}
-	if (!ck_tls_validate_server_certificate_dns_name(server, context,
-			server_dns_name))
+	if (!ck_tls_validate_server_certificate_identity(server, context,
+			server_dns_name, server_ip_address))
 	{
 		goto failed;
 	}

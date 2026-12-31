@@ -159,9 +159,11 @@ tls_certificate_chain "conf/tls/server-chain.pem";
 tls_private_key "conf/tls/server-key.pem";
 # Optional: check one DNS-ID in the local leaf's subjectAltName dNSName.
 tls_server_dns_name "www.example.com";
+# Optional: check one IP-ID in the local leaf's subjectAltName iPAddress.
+tls_server_ip_address "192.0.2.10";
 ```
 
-`tls_certificate_chain` 與 `tls_private_key` 必須同時存在；設定載入最後的 cross-field validation 會拒絕缺少任一者的檔案。main() 在 JVM bootstrap 前呼叫 `ck_tls_server_init_with_options()`，實際載入 PEM、檢查 certificate/private-key pair、local leaf validity 與 server purpose；若配置 `tls_server_dns_name`，也要求 local leaf 的 `subjectAltName:dNSName` 符合單一 ASCII DNS-ID，且禁止 CN fallback。`-t`／`-T` 執行相同的 SSL_CTX/resource preflight；這不會啟動 listener、進行 TLS handshake、選擇 SNI certificate 或綁定 HTTP authority。`-T` 的設定 dump 會 redacted private-key path。
+`tls_certificate_chain` 與 `tls_private_key` 必須同時存在；設定載入最後的 cross-field validation 會拒絕缺少任一者的檔案。main() 在 JVM bootstrap 前呼叫 `ck_tls_server_init_with_options()`，實際載入 PEM、檢查 certificate/private-key pair、local leaf validity 與 server purpose；若配置 `tls_server_dns_name`，也要求 local leaf 的 `subjectAltName:dNSName` 符合單一 ASCII DNS-ID，且禁止 CN fallback；若配置 `tls_server_ip_address`，則要求同一 local leaf 的 `subjectAltName:iPAddress` 含有完全相同的 IPv4/IPv6 位址。IP 值不能是 DNS 名稱，亦不會觸發 DNS/reverse-DNS lookup；兩個 identity directive 若同時設定則都必須符合。`-t`／`-T` 執行相同的 SSL_CTX/resource preflight；這不會啟動 listener、進行 TLS handshake、選擇 SNI certificate 或綁定 HTTP authority。`-T` 的設定 dump 會 redacted private-key path。此檢查仍只是 local-leaf preflight，不代表 issuer-chain trust、production peer identity 或 SNI/no-SNI certificate selection 已完成。
 
 class_path 是 C-side bootstrap 設定，因為 JVM 建立前 C 必須已知道 Java class path。
 
@@ -178,7 +180,7 @@ class_path 是 C-side bootstrap 設定，因為 JVM 建立前 C 必須已知道 
 
 ## 7. 為何採設定快照
 
-目前 ck_config_load_file() 以目前 ck_config_t 的 owning fields 建立 staging copy；clone/destroy 明確涵蓋六個 owning strings：`class_path`、`tls_certificate_chain_path`、`tls_private_key_path`、`tls_server_dns_name`、`tls_client_ca_path` 與 `tls_client_crl_path`，以及各自的 configured flags。所有 directive handler 都只作用於 staging copy。DNS name setter 只接受一個 ASCII DNS name（部署者提供已轉換的 A-label），拒絕 wildcard、空 label、非法 label 長度與 dotted-quad IPv4 literal；TLS preparation 再按 SAN dNSName 比對 local leaf，禁止 CN fallback。只有在完整讀取、語法解析、所有 directive handler 成功、TLS chain/key pair cross-field validation 通過，且檔案關閉未回報錯誤後，才將 staging configuration 提交並釋放舊值。任何開檔、讀取、語法、未知 directive、handler 或關閉錯誤都丟棄 staging copy，保留呼叫者原本的設定值及 configured flags。
+目前 ck_config_load_file() 以目前 ck_config_t 的 owning fields 建立 staging copy；clone/destroy 明確涵蓋七個 owning strings：`class_path`、`tls_certificate_chain_path`、`tls_private_key_path`、`tls_server_dns_name`、`tls_server_ip_address`、`tls_client_ca_path` 與 `tls_client_crl_path`，以及各自的 configured flags。所有 directive handler 都只作用於 staging copy。DNS name setter 只接受一個 ASCII DNS name（部署者提供已轉換的 A-label），拒絕 wildcard、空 label、非法 label 長度與 dotted-quad IPv4 literal；TLS preparation 再按 SAN dNSName 比對 local leaf，禁止 CN fallback。IP address setter 只保留單一非空 IPv4/IPv6 文字值，最終語法驗證由 OpenSSL 4.1 `X509_VERIFY_PARAM_set1_ip_asc()` 執行；驗證只比對 SAN iPAddress，不會將 IP 當 DNS name 或執行名稱解析。只有在完整讀取、語法解析、所有 directive handler 成功、TLS chain/key pair cross-field validation 通過，且檔案關閉未回報錯誤後，才將 staging configuration 提交並釋放舊值。任何開檔、讀取、語法、未知 directive、handler 或關閉錯誤都丟棄 staging copy，保留呼叫者原本的設定值及 configured flags。
 
 這是 startup-time、single-threaded configuration transaction，不是 thread-safe atomic publication，也不代表已實作 hot reload。Directive handlers 必須只修改傳入的 staging configuration，不得在驗證完成前建立 listener、JVM、worker 或執行其他外部 side effect。未來擴充 ck_config_t 的 owning fields 時，必須同步擴充 clone/destroy 邏輯；新增 module-owned state 前則須另定義其 staging/commit ownership，不得假設淺複製即可回復。
 

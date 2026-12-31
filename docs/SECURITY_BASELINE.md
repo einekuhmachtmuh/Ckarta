@@ -79,6 +79,31 @@ Nginx 歷年公開 security advisories 可作為漏洞類型與 regression-test 
 - 對允許 `(NULL, 0)` 的 incremental API，必須避免 NULL pointer arithmetic，且確認空 feed 不建立假的 body span 或改變 framing progress。
 - 失敗後不可繼續解析未知狀態。
 
+### Format-string safety
+
+Every format parameter passed to a printf-style or logging API (including `printf`, `fprintf`, `snprintf`, `vsnprintf`, `syslog` when present, and Ckarta/third-party logging wrappers) MUST be a source-level string literal or a macro that expands to a string literal. Network data MUST NOT flow into a format parameter directly, indirectly, through concatenation, localization, wrapper forwarding, or another derived value. Untrusted text may only be supplied as a separately typed data argument to a fixed format string, with the relevant output-length and encoding checks.
+
+The `%n` conversion MUST NOT appear in any network-reachable format string. Any proposed exception requires an explicit security review and a documented proof that the format and destination are fixed, internal, and not influenced by any untrusted input. Length checks do not mitigate format-string interpretation: the weakness is the interpretation of attacker-controlled directives and can include unintended memory writes. This is a separate security class from the length and integer-overflow rules above.
+
+CWE-134, Use of Externally-Controlled Format String:
+https://cwe.mitre.org/data/definitions/134.html
+
+### Protocol semantic validation
+
+After structural decoding, every network message MUST be checked against the applicable protocol semantics before it changes connection/session state, reaches an application, or causes an external side effect. Validation MUST include cross-field constraints and relationships, role/direction, negotiated capabilities, state-dependent field meanings, and any protocol-defined ordering or combination rules. Individually well-formed fields do not make a message valid when their combination violates the protocol.
+
+A semantically invalid message MUST be rejected before dispatch or side effects, leave the protocol in a defined fail-closed state, and produce a bounded security diagnostic that records the failure category without reflecting untrusted data into a format parameter. This is an independent validation class: it cannot be reduced to message-length inconsistency, pointer bounds, or integer overflow. HTTP framing and syntax details remain owned by `docs/HTTP_FRAMING_POLICY.md`; this rule covers the higher-level semantic relationships and state-dependent validity.
+
+CWE-20, Improper Input Validation, is a broad taxonomy reference only. MITRE marks vulnerability mapping for CWE-20 as DISCOURAGED because the category is often overused and more specific root causes should be identified where possible. Do not use CWE-20 alone to classify a particular Ckarta finding:
+https://cwe.mitre.org/data/definitions/20.html
+
+### Composite protocol state-machine composition
+
+Any implementation that composes multiple protocol state machines or protocol modes (including TLS versions/extensions/authentication modes, SCTP associations/streams, HTTP/2 connection and stream state, and protocol upgrades) MUST define the composition logic explicitly. The implementation MUST validate the combined transition relation, not infer correctness from tests of each component state machine in isolation. In particular, it MUST test that individually legal transitions cannot be interleaved into a combined sequence that violates the composed protocol, role, stream, negotiation, or lifecycle rules.
+
+The TLS-specific research basis is Beurdouche et al., *A Messy State of the Union: Taming the Composite State Machines of TLS* (2015 IEEE Symposium on Security and Privacy). The paper studies TLS combinations of versions, extensions, authentication modes and key exchanges, and reports state-machine bugs caused by incorrect composition of individually understood protocol mechanisms. Extending this review requirement to SCTP, HTTP/2 and other compound protocols is Ckarta engineering policy; the cited paper is not being represented as an empirical study of those protocols. Full bibliographic information and the proceedings source are recorded in [REFERENCE_SOURCES.md](REFERENCE_SOURCES.md#composite-protocol-state-machines).
+
+
 ## 6. Native memory
 
 禁止：
@@ -107,7 +132,32 @@ TLS is a core component of the C data plane. The default product configuration M
 
 A standalone TLS server-session engine now exists at `c/tls/ck_tls_engine.[ch]`. It uses OpenSSL through the UCRT64 external shared DLLs and a bounded `BIO_new_bio_pair()` rather than a socket BIO. The engine requires TLS 1.2 or later, negotiates only HTTP/1.1 when ALPN is offered, rejects an offered ALPN list with no overlap, disables compression, renegotiation, session resumption/tickets and TLS early data, and does not request or verify client certificates. A client that omits ALPN is accepted with no negotiated ALPN value; the future HTTP layer must apply the documented default HTTP/1.1 policy.
 
-The current engine loads a PEM certificate-chain file and an unencrypted PEM private-key file and checks that the leaf certificate and private key match. It rejects encrypted private keys rather than prompting. This is not full PKI validation: certificate time validity, trust-chain construction, hostname/authority binding, revocation, renewal and production key-file ACL policy are not yet implemented by the engine. These remain configuration/deployment gates; do not describe a successful PEM load and key-pair check as proof that a certificate is valid for a production hostname or trusted by clients.
+The current engine loads a PEM certificate-chain file and an unencrypted PEM private-key file and checks that the leaf certificate and private key match. It rejects encrypted private keys rather than prompting. This proves only that the configured local leaf certificate and private key are a matching pair; it does not authenticate a remote peer or establish public trust.
+
+### Required peer-certificate verification and identity binding
+
+**Status: PENDING.** The standalone engine currently sets `SSL_VERIFY_NONE` and does not implement client-certificate authentication, peer trust-chain validation, certificate time/revocation validation, or expected-peer hostname verification. **BLOCKED:** no production connection may claim an authenticated certificate identity, enter an authorization path that relies on such an identity, or publish secure-transport identity attributes until the applicable checks below are implemented and verified.
+
+Whenever a TLS client or server authenticates its peer using an X.509 certificate, the implementation MUST:
+
+1. Explicitly enable peer-certificate verification and configure the intended trust anchors/trust store. Do not rely on a library default; for OpenSSL the default verification mode is `SSL_VERIFY_NONE`.
+2. Invoke the appropriate certificate/path verification procedure and inspect its success result. For OpenSSL, require the verification result to equal `X509_V_OK` after the handshake, and check that the expected peer certificate is actually present when certificate authentication is required. `X509_V_OK` alone is insufficient when no certificate was presented.
+3. Verify certificate validity time and the complete chain to an explicitly trusted anchor. Apply the configured revocation policy (such as a properly provisioned CRL or OCSP check); when revocation checking is required but cannot be completed, fail closed rather than silently treating the certificate as valid.
+4. On a TLS client, configure the expected destination DNS name or IP address as a certificate reference identity before the handshake, check the name-verification API's return value, and require the certificate SAN to match that expected identity. SNI selection is not hostname verification. For OpenSSL 4.1, use `SSL_set1_dnsname()` or `SSL_set1_ipaddr()` as appropriate and check for a success return; `SSL_set1_host()` is deprecated as of OpenSSL 4.0.
+5. On a TLS server that enables mutual TLS, require a client certificate when the policy requires one, verify its chain/time/revocation status, and map its verified identity to an explicit application principal before authorization. Do not apply the TLS-client DNS/IP destination check as a substitute for client-certificate principal validation.
+6. Bind the verified TLS peer identity to the selected SNI/certificate policy and the effective HTTP Host/authority before HTTP/Servlet authorization. SNI is client-provided routing input; it does not by itself authenticate a host or client. The server's configured certificate must also be valid for the names it is configured to serve.
+
+Handshake completion MUST NOT by itself be treated as proof that a peer certificate was trusted or that the peer's intended hostname matched. If any required verification step fails, or the required peer credential is absent, reject the connection before request dispatch and do not publish an authenticated identity or secure-transport attributes.
+
+Relevant weakness classifications (use the most specific applicable root cause rather than assigning every case to the parent CWE):
+
+- CWE-295, Improper Certificate Validation: https://cwe.mitre.org/data/definitions/295.html
+- CWE-296, Improper Following of a Certificate's Chain of Trust: https://cwe.mitre.org/data/definitions/296.html
+- CWE-297, Improper Validation of Certificate with Host Mismatch: https://cwe.mitre.org/data/definitions/297.html
+- CWE-298, Improper Validation of Certificate Expiration: https://cwe.mitre.org/data/definitions/298.html
+- CWE-299, Improper Check for Certificate Revocation: https://cwe.mitre.org/data/definitions/299.html
+
+Certificate renewal and production key-file ACL policy remain separate configuration/deployment gates. Do not describe successful PEM loading or a key-pair match as evidence that a certificate is trusted, current, unrevoked, or valid for a production hostname.
 
 The engine has no SOCKET, listener, IOCP, `WSARecv`/`WSASend`, TLS transport adapter, certificate configuration directive or production `main()` integration. Its SNI value is client-supplied connection metadata only; it is not an authenticated or authorized virtual-host identity. The TLS session must be bound later to an explicit certificate-selection and HTTP authority policy before the request can reach Servlet security constraints.
 
@@ -177,6 +227,19 @@ master 與 worker 權限應可分離。
 ### Concurrent request isolation and object lifetime
 
 Treat cross-request and cross-stream state confusion as a security issue, not merely a data-corruption defect. Authentication/tenant/session data and request/response/parser state must remain bound to an explicit request or stream identity. Shared-resource checks and use must be serialized under the same normalized resource identity. Pooled request/response objects, callback contexts, operation records, and buffers must not be recycled until all concurrent processing and asynchronous references have retired, and must have one exactly-once retirement owner.
+
+Any check-then-act sequence over cross-thread shared connection state, TLS/session data, routing or runtime configuration, and configuration/connection/session counters MUST be one synchronized transition. Use a `CRITICAL_SECTION`, `SRWLOCK`, or an atomic read-modify-write/compare-and-swap operation whose atomic scope covers the complete decision and update. A separate atomic load/check followed later by an independent store is not sufficient. No unsynchronized check-then-act sequence may remain on a network request, connection completion, authentication, quota, admission, or shutdown path. This requirement extends the existing check/use invariant; the canonical detailed review is docs/THREAD_MODEL.md §71 (items 1 and 3). Do not duplicate its lock-order, ownership, and interleaving checklist here.
+
+CWE-362, Concurrent Execution using Shared Resource with Improper Synchronization:
+https://cwe.mitre.org/data/definitions/362.html
+
+CWE-367, Time-of-check Time-of-use (TOCTOU) Race Condition:
+https://cwe.mitre.org/data/definitions/367.html
+
+C/CRT signal-handler code MUST follow the stricter handler contract in docs/rules/PROJECT_CONTRACTS.md §7.3: the handler may only assign a notification value to a `volatile sig_atomic_t` object and return. It MUST NOT call `malloc`, `free`, `printf`, `fprintf`, `syslog`, other logging/stdio/heap routines, blocking synchronization, or APIs that perform system calls; it MUST NOT read or write other shared application state. The UCRT `signal` handler contract and a Win32 console-control callback are different platform interfaces; do not substitute a POSIX async-signal-safe list for the UCRT/Win32 contract.
+
+CWE-479, Signal Handler Use of a Non-reentrant Function:
+https://cwe.mitre.org/data/definitions/479.html
 
 The mandatory concurrency review checklist and version-scoped Apache httpd/Tomcat case studies are maintained in `docs/THREAD_MODEL.md` and `docs/REFERENCE_SOURCES.md`. The cited CVEs are regression-test prompts, not evidence that Ckarta is affected. Current IOCP connection and worker tests are standalone slices; production request/Servlet dispatch and cross-layer identity validation remain pending.
 

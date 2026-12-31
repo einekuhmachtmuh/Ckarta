@@ -1,40 +1,37 @@
-# Ckarta implementation report — standalone OpenSSL TLS session engine — 2026-12-31
+# Ckarta rule-integration report — C network security requirements — 2026-12-31
 
-## Branch and starting state
+## Branch and baseline
 
 - Branch: `UCRT64-dev`.
-- Session starting HEAD: `e91d899af2da6da3b4bf3c358e83891f41c5c69e`.
-- The starting HEAD's Windows UCRT64 Actions run #1303 passed; that run predates this TLS implementation and is not evidence for the new source.
+- Starting HEAD: `6d01f99da5faddc19b4db59429e87a0ed3ef7994`.
+- Re-read root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, and the owning security, C-language, thread-model and evidence documents.
 
-## Implementation
+## Assessment and ownership
 
-- Added `c/tls/ck_tls_engine.[ch]`: a nonblocking OpenSSL server-session engine using one bounded BIO pair per session. It owns no SOCKET and makes no Winsock/IOCP calls.
-- Added `tests/tls/ck_tls_engine_test.c` and TEST ONLY certificate/private-key fixtures.
-- Added the engine to the product source set and a Debug TLS component regression to `scripts/build.sh`; existing dynamic OpenSSL linkage and app-local DLL staging are reused.
-- Updated the TLS security baseline, architecture, build-system, event-backend, working-tree, references, work-state and work-log documents.
+- Root `WORKING_RULES` remains the concise session entry point; these five requests are lasting domain-specific security/C-language requirements, so no root workflow rule was duplicated there.
+- `docs/SECURITY_BASELINE.md` owns format-string, semantic protocol validation, composite protocol state, shared-state check/use security, and TLS peer-certificate verification requirements.
+- `docs/rules/PROJECT_CONTRACTS.md` owns C11/UCRT signal-handler language/runtime semantics.
+- Existing detailed check/use and interleaving guidance remains owned by `docs/THREAD_MODEL.md` §71; SECURITY_BASELINE cross-references it rather than copying the checklist.
+- `docs/REFERENCE_SOURCES.md` records the academic paper and official ISO C11 draft, UCRT and OpenSSL sources. `docs/DOCUMENT_MAP.md` reflects the updated owner and task routes.
 
-## Behavior and explicit limits
+## Rules added
 
-- TLS 1.2+; HTTP/1.1 ALPN selected only when offered; unsupported offered ALPN rejected; no ALPN remains accepted.
-- Compression, renegotiation, session cache/tickets and early data disabled. Client certificate verification disabled.
-- PEM certificate chain and unencrypted PEM key are loaded; key-pair match is checked. This does not validate public trust, certificate dates, SAN/hostname, revocation or production file ACLs. SNI is metadata only and is not bound to HTTP Host/authority.
-- Ciphertext feed/pull, plaintext read/write, bounded BIO backpressure, same-buffer retry after WANT_READ/WANT_WRITE and close_notify are implemented. Raw TCP EOF without close_notify fails closed.
-- The engine is not connected to IOCP WSARecv/WSASend, the listener, network shutdown coordinator, production `main()`, HTTP dispatch or Servlet security attributes. No production TLS listener exists yet.
+1. Network-reachable printf-style/logging format arguments must be source-level literals (or literal-expanding macros); `%n` is prohibited by default. CWE-134 is identified.
+2. Decoded protocol messages must pass cross-field and state-dependent semantic validation independently of structural length/overflow checks. CWE-20 is identified only as a broad category with MITRE's mapping-disposition warning.
+3. Composite protocols must define/test explicit combined state transitions. The Beurdouche et al. 2015 IEEE S&P paper directly supports the TLS case; extending the rule to SCTP/HTTP/2 is labelled Ckarta policy.
+4. Cross-thread connection/session/configuration state and counters require synchronization across the whole check/use transition; C/CRT signal handlers are limited to a `volatile sig_atomic_t` notification assignment and return. CWE-362, CWE-367 and CWE-479 are identified.
+5. TLS peer authentication must check trust chain, validity time, revocation, expected DNS/IP identity, verification result and required credential presence; handshake completion or SNI alone is not proof. Status is PENDING, and production identity-bearing/secure-transport paths are BLOCKED. CWE-295 and CWE-296–299 are identified.
 
-## Development verification
+## Verification and limits
 
-Local Linux development checks used a temporary Win32 critical-section shim and host OpenSSL 3.5.x:
-- Strict C11/`-Werror` compile and TLS component test passed.
-- Release compile check passed.
-- AddressSanitizer/UndefinedBehaviorSanitizer test passed.
-- Test output covered TLS 1.2/1.3 round-trip, minimum protocol, bounded BIO write backpressure, unsupported ALPN, malformed/truncated input, local close_notify exchange and unexpected transport EOF rejection.
+- Documentation edits only. No source files were changed, and no code audit or test was performed to establish implementation compliance with these new rules.
+- Source metadata and official URLs were checked before citation. The peer-reviewed conference paper is the 2015 IEEE Symposium on Security and Privacy paper, DOI 10.1109/SP.2015.39.
+- Windows UCRT64 run #1304 for the previous TLS engine commit failed in Debug Build and test at `tests/tls/ck_tls_engine_test.c:165` because the mismatched-key diagnostic assertion did not match the emitted (unlogged) diagnostic. The actual diagnostic and root cause remain UNKNOWN; Release/Clean were skipped. This is recorded in WORK_STATE §34 and must not be described as a passing TLS test.
 
-These results are not Windows UCRT64 evidence. The exact-commit Windows UCRT64 Actions run is pending. Do not claim target compiler/API/link compatibility or product acceptance until the workflow for the source commit is read back.
+## Next verification work
 
-## Next gates
-
-1. Build/test this exact source revision on Windows UCRT64 and resolve any failures.
-2. Implement the socket-to-TLS IOCP adapter with overlapped buffer lifetime, WANT_READ/WANT_WRITE progression, cancellation and close ordering.
-3. Define default-on listener configuration, certificate validity/trust/hostname policy, SNI/Host identity binding and explicit client-certificate policy.
-4. Integrate listener/router/consumer/TLS/network-shutdown into production startup/rollback and Java/JVM termination.
-5. Continue HTTP request identity, Servlet routing/security and Servlet 6.1 TCK work.
+1. Audit all network-reachable format-string call sites and wrapper dataflow; ensure `%n` is absent or explicitly reviewed.
+2. Audit cross-thread connection/session/configuration/counter check-use sites against THREAD_MODEL §71, and enumerate any C/CRT signal handler or Win32 console-control callback.
+3. Review each implemented parser/decoder and protocol transition path for cross-field and composite-state semantic gaps; add negative regression tests for invalid combined sequences.
+4. Implement certificate trust/validity/revocation/reference-identity verification before enabling TLS authenticated routes; add absent, expired, untrusted-chain, revoked, hostname-mismatch and optional/required client-certificate tests.
+5. Independently inspect the failure diagnostic in TLS test run #1304 and correct the assertion or implementation according to the actual error; then rerun exact-commit Windows UCRT64 Debug/Release/Clean gates.

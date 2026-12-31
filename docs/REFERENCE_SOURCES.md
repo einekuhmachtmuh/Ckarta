@@ -301,6 +301,32 @@ https://nginx.org/en/security_advisories.html
 
 The TLS 1.3 state-transition, early-data and request/body-lifetime themes in the advisories were used only to design future regression cases. An upstream advisory is not evidence that Ckarta contains the same defect; no Ckarta vulnerability finding is inferred from this review.
 
+### Composite protocol state machines
+
+Benjamin Beurdouche, Karthikeyan Bhargavan, Antoine Delignat-Lavaud, Cédric Fournet, Markulf Kohlweiss, Alfredo Pironti, Pierre-Yves Strub, and Jean Karim Zinzindohoué, “A Messy State of the Union: Taming the Composite State Machines of TLS,” *2015 IEEE Symposium on Security and Privacy*, pp. 535–552, IEEE, 2015. DOI: 10.1109/SP.2015.39.
+
+- IEEE conference paper/PDF: https://www.ieee-security.org/TC/SP2015/papers-archived/6949a535.pdf
+- IEEE 2015 program listing the paper and its authors: https://www.ieee-security.org/TC/SP2015/program.html
+- University of Edinburgh Research Explorer publication record: https://www.research.ed.ac.uk/en/publications/a-messy-state-of-the-union-taming-the-composite-state-machines-of-2/
+- DOI: https://doi.org/10.1109/SP.2015.39
+
+The paper is published in the IEEE Symposium on Security and Privacy 2015 proceedings. Its direct subject is TLS: combinations of versions, extensions, authentication modes and key exchanges can prescribe distinct message sequences, and incorrect composition of component state machines can create protocol-state bugs. The Ckarta rule applies that general composition discipline to other compound protocols as an engineering requirement; it does not claim that this paper tested SCTP or HTTP/2.
+
+### C11 and UCRT signal-handler constraints
+
+- ISO/IEC 9899:2011 committee draft N1570, section 7.14.1.1, “The signal function” (Committee Draft, 12 April 2011; use as an inspectable C11 draft, not as a substitute for the final ISO publication): https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf
+- Microsoft Learn, signal, UCRT/CRT handler restrictions: https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/signal?view=msvc-180
+
+The C11 draft limits which objects and library functions an asynchronously invoked C signal handler may access or call; it also defines `sig_atomic_t`. Microsoft documents additional UCRT-specific restrictions: a handler may run while a run-time operation is incomplete; low-level/stdio I/O, heap routines, and functions that generate system calls are prohibited. Microsoft also notes that a Win32 CTRL+C path creates a separate thread and is not the same as a POSIX single-thread signal model. Ckarta's stricter handler policy is owned by docs/rules/PROJECT_CONTRACTS.md §7.3.
+
+### OpenSSL peer-certificate verification and reference-identity APIs
+
+- OpenSSL 4.1, `SSL_CTX_set_verify(3)`: verification modes, client/server behavior, callback return semantics, and the default `SSL_VERIFY_NONE`: https://docs.openssl.org/4.1/man3/SSL_CTX_set_verify/
+- OpenSSL 4.1, `SSL_get_verify_result(3)`: result inspection and the warning that `X509_V_OK` does not prove a certificate was presented or that the peer was authenticated: https://docs.openssl.org/4.1/man3/SSL_get_verify_result/
+- OpenSSL 4.1, `SSL_set1_host(3)` reference page: current DNS/IP peer-name verification APIs and return values: https://docs.openssl.org/4.1/man3/SSL_set1_host/
+
+For OpenSSL 4.1, `SSL_set1_dnsname()` and `SSL_set1_ipaddr()` are the preferred DNS/IP reference-identity functions; `SSL_set1_host()` and `SSL_add1_host()` are deprecated since OpenSSL 4.0. SNI is a distinct routing input and does not replace certificate reference-identity verification. Check the return value from name configuration, then inspect the peer-verification result and credential presence according to the authentication policy.
+
 ### Windows PE DLL loading
 
 Microsoft, *Dynamic-link library search order*:

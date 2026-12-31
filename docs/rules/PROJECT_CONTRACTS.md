@@ -70,6 +70,7 @@ implementation-defined 或 unspecified behavior 若被使用，必須知道其�
 
 Ckarta source naming and formatting conventions are owned by `docs/NAMING_CONVENTIONS.txt`. Follow that file for C/Java identifiers, module prefixes, typedefs, macros, include guards, source/test file names, packages, and C formatting. This document continues to own the language/compiler and external API contracts; a naming convention never overrides ISO C, JLS, JVMS, JNI, Servlet, or platform requirements.
 
+
 ### 7.2. 自動產生碼與產物驗證
 
 若程式碼由產生器、模板或其他自動化流程產生，必須能追溯輸入、產生器／模板版本與相關設定；產生碼與手寫碼的可修改邊界必須明確。
@@ -77,6 +78,15 @@ Ckarta source naming and formatting conventions are owned by `docs/NAMING_CONVEN
 產生器或產物的任何修改仍須依本文件的函式簽名、前置／後置條件、型態轉換、變數生命週期、編譯、測試與安全規則驗證，不得因「自動產生」而降低審查標準。
 
 能重現的產生流程應固定必要輸入與版本，避免同一來源在不同工作階段產生未解釋的差異；若產生碼預期不應手工修改，應使用可檢查的工程機制限制或偵測漂移。
+
+
+### 7.3. C/CRT signal-handler constraints
+
+A C signal handler MUST follow the ISO C signal-handler constraints and the UCRT `signal` contract documented in `docs/REFERENCE_SOURCES.md`. As a stricter Ckarta product rule, a handler may perform only one operation: assign a notification value to an object declared `volatile sig_atomic_t`, then return. It MUST NOT read or write other shared application objects, call another function, allocate/free memory, log, perform stdio or low-level I/O, acquire a lock, wait, or initiate network/OS work. In particular, `malloc`, `free`, `printf`, `fprintf`, `syslog`, and wrappers that transitively perform heap, stdio, logging, or system-call work are forbidden in the handler.
+
+The ISO C11 committee draft allows a limited set of other operations (including access to lock-free atomic objects) in the specified signal context; Ckarta deliberately adopts the narrower `volatile sig_atomic_t` notification-only rule. That flag is for signal-to-normal-flow notification, not inter-thread synchronization. Normal worker/thread state MUST be observed and changed only after returning to ordinary execution and using the synchronization primitives defined by the concurrency/thread contracts.
+
+Do not treat POSIX `async-signal-safe` classifications as a Windows/UCRT guarantee. A Win32 console-control callback is a separate API contract and MUST be reviewed against the documented Windows API rather than assumed to be an ISO C or POSIX signal handler.
 
 ## 18. UCRT64-only native Windows platform contract
 

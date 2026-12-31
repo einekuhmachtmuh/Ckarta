@@ -32,7 +32,7 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | Document | Sole responsibility |
 |---|---|
 | `docs/rules/DOCUMENT_CONTROL.md` | Rule hierarchy, authority, document maintenance, repository synchronization, branches, exceptions, and indexing. |
-| `docs/rules/PROJECT_CONTRACTS.md` | C/Java project boundary, normative sources, language/compiler baseline, platform, upstream reference, and licensing constraints. |
+| `docs/rules/PROJECT_CONTRACTS.md` | C/Java project boundary, normative sources, ISO C and UCRT/CRT signal-handler semantics, language/compiler baseline, Windows platform contract, upstream reference, and licensing constraints. |
 | `docs/rules/RUNTIME_ENGINEERING.md` | C memory/ownership, concurrency, ABI, JNI, nonblocking boundaries, HTTP/Servlet, errors, cancellation, threads, and runtime safety invariants. |
 | `docs/rules/EVIDENCE_AND_VERIFICATION.md` | Research/source evidence, test gates, reproducibility, CI, and strength of claims. |
 | `docs/MARKDOWN_LATEX_RULES.txt` | Canonical plain-text standard for GitHub Markdown structure, LaTeX delimiters, and parser-safe mathematical source. |
@@ -67,13 +67,13 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/HTTP_FRAMING_POLICY.md` | Sole HTTP/1.1 message-framing and parser-semantics policy. |
 | `docs/HTTP_RESPONSE_STATE.md` | Native response transaction state, Content-Length invariants, and response lifecycle. |
 | `docs/EVENT_BACKEND.md` | UCRT64-native IOCP completion contract, operation lifetime, batching, and shutdown. |
-| `docs/SECURITY_BASELINE.md` | Threat model, input/resource security requirements, and security verification baseline. |
+| `docs/SECURITY_BASELINE.md` | Threat model, C input/format-string/semantic protocol validation, composite protocol-state requirements, TLS peer-certificate identity verification, concurrency-security requirements, and security verification baseline. |
 
 ## 6. Research and external evidence
 
 | Document | Sole responsibility |
 |---|---|
-| `docs/REFERENCE_SOURCES.md` | Fixed upstream revisions, normative standards, official references, and reference-source authority routing. |
+| `docs/REFERENCE_SOURCES.md` | Fixed upstream revisions, normative standards, official APIs, peer-reviewed research, source metadata, and reference-source authority routing. |
 | `docs/HOT_PATH_REVIEW.md` | High-level Nginx/Tomcat hot-path comparison and Ckarta hot-path principles. |
 | `docs/FUNCTION_TRACE.md` | Function-level trace of pinned Nginx/Tomcat implementations. |
 | `docs/EXCEPTION_HANDLING_RESEARCH.md` | Long-form exception, error propagation, recovery, and retry research. ERROR_STATE_MATRIX owns the normative state mapping. |
@@ -118,7 +118,7 @@ Historical audits preserve what was checked at their recorded baseline. They do 
 | CGI/FastCGI/external gateway | CGI_FASTCGI_RESEARCH, GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH, MODULE_ARCHITECTURE_RESEARCH |
 | Source comparison/upstream implementation | REFERENCE_SOURCES, FUNCTION_TRACE, HOT_PATH_REVIEW, relevant upstream source pinned to its actual commit |
 | JNI/thread performance | JNI_COST_MODEL, OPENJDK_21U_SOURCE_AUDIT, THREAD_BENCHMARK_PLAN |
-| Security change | SECURITY_BASELINE, HTTP_FRAMING_POLICY, relevant parser/connection contracts, security tests |
+| Security change | SECURITY_BASELINE, PROJECT_CONTRACTS for C/CRT semantics, THREAD_MODEL for synchronization invariants, REFERENCE_SOURCES and EVIDENCE_AND_VERIFICATION for evidence, HTTP_FRAMING_POLICY where relevant, and affected security tests |
 | TLS product contract / data-plane architecture | PROJECT_CONTRACTS, ARCHITECTURE, DESIGN_DECISIONS, SECURITY_BASELINE |
 | OpenSSL linking, DLL staging, PE dependency closure, and packaging | BUILD_SYSTEM, PROJECT_CONTRACTS, REFERENCE_SOURCES |
 | Markdown documents, tables, code fences, links, or LaTeX expressions | MARKDOWN_LATEX_RULES.txt and the affected canonical owner |

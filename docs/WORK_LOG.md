@@ -1238,3 +1238,11 @@ Limits retained:
 - Bounded upstream review: Nginx 1.30.4 `ngx_http_ssl_module.c` separates `ssl_verify_depth` from `ssl_verify_client`, defaults its depth to 1 and passes it to client certificate verification. Pinned Tomcat 11.0.25 `SSLHostConfig` stores a separate depth (default 10 and explicit-configured flag); `OpenSSLContext` passes it independently to `SSLContext.setVerify`. OpenSSL 4.1 documents the default 100 and intermediate-CA semantics. Ckarta preserves its existing OpenSSL default unless the directive is present; no upstream code was copied.
 - No HTTP parser/framing changes, so RFC 9112 review was not applicable. No Java/JNI/JVM changes, so OpenJDK/HotSpot tracing was not applicable. Configuration remains startup-time/single-owner; no new concurrent state or borrowed-buffer lifetime was introduced.
 - Verification at commit preparation: no local MSYS2 UCRT64 build/test was run from this environment. Exact-head Windows UCRT64 Actions for this source/test change is pending. No test result is claimed.
+
+
+## 2026-12-31 — Correct OpenSSL unset-depth test semantics
+
+- Exact-head UCRT64 run #1361 / ID 52963461783 built the native targets and passed config transaction, TLS fail-closed and `main -T` config/redaction checks, then failed at the TLS engine test assertion expecting `X509_VERIFY_PARAM_get_depth(SSL_CTX_get0_param(ctx)) == 100`.
+- OpenSSL 4.1.1 source inspection showed that `X509_VERIFY_PARAM_new()` initializes the raw field to `-1`, and `X509_VERIFY_PARAM_get_depth()` returns that stored field. The `default` parameter table separately specifies depth 100; `X509_STORE_CTX_init()` applies that default to the actual verification context. This is the intended distinction: raw context setting is unset (-1), effective verification default is 100.
+- Corrected the test in commit `d174e5d51998c4cec7c1d8aec5d9df88d575ef31` to assert both the raw `SSL_CTX` sentinel and the effective `X509_STORE_CTX` default, while retaining explicit 0/1 readback tests. No production depth-setting code was changed for this correction. Exact-head UCRT64 run for the correction is pending.
+- Pinned source links: `crypto/x509/x509_vpm.c` lines 372–383 and 935–948; `crypto/x509/x509_vfy.c` lines 3239–3252 at OpenSSL tag `openssl-4.1.1`. No OpenSSL source was copied.

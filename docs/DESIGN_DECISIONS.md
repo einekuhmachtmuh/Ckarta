@@ -107,7 +107,7 @@ Apte／Hansen／Reeser：https://doi.org/10.1016/S0140-3664(02)00221-9
 
 決策：TLS 是 C data plane 的核心組件，預設產品配置必須啟用 TLS。UCRT64 使用 OpenSSL shared DLLs，透過 PE dynamic imports 載入；不將 OpenSSL 靜態連結進 Ckarta。編譯產品或測試 executable 時，只要其 PE imports 使用 OpenSSL，就由 build 將 `libcrypto-4-x64.dll` 與 `libssl-4-x64.dll` 一起部署到該 executable 旁，並納入遞迴 PE import-closure audit。
 
-這是已選定的產品與部署決策，不代表 TLS handshake、certificate management 或 network integration 已實作。DLL 與 build details 由 `docs/BUILD_SYSTEM.md` 擁有；TLS security contract 由 `docs/SECURITY_BASELINE.md` 擁有。
+這是已選定的產品與部署決策，不代表 TLS handshake、certificate management 或 network integration 已實作。mTLS client-certificate verification depth 是 opt-in policy：`tls_client_verify_depth` 只接受 strict decimal 0–100，且只能搭配 `tls_client_auth "required"`；未設定時不呼叫 OpenSSL depth setter，保留 OpenSSL effective default 100。完整設定、validation、engine 與測試契約由 `docs/SECURITY_BASELINE.md` 擁有。DLL 與 build details 由 `docs/BUILD_SYSTEM.md` 擁有。
 
 ## 13. 尚未決定
 
@@ -140,6 +140,6 @@ Level 1 API、Level 2 semantics、Level 3 timing/concurrency semantics 必須遵
 
 ## 18. 啟動配置
 
-決策：Ckarta 採單一主設定檔 + C directive registry + 驗證後設定快照。core directives 包含 `class_path`、`tls_certificate_chain` 與 `tls_private_key`；後兩者必須成對設定，並在 JVM bootstrap 前準備 OpenSSL server context。此 slice 不啟動 listener，也不宣稱 peer authentication；未來模組仍可註冊自身設定指令，但不能使核心知道其協定。未採 Tomcat XML 物件樹，亦不複製 Apache 完整 configuration vector。
+決策：Ckarta 採單一主設定檔 + C directive registry + 驗證後設定快照。core directives 包含 `class_path`、`tls_certificate_chain`、`tls_private_key`、`tls_client_auth`、`tls_client_ca`、可選 `tls_client_crl` 與可選 `tls_client_verify_depth`；server chain/key 必須成對設定，required client auth 必須配置 client CA，CRL 與 verification depth 也只允許在 required mode 使用。server context 在 JVM bootstrap 前準備。此 slice 不啟動 listener，也不宣稱 client principal/authorization；未來模組仍可註冊自身設定指令，但不能使核心知道其協定。未採 Tomcat XML 物件樹，亦不複製 Apache 完整 configuration vector。具體 depth 範圍與 default 語意見 `docs/SECURITY_BASELINE.md`。
 
 完整研究見 docs/STARTUP_CONFIGURATION_RESEARCH.md。

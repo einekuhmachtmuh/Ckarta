@@ -58,7 +58,35 @@ static int ck_config_clone(ck_config_t *destination,
 	}
 
 	destination->class_path_configured = source->class_path_configured;
+	if (source->tls_certificate_chain_path != NULL)
+	{
+		destination->tls_certificate_chain_path = ck_config_copy_string(
+				source->tls_certificate_chain_path,
+				strlen(source->tls_certificate_chain_path));
+		if (destination->tls_certificate_chain_path == NULL)
+		{
+			goto failed;
+		}
+	}
+	if (source->tls_private_key_path != NULL)
+	{
+		destination->tls_private_key_path = ck_config_copy_string(
+				source->tls_private_key_path,
+				strlen(source->tls_private_key_path));
+		if (destination->tls_private_key_path == NULL)
+		{
+			goto failed;
+		}
+	}
+	destination->tls_certificate_chain_configured =
+			source->tls_certificate_chain_configured;
+	destination->tls_private_key_configured =
+			source->tls_private_key_configured;
 	return 0;
+
+failed:
+	ck_config_destroy(destination);
+	return -1;
 }
 
 int ck_config_set_class_path(ck_config_t *config, const char *value,
@@ -99,6 +127,88 @@ int ck_config_set_class_path(ck_config_t *config, const char *value,
 	free(config->class_path);
 	config->class_path = path;
 	config->class_path_configured = 1;
+\treturn 0;
+}
+
+static int ck_config_set_unique_path(char **path_slot, int *configured,
+		const char *value, const char *name, char *error, size_t error_size)
+{
+	char *path;
+
+	if (path_slot == NULL || configured == NULL || value == NULL ||
+			value[0] == '\0')
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"%s requires a non-empty value", name);
+		}
+		return -1;
+	}
+	if (*configured)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size, "duplicate %s directive", name);
+		}
+		return -1;
+	}
+
+	path = ck_config_copy_string(value, strlen(value));
+	if (path == NULL)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size, "out of memory");
+		}
+		return -1;
+	}
+
+	free(*path_slot);
+	*path_slot = path;
+	*configured = 1;
+	return 0;
+}
+
+int ck_config_set_tls_certificate_chain(ck_config_t *config,
+		const char *value, char *error, size_t error_size)
+{
+	if (config == NULL)
+	{
+		return -1;
+	}
+	return ck_config_set_unique_path(&config->tls_certificate_chain_path,
+			&config->tls_certificate_chain_configured, value,
+			"tls_certificate_chain", error, error_size);
+}
+
+int ck_config_set_tls_private_key(ck_config_t *config,
+		const char *value, char *error, size_t error_size)
+{
+	if (config == NULL)
+	{
+		return -1;
+	}
+	return ck_config_set_unique_path(&config->tls_private_key_path,
+			&config->tls_private_key_configured, value,
+			"tls_private_key", error, error_size);
+}
+
+static int ck_config_validate_tls_paths(const ck_config_t *config,
+		char *error, size_t error_size)
+{
+	if (config->tls_certificate_chain_path == NULL ||
+			config->tls_private_key_path == NULL ||
+			!config->tls_certificate_chain_configured ||
+			!config->tls_private_key_configured)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"TLS requires both tls_certificate_chain and tls_private_key");
+		}
+		return -1;
+	}
 	return 0;
 }
 
@@ -216,6 +326,10 @@ int ck_config_init(ck_config_t *config)
 		return -1;
 	}
 
+	config->tls_certificate_chain_path = NULL;
+	config->tls_certificate_chain_configured = 0;
+	config->tls_private_key_path = NULL;
+	config->tls_private_key_configured = 0;
 	config->class_path = ck_config_copy_string(
 			CK_CONFIG_DEFAULT_CLASS_PATH,
 			sizeof(CK_CONFIG_DEFAULT_CLASS_PATH) - 1);
@@ -425,6 +539,12 @@ done:
 		}
 	}
 
+	if (result == 0 && ck_config_validate_tls_paths(&staged,
+			error, error_size) != 0)
+	{
+		result = -1;
+	}
+
 	if (result == 0)
 	{
 		ck_config_t previous = *config;
@@ -442,12 +562,17 @@ done:
 
 int ck_config_dump(const ck_config_t *config)
 {
-	if (config == NULL || config->class_path == NULL)
+	if (config == NULL || config->class_path == NULL ||
+			config->tls_certificate_chain_path == NULL ||
+			config->tls_private_key_path == NULL)
 	{
 		return -1;
 	}
 
 	printf("class_path \"%s\";\n", config->class_path);
+	printf("tls_certificate_chain \"%s\";\n",
+			config->tls_certificate_chain_path);
+	printf("tls_private_key \"[redacted]\";\n");
 	return 0;
 }
 
@@ -459,6 +584,12 @@ void ck_config_destroy(ck_config_t *config)
 	}
 
 	free(config->class_path);
+	free(config->tls_certificate_chain_path);
+	free(config->tls_private_key_path);
 	config->class_path = NULL;
 	config->class_path_configured = 0;
+	config->tls_certificate_chain_path = NULL;
+	config->tls_certificate_chain_configured = 0;
+	config->tls_private_key_path = NULL;
+	config->tls_private_key_configured = 0;
 }

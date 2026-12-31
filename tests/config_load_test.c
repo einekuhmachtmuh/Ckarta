@@ -21,16 +21,67 @@ static int apply_class_path(void *data, size_t argc,
 	return ck_config_set_class_path(data, argv[0], error, error_size);
 }
 
+static int apply_tls_certificate_chain(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	(void)line;
+	if (argc != 1)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_certificate_chain requires one value");
+		}
+		return -1;
+	}
+	return ck_config_set_tls_certificate_chain(data, argv[0],
+			error, error_size);
+}
+
+static int apply_tls_private_key(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	(void)line;
+	if (argc != 1)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"tls_private_key requires one value");
+		}
+		return -1;
+	}
+	return ck_config_set_tls_private_key(data, argv[0],
+			error, error_size);
+}
+
 static const ck_config_directive_t directives[] = {
-	{ "class_path", apply_class_path }
+	{ "class_path", apply_class_path },
+	{ "tls_certificate_chain", apply_tls_certificate_chain },
+	{ "tls_private_key", apply_tls_private_key }
 };
 
-static void assert_config(const ck_config_t *config,
-		const char *class_path, int configured)
+static void assert_config(const ck_config_t *config, const char *class_path,
+		int configured, const char *certificate_chain, const char *private_key)
 {
 	assert(config->class_path != NULL);
 	assert(strcmp(config->class_path, class_path) == 0);
 	assert(config->class_path_configured == configured);
+	assert((config->tls_certificate_chain_path != NULL) ==
+			(certificate_chain != NULL));
+	assert((config->tls_private_key_path != NULL) == (private_key != NULL));
+	assert(config->tls_certificate_chain_configured ==
+			(certificate_chain != NULL));
+	assert(config->tls_private_key_configured == (private_key != NULL));
+	if (certificate_chain != NULL)
+	{
+		assert(strcmp(config->tls_certificate_chain_path,
+				certificate_chain) == 0);
+	}
+	if (private_key != NULL)
+	{
+		assert(strcmp(config->tls_private_key_path, private_key) == 0);
+	}
 }
 
 static void expect_load_failure(ck_config_t *config, const char *path,
@@ -46,36 +97,51 @@ static void expect_load_failure(ck_config_t *config, const char *path,
 int main(void)
 {
 	ck_config_t config;
+	ck_config_t incomplete_config;
 	char error[256];
 
 	memset(&config, 0, sizeof(config));
 	memset(error, 0, sizeof(error));
 	assert(ck_config_init(&config) == 0);
-	assert_config(&config, "build/classes", 0);
+	assert_config(&config, "build/classes", 0, NULL, NULL);
+
+	memset(&incomplete_config, 0, sizeof(incomplete_config));
+	assert(ck_config_init(&incomplete_config) == 0);
+	expect_load_failure(&incomplete_config, "tests/config/missing-tls.conf",
+			error, sizeof(error));
+	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL);
+	expect_load_failure(&incomplete_config, "tests/config/partial-tls.conf",
+			error, sizeof(error));
+	assert_config(&incomplete_config, "build/classes", 0, NULL, NULL);
+	ck_config_destroy(&incomplete_config);
 
 	/* A valid first directive must not leak through a later unknown one. */
 	expect_load_failure(&config, "tests/config/late-invalid.conf",
 			error, sizeof(error));
-	assert_config(&config, "build/classes", 0);
+	assert_config(&config, "build/classes", 0, NULL, NULL);
 
 	/* Syntax and file-open failures must preserve the same configuration. */
 	expect_load_failure(&config, "tests/config/invalid.conf",
 			error, sizeof(error));
-	assert_config(&config, "build/classes", 0);
+	assert_config(&config, "build/classes", 0, NULL, NULL);
 	expect_load_failure(&config, "tests/config/missing.conf",
 			error, sizeof(error));
-	assert_config(&config, "build/classes", 0);
+	assert_config(&config, "build/classes", 0, NULL, NULL);
 
 	/* A fully valid file commits its new value and configured flag. */
 	assert(ck_config_load_file(&config, "tests/config/valid.conf", directives,
 			sizeof(directives) / sizeof(directives[0]),
 			error, sizeof(error)) == 0);
-	assert_config(&config, "configured/classes", 1);
+	assert_config(&config, "configured/classes", 1,
+			"tests/tls/fixtures/server-cert.pem",
+			"tests/tls/fixtures/server-key.pem");
 
 	/* A failed subsequent load cannot damage an already committed snapshot. */
 	expect_load_failure(&config, "tests/config/late-invalid.conf",
 			error, sizeof(error));
-	assert_config(&config, "configured/classes", 1);
+	assert_config(&config, "configured/classes", 1,
+			"tests/tls/fixtures/server-cert.pem",
+			"tests/tls/fixtures/server-key.pem");
 
 	ck_config_destroy(&config);
 	printf("CKARTA_CONFIG_LOAD_TRANSACTION_OK\n");

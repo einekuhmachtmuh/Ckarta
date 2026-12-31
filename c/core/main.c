@@ -1,6 +1,7 @@
 #include "../config/ck_config.h"
 #include "../jni/ck_jni_runtime.h"
 #include "../http/ck_http_parser.h"
+#include "../tls/ck_tls_engine.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -55,10 +56,42 @@ static int parse_arguments(int argc, char **argv,
 	return 0;
 }
 
-static void cleanup_runtime_if_safe(ck_runtime_t *runtime,
-	ck_config_t *config)
+static int destroy_tls_server(ck_tls_server_t *tls_server)
 {
+	int result;
+
+	if (!tls_server->initialized)
+	{
+		return 0;
+	}
+	result = ck_tls_server_destroy(tls_server);
+	if (result != CK_TLS_OK)
+	{
+		fprintf(stderr, "CKARTA_TLS_DESTROY_ERROR=%d diagnostic=%s\n",
+				result, ck_tls_server_error(tls_server));
+		return -1;
+	}
+	return 0;
+}
+
+static int cleanup_tls_configuration(ck_tls_server_t *tls_server,
+		ck_config_t *config)
+{
+	int result = destroy_tls_server(tls_server);
+	ck_config_destroy(config);
+	return result;
+}
+
+static int cleanup_runtime_if_safe(ck_runtime_t *runtime,
+		ck_tls_server_t *tls_server, ck_config_t *config)
+{
+	int result = 0;
+
 	ck_runtime_destroy(runtime);
+	if (destroy_tls_server(tls_server) != 0)
+	{
+		result = -1;
+	}
 	/*
 	 * config.class_path is borrowed by the bootstrap/runtime path. Keep the
 	 * config allocation alive whenever the runtime itself remains pinned.
@@ -67,25 +100,56 @@ static void cleanup_runtime_if_safe(ck_runtime_t *runtime,
 	{
 		ck_config_destroy(config);
 	}
+	return result;
 }
 
-static int apply_class_path(void *data, size_t argc,
-	const char *const *argv, size_t line, char *error, size_t error_size)
+static int apply_config_path(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error,
+		size_t error_size,
+		int (*setter)(ck_config_t *, const char *, char *, size_t),
+		const char *name)
 {
 	if (argc != 1)
 	{
-		(void)snprintf(error, error_size,
-				"line %zu: class_path requires one value", line);
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"line %zu: %s requires one value", line, name);
+		}
 		return -1;
 	}
-	if (ck_config_set_class_path(data, argv[0], error, error_size) != 0)
+	if (setter(data, argv[0], error, error_size) != 0)
 	{
-		char message[512];
-		(void)snprintf(message, sizeof(message), "%s", error);
-		(void)snprintf(error, error_size, "line %zu: %s", line, message);
+		if (error != NULL && error_size > 0)
+		{
+			char message[512];
+			(void)snprintf(message, sizeof(message), "%s", error);
+			(void)snprintf(error, error_size, "line %zu: %s", line, message);
+		}
 		return -1;
 	}
 	return 0;
+}
+
+static int apply_class_path(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_config_path(data, argc, argv, line, error, error_size,
+			ck_config_set_class_path, "class_path");
+}
+
+static int apply_tls_certificate_chain(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_config_path(data, argc, argv, line, error, error_size,
+			ck_config_set_tls_certificate_chain, "tls_certificate_chain");
+}
+
+static int apply_tls_private_key(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_config_path(data, argc, argv, line, error, error_size,
+			ck_config_set_tls_private_key, "tls_private_key");
 }
 
 int main(int argc, char **argv)
@@ -97,6 +161,7 @@ int main(int argc, char **argv)
 	const char *config_path = CKARTA_DEFAULT_CONFIG_PATH;
 	static ck_config_t config;
 	static ck_runtime_t runtime;
+	static ck_tls_server_t tls_server;
 	static ck_request_t requests[2];
 	char config_error[512];
 	int test_only = 0;
@@ -120,6 +185,7 @@ int main(int argc, char **argv)
 
 	memset(&config, 0, sizeof(config));
 	memset(&runtime, 0, sizeof(runtime));
+	memset(&tls_server, 0, sizeof(tls_server));
 	memset(config_error, 0, sizeof(config_error));
 	result = ck_config_init(&config);
 	if (check_result("CONFIG_INIT", result) != 0)
@@ -127,7 +193,9 @@ int main(int argc, char **argv)
 
 	{
 		static const ck_config_directive_t directives[] = {
-			{ "class_path", apply_class_path }
+			{ "class_path", apply_class_path },
+			{ "tls_certificate_chain", apply_tls_certificate_chain },
+			{ "tls_private_key", apply_tls_private_key }
 		};
 		result = ck_config_load_file(&config, config_path, directives,
 				sizeof(directives) / sizeof(directives[0]),
@@ -139,17 +207,35 @@ int main(int argc, char **argv)
 		ck_config_destroy(&config);
 		return EXIT_FAILURE;
 	}
+	result = ck_tls_server_init(&tls_server,
+			config.tls_certificate_chain_path, config.tls_private_key_path,
+			CK_TLS_DEFAULT_BIO_BUFFER_SIZE);
+	if (result != CK_TLS_OK)
+	{
+		fprintf(stderr, "CKARTA_TLS_CONFIG_ERROR=%s\n",
+				ck_tls_server_error(&tls_server));
+		ck_config_destroy(&config);
+		return EXIT_FAILURE;
+	}
+	printf("CKARTA_TLS_CONFIGURATION_OK\n");
+
 	if (dump_config)
 	{
 		result = ck_config_dump(&config);
-		ck_config_destroy(&config);
+		if (cleanup_tls_configuration(&tls_server, &config) != 0)
+		{
+			result = -1;
+		}
 		return check_result("CONFIG_DUMP", result) == 0
 				? EXIT_SUCCESS : EXIT_FAILURE;
 	}
 	if (test_only)
 	{
+		if (cleanup_tls_configuration(&tls_server, &config) != 0)
+		{
+			return EXIT_FAILURE;
+		}
 		printf("CKARTA_CONFIG_OK\n");
-		ck_config_destroy(&config);
 		return EXIT_SUCCESS;
 	}
 
@@ -165,14 +251,14 @@ int main(int argc, char **argv)
 				|| consumed != sizeof(request_one) - 1)
 		{
 			(void)check_result("REQUEST_PARSE_1", -1);
-			ck_config_destroy(&config);
+			(void)cleanup_tls_configuration(&tls_server, &config);
 			return EXIT_FAILURE;
 		}
 		result = ck_request_init_http(&requests[0], &parsed,
 				NULL, 0, UINT64_C(0xC4A7A), 1, 11);
 		if (check_result("REQUEST_INIT_1", result) != 0)
 		{
-			ck_config_destroy(&config);
+			(void)cleanup_tls_configuration(&tls_server, &config);
 			return EXIT_FAILURE;
 		}
 
@@ -183,14 +269,14 @@ int main(int argc, char **argv)
 				|| consumed != sizeof(request_two) - 1)
 		{
 			(void)check_result("REQUEST_PARSE_2", -1);
-			ck_config_destroy(&config);
+			(void)cleanup_tls_configuration(&tls_server, &config);
 			return EXIT_FAILURE;
 		}
 		result = ck_request_init_http(&requests[1], &parsed,
 				NULL, 0, UINT64_C(0xC4A7B), 2, 22);
 		if (check_result("REQUEST_INIT_2", result) != 0)
 		{
-			ck_config_destroy(&config);
+			(void)cleanup_tls_configuration(&tls_server, &config);
 			return EXIT_FAILURE;
 		}
 	}
@@ -206,7 +292,7 @@ int main(int argc, char **argv)
 				(void)check_result("INIT_SHUTDOWN", shutdown_result);
 			}
 		}
-		cleanup_runtime_if_safe(&runtime, &config);
+		cleanup_runtime_if_safe(&runtime, &tls_server, &config);
 		/*
 		 * runtime/config/request storage has static duration. If bootstrap
 		 * could not be joined, keep the borrowed class path and all state
@@ -218,7 +304,7 @@ int main(int argc, char **argv)
 	if (check_result("DISPATCH_SUBMIT", result) != 0)
 	{
 		(void)ck_runtime_shutdown(&runtime);
-		cleanup_runtime_if_safe(&runtime, &config);
+		cleanup_runtime_if_safe(&runtime, &tls_server, &config);
 		return EXIT_FAILURE;
 	}
 
@@ -250,24 +336,27 @@ int main(int argc, char **argv)
 	if (check_result("DISPATCH", result) != 0)
 	{
 		(void)ck_runtime_shutdown(&runtime);
-		cleanup_runtime_if_safe(&runtime, &config);
+		cleanup_runtime_if_safe(&runtime, &tls_server, &config);
 		return EXIT_FAILURE;
 	}
 
 	result = ck_runtime_shutdown(&runtime);
 	if (check_result("SHUTDOWN", result) != 0)
 	{
-		cleanup_runtime_if_safe(&runtime, &config);
+		cleanup_runtime_if_safe(&runtime, &tls_server, &config);
 		return EXIT_FAILURE;
 	}
 	result = ck_runtime_shutdown(&runtime);
 	if (check_result("SHUTDOWN_AGAIN", result) != 0)
 	{
-		cleanup_runtime_if_safe(&runtime, &config);
+		cleanup_runtime_if_safe(&runtime, &tls_server, &config);
 		return EXIT_FAILURE;
 	}
 
-	cleanup_runtime_if_safe(&runtime, &config);
+	if (cleanup_runtime_if_safe(&runtime, &tls_server, &config) != 0)
+	{
+		return EXIT_FAILURE;
+	}
 	printf("CKARTA_SMOKE_OK\n");
 	return EXIT_SUCCESS;
 }

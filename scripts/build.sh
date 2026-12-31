@@ -202,7 +202,13 @@ MSYS2_ARG_CONV_EXCL='*' "$JAVAC" --release 21 -cp "$SERVLET_API_WIN" \
 
 CONFIG_FILE="$MODE_DIR/ckarta.conf"
 CONFIG_FILE_WIN="$(cygpath -am "$CONFIG_FILE")"
-printf 'class_path "%s;%s";\n' "$CLASS_DIR_WIN" "$SERVLET_API_WIN" > "$CONFIG_FILE"
+TLS_CERTIFICATE_WIN="$(cygpath -am "$ROOT/tests/tls/fixtures/server-cert.pem")"
+TLS_PRIVATE_KEY_WIN="$(cygpath -am "$ROOT/tests/tls/fixtures/server-key.pem")"
+{
+  printf 'class_path "%s;%s";\n' "$CLASS_DIR_WIN" "$SERVLET_API_WIN"
+  printf 'tls_certificate_chain "%s";\n' "$TLS_CERTIFICATE_WIN"
+  printf 'tls_private_key "%s";\n' "$TLS_PRIVATE_KEY_WIN"
+} > "$CONFIG_FILE"
 
 bash "$ROOT/scripts/audit_pe_dependencies.sh" "$PRODUCT_EXE"
 
@@ -335,6 +341,20 @@ if [[ "$MODE" == "debug" ]]; then
 
   "$OPENSSL_PROBE"
   "$TEST_DIR/config-load.exe"
+  TLS_FAILURE_CONFIG_WIN="$(cygpath -am "$ROOT/tests/config/mismatched-tls.conf")"
+  TLS_FAILURE_OUTPUT="$MODE_DIR/tls-config-failure.log"
+  if MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$TLS_FAILURE_CONFIG_WIN" -t \
+      >"$TLS_FAILURE_OUTPUT" 2>&1; then
+    fail "mismatched TLS certificate/key unexpectedly passed configuration validation"
+  fi
+  grep -Fq 'CKARTA_TLS_CONFIG_ERROR=' "$TLS_FAILURE_OUTPUT" || {
+    cat "$TLS_FAILURE_OUTPUT" >&2
+    fail "TLS configuration failure did not preserve its diagnostic"
+  }
+  if grep -Fq 'CKARTA_JAVA_READY' "$TLS_FAILURE_OUTPUT"; then
+    fail "JVM started after TLS certificate/key validation failed"
+  fi
+  printf 'CKARTA_TLS_CONFIG_FAIL_CLOSED_OK\n'
   "$TEST_DIR/error.exe"
   "$TEST_DIR/request-lifecycle.exe"
   "$TEST_DIR/jni-completion-status.exe"

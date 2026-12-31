@@ -7,6 +7,10 @@ typedef struct ck_config
 {
 	char *class_path;
 	int class_path_configured;
+	char *tls_certificate_chain_path;
+	int tls_certificate_chain_configured;
+	char *tls_private_key_path;
+	int tls_private_key_configured;
 } ck_config_t;
 
 typedef int (*ck_config_directive_handler_pt)(
@@ -22,6 +26,10 @@ typedef struct ck_config_directive
 int ck_config_init(ck_config_t *config);
 int ck_config_set_class_path(ck_config_t *config, const char *value,
 		char *error, size_t error_size);
+int ck_config_set_tls_certificate_chain(ck_config_t *config,
+		const char *value, char *error, size_t error_size);
+int ck_config_set_tls_private_key(ck_config_t *config,
+		const char *value, char *error, size_t error_size);
 /*
  * Apply directives to a private configuration copy and commit only after the
  * whole file has been read and every directive succeeds. On failure, config

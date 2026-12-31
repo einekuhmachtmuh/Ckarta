@@ -334,10 +334,7 @@ if [[ "$MODE" == "debug" ]]; then
     -d "$JAVA_TEST_DIR_WIN" "${JAVA_TEST_SOURCES_WIN[@]}"
 
   "$OPENSSL_PROBE"
-  "$TEST_DIR/config-load.exe" tests/config/valid.conf
-  if "$TEST_DIR/config-load.exe" tests/config/invalid.conf; then
-    fail "invalid configuration was unexpectedly accepted"
-  fi
+  "$TEST_DIR/config-load.exe"
   "$TEST_DIR/error.exe"
   "$TEST_DIR/request-lifecycle.exe"
   "$TEST_DIR/jni-completion-status.exe"

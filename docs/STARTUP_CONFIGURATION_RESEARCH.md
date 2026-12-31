@@ -168,6 +168,12 @@ class_path 是 C-side bootstrap 設定，因為 JVM 建立前 C 必須已知道 
 
 ## 7. 為何採設定快照
 
+目前 ck_config_load_file() 以目前 ck_config_t 的 owning fields 建立 staging copy；所有 directive handler 都只作用於 staging copy。只有在完整讀取、語法解析及所有 directive handler 成功，且檔案關閉未回報錯誤後，才將 staging configuration 提交並釋放舊值。任何開檔、讀取、語法、未知 directive、handler 或關閉錯誤都丟棄 staging copy，保留呼叫者原本的設定值及 configured flags。
+
+這是 startup-time、single-threaded configuration transaction，不是 thread-safe atomic publication，也不代表已實作 hot reload。Directive handlers 必須只修改傳入的 staging configuration，不得在驗證完成前建立 listener、JVM、worker 或執行其他外部 side effect。未來擴充 ck_config_t 的 owning fields 時，必須同步擴充 clone/destroy 邏輯；新增 module-owned state 前則須另定義其 staging/commit ownership，不得假設淺複製即可回復。
+
+Pinned reference review：Nginx 1.30.4 的 ngx_conf_parse() 將 token/handler 錯誤導向統一清理路徑；ngx_init_cycle() 為新 cycle 建立獨立 pool 與 module configuration，解析或 init_conf 失敗時銷毀新 cycle pools 並回傳失敗，舊 cycle 不會因該次失敗而被替換。Tomcat 11.0.25 的 Catalina.load() 則先標記 loaded，解析 server.xml 後取得 Server，再呼叫 Server.init()；它是 container lifecycle 模型，並明示失敗後不重試。本次只採用「先準備、成功才提交」的不變條件，不複製 Nginx module/cycle framework 或 Tomcat object graph。Ckarta 的實作只複製目前核心設定欄位，並非通用 module-state transaction。
+
 以設定狀態 C 與執行期狀態 R 表示：
 
 C0 → validate → C1

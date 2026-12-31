@@ -22,6 +22,12 @@ typedef struct ck_config_directive
 int ck_config_init(ck_config_t *config);
 int ck_config_set_class_path(ck_config_t *config, const char *value,
 		char *error, size_t error_size);
+/*
+ * Apply directives to a private configuration copy and commit only after the
+ * whole file has been read and every directive succeeds. On failure, config
+ * is unchanged. Directive handlers must only mutate their supplied config
+ * data; they must not perform external side effects.
+ */
 int ck_config_load_file(ck_config_t *config, const char *path,
 		const ck_config_directive_t *directives, size_t directive_count,
 		char *error, size_t error_size);

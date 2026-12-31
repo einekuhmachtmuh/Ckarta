@@ -36,6 +36,31 @@ static char *ck_config_copy_string(const char *value, size_t length)
 	return copy;
 }
 
+/*
+ * Keep this copy synchronized with every owning field in ck_config_t.
+ * Directive handlers operate on the copy so failed loads cannot mutate the
+ * caller's current configuration.
+ */
+static int ck_config_clone(ck_config_t *destination,
+        const ck_config_t *source)
+{
+    if (destination == NULL || source == NULL || source->class_path == NULL)
+    {
+        return -1;
+    }
+
+    memset(destination, 0, sizeof(*destination));
+    destination->class_path = ck_config_copy_string(
+            source->class_path, strlen(source->class_path));
+    if (destination->class_path == NULL)
+    {
+        return -1;
+    }
+
+    destination->class_path_configured = source->class_path_configured;
+    return 0;
+}
+
 int ck_config_set_class_path(ck_config_t *config, const char *value,
 		char *error, size_t error_size)
 {
@@ -204,164 +229,215 @@ int ck_config_init(ck_config_t *config)
 }
 
 int ck_config_load_file(ck_config_t *config, const char *path,
-		const ck_config_directive_t *directives, size_t directive_count,
-		char *error, size_t error_size)
+        const ck_config_directive_t *directives, size_t directive_count,
+        char *error, size_t error_size)
 {
-	FILE *file;
-	char line_buffer[CK_CONFIG_LINE_SIZE];
-	size_t line = 0;
+    FILE *file = NULL;
+    char line_buffer[CK_CONFIG_LINE_SIZE];
+    size_t line = 0;
+    ck_config_t staged;
+    int result = -1;
 
-	if (config == NULL || path == NULL || directives == NULL ||
-			directive_count == 0)
-	{
-		return -1;
-	}
+    memset(&staged, 0, sizeof(staged));
+    if (error != NULL && error_size > 0)
+    {
+        error[0] = '\0';
+    }
 
-	file = fopen(path, "r");
-	if (file == NULL)
-	{
-		if (error != NULL && error_size > 0)
-		{
-			(void)snprintf(error, error_size,
-					"cannot open configuration: %s", strerror(errno));
-		}
-		return -1;
-	}
+    if (config == NULL || path == NULL || directives == NULL ||
+            directive_count == 0)
+    {
+        return -1;
+    }
+    if (config->class_path == NULL)
+    {
+        if (error != NULL && error_size > 0)
+        {
+            (void)snprintf(error, error_size,
+                    "configuration is not initialized");
+        }
+        return -1;
+    }
 
-	while (fgets(line_buffer, sizeof(line_buffer), file) != NULL)
-	{
-		char *cursor = line_buffer;
-		char *end;
-		char directive_name[CK_CONFIG_LINE_SIZE];
-		char argument_storage[CK_CONFIG_MAX_ARGS][CK_CONFIG_LINE_SIZE];
-		const char *arguments[CK_CONFIG_MAX_ARGS];
-		size_t argc = 0;
-		const ck_config_directive_t *directive;
-		size_t i;
+    file = fopen(path, "r");
+    if (file == NULL)
+    {
+        if (error != NULL && error_size > 0)
+        {
+            (void)snprintf(error, error_size,
+                    "cannot open configuration: %s", strerror(errno));
+        }
+        return -1;
+    }
 
-		line++;
-		end = strchr(line_buffer, '\n');
-		if (end == NULL && !feof(file))
-		{
-			(void)fclose(file);
-			return ck_config_set_error(error, error_size, line,
-					"configuration line is too long");
-		}
+    if (ck_config_clone(&staged, config) != 0)
+    {
+        if (error != NULL && error_size > 0)
+        {
+            (void)snprintf(error, error_size,
+                    "out of memory while staging configuration");
+        }
+        goto done;
+    }
 
-		while (isspace((unsigned char)*cursor))
-		{
-			cursor++;
-		}
+    while (fgets(line_buffer, sizeof(line_buffer), file) != NULL)
+    {
+        char *cursor = line_buffer;
+        char *end;
+        char directive_name[CK_CONFIG_LINE_SIZE];
+        char argument_storage[CK_CONFIG_MAX_ARGS][CK_CONFIG_LINE_SIZE];
+        const char *arguments[CK_CONFIG_MAX_ARGS];
+        size_t argc = 0;
+        const ck_config_directive_t *directive;
+        size_t i;
 
-		if (*cursor == '\0' || *cursor == '#')
-		{
-			continue;
-		}
+        line++;
+        end = strchr(line_buffer, '\n');
+        if (end == NULL && !feof(file))
+        {
+            (void)ck_config_set_error(error, error_size, line,
+                    "configuration line is too long");
+            goto done;
+        }
 
-		if (*cursor == '{' || *cursor == '}')
-		{
-			(void)fclose(file);
-			return ck_config_set_error(error, error_size, line,
-					"blocks are not supported in this configuration version");
-		}
+        while (isspace((unsigned char)*cursor))
+        {
+            cursor++;
+        }
 
-		if (ck_config_parse_token(&cursor, directive_name,
-				sizeof(directive_name), line, error, error_size) != 0)
-		{
-			(void)fclose(file);
-			return -1;
-		}
+        if (*cursor == '\0' || *cursor == '#')
+        {
+            continue;
+        }
 
-		while (1)
-		{
-			while (isspace((unsigned char)*cursor))
-			{
-				cursor++;
-			}
+        if (*cursor == '{' || *cursor == '}')
+        {
+            (void)ck_config_set_error(error, error_size, line,
+                    "blocks are not supported in this configuration version");
+            goto done;
+        }
 
-			if (*cursor == '#')
-			{
-				(void)fclose(file);
-				return ck_config_set_error(error, error_size, line,
-						"missing semicolon");
-			}
+        if (ck_config_parse_token(&cursor, directive_name,
+                sizeof(directive_name), line, error, error_size) != 0)
+        {
+            goto done;
+        }
 
-			if (*cursor == ';')
-			{
-				cursor++;
-				break;
-			}
+        while (1)
+        {
+            while (isspace((unsigned char)*cursor))
+            {
+                cursor++;
+            }
 
-			if (*cursor == '\0')
-			{
-				(void)fclose(file);
-				return ck_config_set_error(error, error_size, line,
-						"missing semicolon");
-			}
+            if (*cursor == '#')
+            {
+                (void)ck_config_set_error(error, error_size, line,
+                        "missing semicolon");
+                goto done;
+            }
 
-			if (argc == CK_CONFIG_MAX_ARGS)
-			{
-				(void)fclose(file);
-				return ck_config_set_error(error, error_size, line,
-						"too many directive arguments");
-			}
+            if (*cursor == ';')
+            {
+                cursor++;
+                break;
+            }
 
-			if (ck_config_parse_token(&cursor,
-					argument_storage[argc],
-					sizeof(argument_storage[argc]),
-					line, error, error_size) != 0)
-			{
-				(void)fclose(file);
-				return -1;
-			}
+            if (*cursor == '\0')
+            {
+                (void)ck_config_set_error(error, error_size, line,
+                    "missing semicolon");
+                goto done;
+            }
 
-			arguments[argc] = argument_storage[argc];
-			argc++;
-		}
+            if (argc == CK_CONFIG_MAX_ARGS)
+            {
+                (void)ck_config_set_error(error, error_size, line,
+                        "too many directive arguments");
+                goto done;
+            }
 
-		while (isspace((unsigned char)*cursor))
-		{
-			cursor++;
-		}
+            if (ck_config_parse_token(&cursor,
+                    argument_storage[argc],
+                    sizeof(argument_storage[argc]),
+                    line, error, error_size) != 0)
+            {
+                goto done;
+            }
 
-		if (*cursor != '\0' && *cursor != '#')
-		{
-			(void)fclose(file);
-			return ck_config_set_error(error, error_size, line,
-					"unexpected characters after semicolon");
-		}
+            arguments[argc] = argument_storage[argc];
+            argc++;
+        }
 
-		directive = ck_config_find_directive(directives,
-				directive_count, directive_name);
-		if (directive == NULL || directive->handler == NULL)
-		{
-			(void)fclose(file);
-			return ck_config_set_error(error, error_size, line,
-					"unknown or invalid directive");
-		}
+        while (isspace((unsigned char)*cursor))
+        {
+            cursor++;
+        }
 
-		for (i = 0; i < argc; i++)
-		{
-			arguments[i] = argument_storage[i];
-		}
+        if (*cursor != '\0' && *cursor != '#')
+        {
+            (void)ck_config_set_error(error, error_size, line,
+                    "unexpected characters after semicolon");
+            goto done;
+        }
 
-		if (directive->handler(config, argc, arguments,
-				line, error, error_size) != 0)
-		{
-			(void)fclose(file);
-			return -1;
-		}
-	}
+        directive = ck_config_find_directive(directives,
+                directive_count, directive_name);
+        if (directive == NULL || directive->handler == NULL)
+        {
+            (void)ck_config_set_error(error, error_size, line,
+                    "unknown or invalid directive");
+            goto done;
+        }
 
-	if (ferror(file))
-	{
-		(void)fclose(file);
-		return ck_config_set_error(error, error_size, line,
-				"error while reading configuration");
-	}
+        for (i = 0; i < argc; i++)
+        {
+            arguments[i] = argument_storage[i];
+        }
 
-	(void)fclose(file);
-	return 0;
+        if (directive->handler(&staged, argc, arguments,
+                line, error, error_size) != 0)
+        {
+            goto done;
+        }
+    }
+
+    if (ferror(file))
+    {
+        (void)ck_config_set_error(error, error_size, line,
+                "error while reading configuration");
+        goto done;
+    }
+
+    result = 0;
+
+done:
+    if (file != NULL)
+    {
+        if (fclose(file) != 0 && result == 0)
+        {
+            if (error != NULL && error_size > 0)
+            {
+                (void)snprintf(error, error_size,
+                        "error closing configuration: %s", strerror(errno));
+            }
+            result = -1;
+        }
+    }
+
+    if (result == 0)
+    {
+        ck_config_t previous = *config;
+        *config = staged;
+        memset(&staged, 0, sizeof(staged));
+        ck_config_destroy(&previous);
+    }
+    else
+    {
+        ck_config_destroy(&staged);
+    }
+
+    return result;
 }
 
 int ck_config_dump(const ck_config_t *config)

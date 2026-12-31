@@ -37,6 +37,8 @@ CKARTA_PE_AUDIT_ROOT_OK=/e/coding/Ckarta/build/debug/tests/openssl-import-probe.
 CKARTA_PE_MITIGATIONS_OK flags=00000160 required=HIGH_ENTROPY_VA,DYNAMIC_BASE,NX_COMPAT
 CKARTA_PE_IMPORT_CLOSURE_OK roots=1
 CKARTA_OPENSSL_APP_LOCAL_LOAD_OK image=/e/coding/Ckarta/build/debug/tests/openssl-import-probe.exe path_scope=System32
+CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/iocp-network-shutdown.exe dll=libcrypto-4-x64.dll source=/ucrt64/bin/libcrypto-4-x64.dll
+CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/iocp-network-shutdown.exe dll=libssl-4-x64.dll source=/ucrt64/bin/libssl-4-x64.dll
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/iocp-tls-transport.exe dll=libcrypto-4-x64.dll source=/ucrt64/bin/libcrypto-4-x64.dll
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/iocp-tls-transport.exe dll=libssl-4-x64.dll source=/ucrt64/bin/libssl-4-x64.dll
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-engine.exe dll=libcrypto-4-x64.dll source=/ucrt64/bin/libcrypto-4-x64.dll
@@ -70,6 +72,7 @@ CKARTA_IOCP_CONNECTION_CONSUMER_DRAIN_BODY_ACK_OK
 CKARTA_IOCP_CONNECTION_CONSUMER_ADMITTED_LEASE_SHUTDOWN_OK
 CKARTA_IOCP_COMPLETION_ROUTER_MULTI_LISTENER_OK
 CKARTA_IOCP_COMPLETION_ROUTER_SEND_FALLBACK_OK
+CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_TRANSPORT_DRAIN_OK
 CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK
 CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK
 CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK
@@ -87,8 +90,8 @@ CKARTA_JAVA_READY
 CKARTA_JAVA_EXECUTOR_SATURATED
 CKARTA_JAVA_TASK_REJECTED request=805500 type=java.util.concurrent.RejectedExecutionException message=Task org.ckarta.bootstrap.CkartaRuntime$$Lambda/0x0000000021002a10@e2e606b rejected from java.util.concurrent.ThreadPoolExecutor@30f39991[Running, pool size = 1, active threads = 1, queued tasks = 16, completed tasks = 0]
 CKARTA_JAVA_EXECUTOR_RELEASED
-CKARTA_FATAL_JAVA_TASK_ERROR requeException in thread "pool-1-thread-1" st=805504
-java.lang.AssertionError: injected end-to-end task Error
+CKARTA_FATAL_JAVA_TASK_ERROR request=805504
+Exception in thread "pool-1-thread-1" java.lang.AssertionError: injected end-to-end task Error
 CKARTA_JAVA_STOP
 	at org.ckarta.bootstrap.CkartaRuntimeTestSupport.lambda$submitFatalErrorTask$2(CkartaRuntimeTestSupport.java:160)
 	at org.ckarta.bootstrap.CkartaRuntime.executeTask(CkartaRuntime.java:163)

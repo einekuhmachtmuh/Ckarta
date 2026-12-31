@@ -27,9 +27,9 @@ The root Makefile provides compatibility aliases: `make debug`, `make test`, `ma
 
 ## Current implementation boundary
 
-The executable `c/core/main.c` currently exercises configuration loading, JVM bootstrap, JNI request dispatch and the software-completion queue. Separate Windows components have their own tests: Winsock listener/connection ownership, AcceptEx dispatch, IOCP workers and shared router, HTTP ingress/egress adapters, TLS session/IOCP transport, and retryable network-stack shutdown.
+The executable `c/core/main.c` currently exercises configuration loading, pre-JVM OpenSSL server-context preparation, JVM bootstrap, JNI request dispatch and the software-completion queue. Separate Windows components have their own tests: Winsock listener/connection ownership, AcceptEx dispatch, IOCP workers and shared router, HTTP ingress/egress adapters, TLS session/IOCP transport, and retryable network-stack shutdown.
 
-Those network components are **not started by the executable's `main()`**. Production listener/configuration startup, the HTTP-to-Servlet request/response path, peer-certificate authentication and coordinated process/JVM shutdown remain pending. A successful component test must not be read as end-to-end server integration.
+Those network components are **not started by the executable's `main()`**. The main path only prepares a TLS `SSL_CTX`; it does not open a listener, accept TLS connections or establish authenticated peer identity. Before using the default `conf/ckarta.conf`, provision a PEM certificate chain at `conf/tls/server-chain.pem` and its matching unencrypted PEM private key at `conf/tls/server-key.pem` (or edit the paths). Do not use `tests/tls/fixtures/` credentials. `-t`/`-T` load and validate the pair before exit; `-T` redacts the private-key path. Production listener activation, the HTTP-to-Servlet request/response path, peer-certificate authentication and coordinated process/JVM shutdown remain pending. A successful component test must not be read as end-to-end server integration.
 
 Use [`docs/WORK_STATE.md`](docs/WORK_STATE.md) for the current boundary and open gates; use the specialist owners in the document map for contracts and implementation details.
 

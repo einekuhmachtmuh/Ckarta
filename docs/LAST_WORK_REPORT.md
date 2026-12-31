@@ -1,39 +1,33 @@
-# Ckarta transactional configuration loading — 2026-12-31
+# Last Work Report
 
-## Scope
+## Slice
 
-Implemented transactional loading for the existing C-owned startup configuration. The loader applies a file to a private staging copy and replaces the caller's current value only after the entire read/parse/handler/close sequence succeeds. No new public directive, TLS configuration, hot reload, runtime listener startup, network behavior, Java/JNI behavior or ABI was introduced.
+Required TLS server credential configuration and pre-JVM OpenSSL server-context preparation.
 
-## Mandatory startup and baseline
+## Baseline
 
-Completed root WORKING_RULES MANDATORY STARTUP in order: WORKING_RULES, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, live UCRT64-dev branch/tree/branches/PRs/CI, canonical owners, RFC/security/lifetime applicability, and bounded upstream reference-gap review.
-
-The baseline HEAD was 213d5f6462f6a5fcd3dfee7a8c4c963fe3be51bc; exact-head Windows UCRT64 Actions run #1339 / ID 52920035369 passed.
-
-The functional implementation commit is bd8f528392634b42c99d2ed4890d3fc98a16d08e. Exact-head Windows UCRT64 Actions run #1340 / ID 52920978296 completed successfully: environment verification, Debug Build/test, Release build, Clean and post-job cleanup all passed. The new CKARTA_CONFIG_LOAD_TRANSACTION_OK marker appeared exactly once.
-
-The final source/test commit is 9f78699cd0ec145cee886188d5dd30990e8af1c5; it only normalizes leading indentation in c/config/ck_config.c and tests/config_load_test.c to comply with the repository's Tab indentation rule. Its exact-head Windows UCRT64 Actions run #1342 / ID 52921354521 also completed successfully. Environment verification, Debug Build/test, Release build, Clean and post-job cleanup all passed. The job log contains exactly one CKARTA_CONFIG_LOAD_TRANSACTION_OK marker and exactly one Debug and Release CKARTA_BUILD_OK marker.
+- Branch: \`UCRT64-dev\`
+- Parent HEAD: \`ef28d19a25f75f25156eed98e54c4c57c9016723\`
+- Previous exact-head UCRT64 Actions run #1345 passed on that parent only; it does not verify this slice.
 
 ## Implementation
 
-- c/config/ck_config.c: clone the existing core-owned config fields into a staging object; direct every registered handler to the staging object; check read and close errors; commit by replacing the caller's config only after full success; discard staging on any failure.
-- c/config/ck_config.h: document the rollback guarantee and prohibit directive-handler external side effects.
-- tests/config_load_test.c and tests/config fixtures: verify failed partial parse/unknown directive preserves the previous config, malformed syntax and open errors preserve it, successful load commits a changed value, and a later failed load does not damage a committed value.
-- scripts/build.sh: run the consolidated configuration transaction regression.
-- docs/STARTUP_CONFIGURATION_RESEARCH.md and docs/BUILD_SYSTEM.md: record the transaction invariant and test boundary.
+- Added the required \`tls_certificate_chain\` / \`tls_private_key\` directive pair.
+- Extended the transactional configuration snapshot clone/destroy/rollback for both owned path strings and their configured flags.
+- Reject missing or partial TLS credential pairs before committing the configuration.
+- Prepare OpenSSL \`SSL_CTX\` in \`main()\` before JVM bootstrap; \`-t\` and \`-T\` now validate actual PEM/key material and local leaf certificate validity. Fail closed on missing, malformed or mismatched material. \`-T\` redacts the private-key path.
+- Added unit rollback tests and a main-level mismatched-key check that verifies failure before JVM startup.
+- Test-only PEM credentials are used only by the build-generated smoke configuration. The tracked default config points to operator-provisioned files under \`conf/tls/\`.
 
-## Reference and contract review
+## Security and upstream review
 
-Pinned Nginx 1.30.4 ngx_conf_parse() cleans up token/handler errors; ngx_init_cycle() constructs a separate cycle pool and module configuration, destroying the new pools on parse/init failure while leaving the old cycle un-replaced. Pinned Tomcat 11.0.25 Catalina.load() follows a server-lifecycle path, parses server.xml before calling Server.init(), and explicitly does not retry after load failure. Ckarta adopts only the prepare-then-commit invariant; no upstream implementation was copied.
+- Nginx separates server certificate loading from client trust, mTLS, CRL and OCSP configuration; Tomcat similarly separates server certificate/key material from client trust configuration. Ckarta keeps these responsibilities separate.
+- Nginx security-advisory history was reviewed for TLS 1.3 keepalive, early-data and SNI/client-certificate policy. These are regression prompts, not claims that Ckarta is vulnerable.
+- No HTTP parser/framing code changed (RFC 9112 implementation review not applicable to this slice). No Java/JNI/JVM semantics changed (OpenJDK source trace not applicable).
 
-RFC 9112 parser/framing, network I/O, socket ownership, and Java/JNI/JVM paths were not changed. The new staging allocation is freed on all error paths; the previous configuration is freed only after a successful commit. This is synchronous startup-time transaction behavior, not thread-safe publication or hot reload.
+## Explicit limits
 
-## Verification and limitations
-
-The final source/test commit's exact-head Windows UCRT64 run #1342 passed all workflow steps, including Debug Build/test, Release build, Clean and post-job cleanup. CKARTA_CONFIG_LOAD_TRANSACTION_OK, Debug CKARTA_BUILD_OK and Release CKARTA_BUILD_OK each appeared exactly once. The functional commit #1340 also passed; #1342 is the exact verification for the final C source/test tree.
-
-No local MSYS2/UCRT64 build or test was executed in this environment. The user's earlier local-test result predates this slice and is not used as evidence for it. This environment does not have access to the user's local Git checkout, so local uncommitted changes or local git status cannot be reported.
-
-## Documentation
-
-Updated STARTUP_CONFIGURATION_RESEARCH, BUILD_SYSTEM, WORK_STATE, WORK_LOG and this handoff. DOCUMENT_MAP was not changed because existing canonical ownership and routing remain correct.
+- This prepares a TLS server context only; it does not start a socket/listener or complete a handshake.
+- Peer trust, mTLS, SAN/reference-identity policy, revocation, SNI/HTTP authority binding, key ACL/renewal and production network ownership remain pending.
+- No local UCRT64 build/test is claimed from this environment. Exact-head Actions must verify the new code; the user's previous local test result is not carried forward as proof for this slice.
+- The remote repository cannot reveal the user's uncommitted local working tree.

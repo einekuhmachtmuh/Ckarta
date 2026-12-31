@@ -9,7 +9,7 @@ Product target: Windows x64 / MSYS2 UCRT64 only. The live Git tree is authoritat
 - `scripts/audit_pe_dependencies.sh`: recursive static import-closure audit rooted at the Ckarta executable. OpenSSL DLLs are staged app-local and treated as external leaf modules; JDK/OpenSSL internal import closures are not traversed.
 - `scripts/verify-windows-runtime.ps1`: manual release JNI/JVM smoke with child `PATH` restricted to Windows `System32`; this is not a separate clean-machine deployment test.
 - `.github/workflows/build-smoke.yml`: Windows 2022 / UCRT64 / JDK 21 build workflow.
-- `conf/`: startup configuration.
+- `conf/`: startup configuration; `conf/ckarta.conf` expects operator-provisioned PEM server chain/key files and must not point at test fixtures.
 - `third_party/nginx`, `third_party/tomcat`: pinned read-only reference source trees.
 
 ## Native C
@@ -20,7 +20,7 @@ Product target: Windows x64 / MSYS2 UCRT64 only. The live Git tree is authoritat
 - `net/`: standalone Winsock listener/connection owner, generation-protected registry, IOCP worker pool, AcceptEx dispatcher, downstream consumer, shared multi-listener router, HTTP ingress/egress adapters, per-connection TLS ingress adapter and retryable network-shutdown coordinator. These are not started by production `main()`.
 - `http/`: transport-independent HTTP/1.1 parser, chunked decoder, input and request-body FIFO.
 - `output/`: transport-independent response transaction and header serialization.
-- `tls/`: OpenSSL bounded-BIO server-session engine. It owns no SOCKET; peer authentication and production listener/configuration remain pending.
+- `tls/`: OpenSSL bounded-BIO server-session engine. It owns no SOCKET; `main()` now prepares its SSL_CTX from the required config paths but does not start a production listener. Peer authentication and listener integration remain pending.
 
 ## Java
 

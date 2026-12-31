@@ -140,6 +140,6 @@ Level 1 API、Level 2 semantics、Level 3 timing/concurrency semantics 必須遵
 
 ## 18. 啟動配置
 
-決策：Ckarta 採單一主設定檔 + C directive registry + 驗證後設定快照。第一版只實作 class_path；未來模組自行註冊設定指令，但不能使核心知道其協定。未採 Tomcat XML 物件樹，亦不複製 Apache 完整 configuration vector。
+決策：Ckarta 採單一主設定檔 + C directive registry + 驗證後設定快照。core directives 包含 `class_path`、`tls_certificate_chain` 與 `tls_private_key`；後兩者必須成對設定，並在 JVM bootstrap 前準備 OpenSSL server context。此 slice 不啟動 listener，也不宣稱 peer authentication；未來模組仍可註冊自身設定指令，但不能使核心知道其協定。未採 Tomcat XML 物件樹，亦不複製 Apache 完整 configuration vector。
 
 完整研究見 docs/STARTUP_CONFIGURATION_RESEARCH.md。

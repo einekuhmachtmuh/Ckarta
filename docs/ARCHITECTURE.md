@@ -38,11 +38,11 @@ No IOCP worker may execute Servlet application code. Native and Java queues are 
 
 ## 4. Current implementation boundary
 
-The current executable is a JNI/software-completion smoke path: C main loads and validates configuration, bootstraps the Windows JDK, dispatches a bounded Java task, receives value-only completion records through a dedicated software IOCP and performs controlled shutdown.
+The current executable is a JNI/software-completion smoke path: C main loads and validates configuration, prepares an OpenSSL server `SSL_CTX` from the required PEM certificate-chain/private-key pair, bootstraps the Windows JDK, dispatches a bounded Java task, receives value-only completion records through a dedicated software IOCP and performs controlled shutdown. The context is not attached to a listener.
 
 The repository also contains separately built and tested components for IPv4 Winsock listener/connection ownership, AcceptEx dispatch, a bounded generation-protected registry/consumer, network IOCP workers, a shared multi-listener completion router, HTTP ingress/egress adapters, a bounded-BIO OpenSSL TLS server engine, a per-connection TLS/IOCP adapter, and a retryable process-level network shutdown coordinator. These form component-level paths and loopback tests; they are not wired into production `main()`.
 
-The TLS engine supports TLS 1.2+, an HTTP/1.1 ALPN policy, bounded ciphertext/plaintext handling and authenticated `close_notify`. Local server-leaf validity dates are checked. Peer trust, peer certificate/time/revocation validation, reference identity, server SAN coverage, SNI/certificate selection, HTTP authority binding and mTLS remain unimplemented.
+The TLS engine supports TLS 1.2+, an HTTP/1.1 ALPN policy, bounded ciphertext/plaintext handling and authenticated `close_notify`. Startup config now requires a PEM chain/key pair and `main()` prepares the server context before JVM bootstrap; this checks key match and local server-leaf validity dates only. Peer trust, peer certificate/time/revocation validation, reference identity, server SAN coverage, SNI/certificate selection, HTTP authority binding and mTLS remain unimplemented.
 
 ## 5. Removed legacy implementation
 
@@ -52,7 +52,7 @@ The former Linux/POSIX socket, readiness/eventfd transport, pthread and Linux-sp
 
 The following are not complete:
 
-1. Production TLS listener configuration, certificate selection and peer-authentication policy.
+1. Production TLS listener activation, SAN/name and certificate-selection policy, peer-authentication and authority-binding policy.
 2. Startup/rollback that assembles listener, router, consumer, TLS transports and network shutdown ownership under one process owner.
 3. Request identity and lifetime propagation from production HTTP parsing through JNI/Servlet dispatch.
 4. Production response status/close policy, Servlet response facade and deterministic application-level backpressure.

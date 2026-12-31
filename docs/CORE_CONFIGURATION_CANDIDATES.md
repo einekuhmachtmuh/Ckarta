@@ -94,7 +94,7 @@ Ckarta 應優先讓「硬上限」可驗證，而不是提供大量微調參數�
 候選：
 
 - default TLS listener (enabled by default; not a compile-time optional module)
-- certificate/key material reference
+- ~~certificate/key material reference~~ — the initial single-server-context PEM path pair is implemented by `tls_certificate_chain` and `tls_private_key`; SAN/name, trust, revocation, SNI and multi-certificate policy remain future work.
 - protocol version policy
 - cipher policy
 - client certificate policy
@@ -243,4 +243,4 @@ static file、proxy/upstream、observability。
 P3：
 platform-specific tuning。
 
-截至本文件版本，以上全部仍為未實作候選。
+截至本文件版本，除本節所述單一 TLS server-context PEM certificate-chain/private-key path pair 外，以上仍為未實作候選。該 pair 僅完成設定引用、transactional ownership 與 SSL_CTX prepare，不代表 listener 或 peer authentication 已完成。

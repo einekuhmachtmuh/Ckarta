@@ -112,4 +112,4 @@ https://docs.oracle.com/en/java/javase/21/docs/specs/jni/invocation.html
 
 ## 9. 配置載入閘門
 
-CONFIG_FILE_LOADED 表示已成功讀取主設定檔；NATIVE_CONFIG_VALIDATED 表示語法、指令參數與目前實作可證明的安全條件均通過。只有到 NATIVE_CONFIG_READY 才能把設定快照交給 JVM／native runtime。任何設定錯誤都必須在建立不可逆 runtime state 前 fail closed。
+CONFIG_FILE_LOADED 表示已成功讀取主設定檔；NATIVE_CONFIG_VALIDATED 表示語法、指令參數與目前實作可證明的安全條件均通過。現行 gate 包含 `tls_certificate_chain`／`tls_private_key` 成對存在；`main()` 隨後在 JVM bootstrap 前以 `ck_tls_server_init()` prepare SSL_CTX，載入 PEM、檢查 key pair 與 local leaf validity，失敗即退出。`-t`／`-T` 也會準備並釋放該 context。這仍不建立 listener、完成 handshake 或進入 NETWORK_READY。只有到 NATIVE_CONFIG_READY 才能把設定快照交給 JVM／native runtime。任何設定錯誤都必須在建立不可逆 runtime state 前 fail closed.

@@ -10,12 +10,14 @@ C main
 → 語法驗證
 → 指令語意驗證
 → 建立 C-owned configuration snapshot（C 擁有的設定快照）
+→ 驗證 TLS certificate-chain/private-key 必須成對設定
+→ prepare OpenSSL server SSL_CTX，載入 PEM 並檢查 key pair 與 local leaf validity
 → JVM bootstrap
 → Java Servlet container init
 → network runtime init
 → RUNNING
 
-目前不實作設定熱重載；但設定資料結構先按 immutable snapshot（不可變快照）設計，使未來可建立 new snapshot → validate → prepare → atomically switch ownership 的重載模型。
+目前不實作設定熱重載；但設定資料結構先按 immutable snapshot（不可變快照）設計，使未來可建立 new snapshot → validate → prepare → atomically switch ownership 的重載模型。設定快照保存 TLS path strings，不保存 private-key bytes；OpenSSL `SSL_CTX` 在 prepare 階段載入並持有解析後的 certificate/key material。
 
 第一版設定語法採接近 Nginx／Apache 的 directive（指令）形式：
 
@@ -149,9 +151,15 @@ Tomcat 的優點是：
 
 conf/ckarta.conf
 
-目前最小 directive：
+目前 core directives：
 
+```text
 class_path "build/classes";
+tls_certificate_chain "conf/tls/server-chain.pem";
+tls_private_key "conf/tls/server-key.pem";
+```
+
+`tls_certificate_chain` 與 `tls_private_key` 必須同時存在；設定載入最後的 cross-field validation 會拒絕缺少任一者的檔案。main() 在 JVM bootstrap 前呼叫 `ck_tls_server_init()`，實際載入 PEM、檢查 certificate/private-key pair 及 local leaf validity；`-t`／`-T` 也執行相同的資源準備檢查。這不會啟動 listener 或 TLS handshake。`-T` 的設定 dump 會 redacted private-key path。
 
 class_path 是 C-side bootstrap 設定，因為 JVM 建立前 C 必須已知道 Java class path。
 
@@ -168,7 +176,7 @@ class_path 是 C-side bootstrap 設定，因為 JVM 建立前 C 必須已知道 
 
 ## 7. 為何採設定快照
 
-目前 ck_config_load_file() 以目前 ck_config_t 的 owning fields 建立 staging copy；所有 directive handler 都只作用於 staging copy。只有在完整讀取、語法解析及所有 directive handler 成功，且檔案關閉未回報錯誤後，才將 staging configuration 提交並釋放舊值。任何開檔、讀取、語法、未知 directive、handler 或關閉錯誤都丟棄 staging copy，保留呼叫者原本的設定值及 configured flags。
+目前 ck_config_load_file() 以目前 ck_config_t 的 owning fields 建立 staging copy；clone/destroy 明確涵蓋 `class_path`、`tls_certificate_chain_path` 與 `tls_private_key_path` 三個 owning strings 及其 configured flags。所有 directive handler 都只作用於 staging copy。只有在完整讀取、語法解析、所有 directive handler 成功、TLS chain/key pair cross-field validation 通過，且檔案關閉未回報錯誤後，才將 staging configuration 提交並釋放舊值。任何開檔、讀取、語法、未知 directive、handler 或關閉錯誤都丟棄 staging copy，保留呼叫者原本的設定值及 configured flags。
 
 這是 startup-time、single-threaded configuration transaction，不是 thread-safe atomic publication，也不代表已實作 hot reload。Directive handlers 必須只修改傳入的 staging configuration，不得在驗證完成前建立 listener、JVM、worker 或執行其他外部 side effect。未來擴充 ck_config_t 的 owning fields 時，必須同步擴充 clone/destroy 邏輯；新增 module-owned state 前則須另定義其 staging/commit ownership，不得假設淺複製即可回復。
 
@@ -291,7 +299,7 @@ optional module
 
 ## 12. 路徑基準
 
-目前 class_path 相對路徑依程序 current working directory（目前工作目錄）解析。
+目前 `class_path`、`tls_certificate_chain` 與 `tls_private_key` 相對路徑均依程序 current working directory（目前工作目錄）解析。
 
 不把這個行為假裝成 Nginx prefix 或 Tomcat catalina.base。
 

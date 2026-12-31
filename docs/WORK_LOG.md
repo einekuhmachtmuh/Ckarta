@@ -1163,3 +1163,25 @@ make: *** [Makefile:10: test] Error 1
 - Environment verification, Debug Build/test, Release build, generated-build cleanup and all post-job cleanup steps completed successfully.
 - The job log contains exactly one CKARTA_CONFIG_LOAD_TRANSACTION_OK marker, exactly one CKARTA_BUILD_OK mode=debug marker, and exactly one CKARTA_BUILD_OK mode=release marker. The PE import-closure audit marker appears three times for the product and relevant test/probe executables; this is expected by the build targets, not a duplicate config-test result.
 - The only source/test change after the previously functionally verified bd8f528 commit was leading-whitespace normalization in c/config/ck_config.c and tests/config_load_test.c to comply with the repository's Tab indentation rule. No behavior was changed by that follow-up.
+
+
+## 2026-12-31 — TLS credential configuration and pre-JVM SSL_CTX preparation
+
+Baseline: branch \`UCRT64-dev\`, source HEAD \`ef28d19a25f75f25156eed98e54c4c57c9016723\`; previous exact-head UCRT64 Actions run #1345 passed before this slice. That prior run is not evidence for the changes below.
+
+Scope:
+- Added required paired directives \`tls_certificate_chain\` and \`tls_private_key\`; the loader rejects absent/partial pairs before committing the staging configuration.
+- Extended \`ck_config_t\` ownership, clone/rollback and destruction to both new path strings and configured flags.
+- \`main()\` now prepares the OpenSSL server context before JVM bootstrap and during \`-t\`/\`-T\`; PEM loading, private-key match and local leaf validity failure are fatal. No plaintext fallback is added. \`-T\` redacts the private-key path.
+- Added config rollback cases for no TLS pair and a partial pair, plus a main-level mismatched-key regression that must fail before JVM startup.
+- Kept test certificates/keys confined to test fixtures and the build-generated smoke configuration. The tracked default config points to operator-provisioned files.
+
+Bounded upstream review:
+- Nginx 1.30.4 \`ngx_http_ssl_module.c\` and \`ngx_event_openssl.c\`: server chain/key loading is separate from client trust, client-certificate verification, CRL and OCSP configuration; certificate/chain ownership lasts through SSL_CTX cleanup, with explicit failure cleanup.
+- Tomcat 11.0.25 \`OpenSSLContext.java\` / \`SSLHostConfigCertificate.java\`: server certificate/key/chain and client trust/verification are separate inputs.
+- Nginx security advisories CVE-2026-141128 (TLS 1.3 keepalive), CVE-2026-132779 (early data) and CVE-2026-120967 (SNI/client-cert policy) are regression prompts only. No Ckarta exposure or version equivalence is inferred. This slice changes neither HTTP framing nor keepalive/body ownership.
+- RFC 9112 parsing/framing code is untouched. No Java/JNI/JVM behavior changed, so an OpenJDK/HotSpot source trace is not applicable.
+
+Verification boundary at commit preparation:
+- This environment has no local MSYS2 UCRT64 checkout/toolchain; no local compile or test is claimed for this slice.
+- Exact-head GitHub Actions status must be checked after commit. The user's previous local test result refers to the previous implementation state, not this new code.

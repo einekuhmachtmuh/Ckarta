@@ -21,8 +21,8 @@ IPv4/IPv6-only Winsock/IOCP listener support and TLS 1.3 no-SNI IPv6 loopback co
 ## Verification
 
 - New marker: CKARTA_IOCP_TLS_TRANSPORT_IPV6_NO_SNI_IP_ID_OK.
-- The immediately preceding source/test baseline on commit 1b15c206d8a6dae67737f551b0991e29c1215018 passed workflow #1386 / ID 52994740458; that older run does not verify this slice.
-- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow for this source/documentation commit is pending at report creation. The editing environment has no local MSYS2 UCRT64 compiler/runtime, so no local product compile or Windows test is claimed.
+- Exact source/test commit `ce79d565ea2c27a503b5026a50db95219487ee52` passed exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1388 / ID 52996575009](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52996575009): environment verification, Debug build/test, Release build, PE import-closure and mitigation audits, clean and post-job cleanup all succeeded. The log contains exactly one each of the IPv4 no-SNI marker, IPv6 no-SNI marker, loopback aggregate marker, TLS-engine IPv4/IPv6 memory-BIO marker and TLS engine marker; Debug and Release each emitted `CKARTA_BUILD_OK`. The negative-path Java task `AssertionError` was deliberately injected by the existing regression and its expected markers passed; the workflow conclusion is `success`.
+- The editing environment has no local MSYS2 UCRT64 compiler/runtime, so no local product compile or Windows test is claimed.
 
 ## Remaining boundaries
 

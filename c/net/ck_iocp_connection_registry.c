@@ -274,6 +274,23 @@ int ck_net_connection_registry_try_acquire_admitted(
 	 * and prevents begin_shutdown from completing. Do not enter admission again:
 	 * shutdown may already have closed new admission while waiting for caller.
 	 */
+#if defined(CKARTA_TEST_BUILD)
+	/*
+	 * Deterministically expose the interval after registry publication and
+	 * before this nonblocking lookup's try-lock. Product builds omit the gate.
+	 */
+	if (registry->test_try_acquire_entered_event != NULL
+			&& registry->test_try_acquire_resume_event != NULL)
+	{
+		if (!SetEvent(registry->test_try_acquire_entered_event)
+				|| WaitForSingleObject(
+						registry->test_try_acquire_resume_event, INFINITE)
+						!= WAIT_OBJECT_0)
+		{
+			return -ERROR_GEN_FAILURE;
+		}
+	}
+#endif
 	if (!TryEnterCriticalSection(&registry->lock))
 	{
 		return -ERROR_BUSY;

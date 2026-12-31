@@ -11,6 +11,11 @@ typedef struct ck_net_connection_registry
 	void *entries;
 	CRITICAL_SECTION lock;
 	DWORD capacity;
+#if defined(CKARTA_TEST_BUILD)
+	/* Gate reached after consumer admission, immediately before registry try-lock. */
+	HANDLE test_try_acquire_entered_event;
+	HANDLE test_try_acquire_resume_event;
+#endif
 	int initialized;
 } ck_net_connection_registry_t;
 

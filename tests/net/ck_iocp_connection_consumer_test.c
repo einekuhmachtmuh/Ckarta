@@ -528,6 +528,8 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	SOCKET second_client = INVALID_SOCKET;
 	HANDLE lock_thread;
 	HANDLE second_lock_thread;
+	HANDLE registry_try_acquire_entered_event = NULL;
+	HANDLE registry_try_acquire_resume_event = NULL;
 	uintptr_t thread_value;
 
 	memset(&runtime, 0, sizeof(runtime));
@@ -597,9 +599,22 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(CloseHandle(gate.release_event));
 
 	/*
-	 * Repeat with the registry lock: consumer admission succeeds, but the
-	 * admitted registry lease try-acquire is still nonblocking and deferred.
+	 * Pause inside the admitted registry try-acquire after registry_publish
+	 * has completed. Only then let another thread acquire registry->lock, so
+	 * the try-lock itself (not the earlier publish()) deterministically fails.
 	 */
+	registry_try_acquire_entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	registry_try_acquire_resume_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(registry_try_acquire_entered_event != NULL
+			&& registry_try_acquire_resume_event != NULL);
+	registry.test_try_acquire_entered_event =
+			registry_try_acquire_entered_event;
+	registry.test_try_acquire_resume_event =
+			registry_try_acquire_resume_event;
+	second_client = ck_net_consumer_connect(&local_address);
+	assert(WaitForSingleObject(registry_try_acquire_entered_event, 5000)
+			== WAIT_OBJECT_0);
+
 	gate.lock = &registry.lock;
 	gate.entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 	gate.release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -609,7 +624,7 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(thread_value != 0);
 	second_lock_thread = (HANDLE)thread_value;
 	assert(WaitForSingleObject(gate.entered_event, 5000) == WAIT_OBJECT_0);
-	second_client = ck_net_consumer_connect(&local_address);
+	assert(SetEvent(registry_try_acquire_resume_event));
 	ck_net_consumer_wait_pending_publish(&dispatch);
 	EnterCriticalSection(&dispatch.lock);
 	assert(dispatch.pending_publish);
@@ -649,6 +664,10 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	ck_net_consumer_drain_until_idle(&consumer);
 	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
 	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
+	registry.test_try_acquire_entered_event = NULL;
+	registry.test_try_acquire_resume_event = NULL;
+	assert(CloseHandle(registry_try_acquire_entered_event));
+	assert(CloseHandle(registry_try_acquire_resume_event));
 	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
 	assert(ck_net_listener_destroy(&listener) == 0);
 	assert(ck_net_iocp_connection_consumer_destroy(&consumer) == 0);

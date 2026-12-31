@@ -524,7 +524,7 @@ int ck_net_iocp_tls_transport_completion(
 	ck_net_io_result_release(&io_result);
 	if (transport->state != CK_NET_TLS_TRANSPORT_FAILED)
 	{
-		ck_net_iocp_tls_transport_pump_locked(transport);
+		ck_net_tls_transport_pump_locked(transport);
 	}
 	LeaveCriticalSection(&transport->lock);
 
@@ -574,7 +574,7 @@ int ck_net_iocp_tls_transport_read_plaintext(
 				% CK_NET_TLS_PLAINTEXT_CAPACITY;
 		transport->plaintext_size -= amount;
 		*bytes_read = amount;
-		ck_net_iocp_tls_transport_pump_locked(transport);
+		ck_net_tls_transport_pump_locked(transport);
 	}
 	else if (transport->state == CK_NET_TLS_TRANSPORT_FAILED)
 	{

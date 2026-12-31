@@ -1033,3 +1033,9 @@ make: *** [Makefile:10: test] Error 1
 - Updated EVENT_BACKEND, CONNECTION_OWNERSHIP, THREAD_MODEL, SECURITY_BASELINE, BUILD_SYSTEM, WORKING_TREE, WORK_STATE, REFERENCE_SOURCES and LAST_WORK_REPORT. The shared completion router, process shutdown coordinator and production startup remain separate; no peer-authentication gate was lifted.
 - Bounded review: pinned Nginx 1.30.4 TLS handshake/receive/send paths and Tomcat 11.0.25 OpenSSLEngine wrap/unwrap/shutdown and endpoint stop paths. Adopted explicit pump/backpressure/close-notify/quiescence principles, not their readiness or Java SSLEngine topology. No upstream code copied.
 - No local MSYS2 UCRT64 build/test ran in this environment. New source/test compile and loopback outcome remain PENDING until exact-commit Windows UCRT64 Actions completes; no result is fabricated.
+
+## 2026-12-31 — Diagnose and correct first IOCP TLS adapter CI compile failure
+
+- Exact-commit Windows UCRT64 Actions run [#1319 / ID 52889299587](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/52889299587) matched adapter implementation commit `58bfe2b370052cd2efa30e06d392c972e805d2a8`.
+- Environment verification passed: MSYS2 UCRT64, x86_64-w64-mingw32 GCC 16.2.0, Temurin OpenJDK 21.0.13.1. `bash scripts/build.sh debug` failed to compile `c/net/ck_iocp_tls_transport.c:527:17` because the completion callback called the misspelled `ck_net_iocp_tls_transport_pump_locked()`; the defined helper is `ck_net_tls_transport_pump_locked()`. A second occurrence existed in the plaintext-drain path. GCC reported an implicit declaration under the strict build. The first failing stage was compile; no tests ran, and Release/Clean were skipped. Post-job cleanup succeeded.
+- Corrected both occurrences of the identifier in the source. The follow-up exact-commit workflow remains PENDING; no compile or test pass is claimed until its result is read.

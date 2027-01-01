@@ -49,16 +49,22 @@ JAVA_HOME_UNIX="$(cygpath -au "$JAVA_HOME_INPUT")"
   fail "missing Windows JDK JNI header: $JAVA_HOME_UNIX/include/jni.h"
 [[ -f "$JAVA_HOME_UNIX/include/win32/jni_md.h" ]] ||
   fail "missing Windows JDK JNI platform header: $JAVA_HOME_UNIX/include/win32/jni_md.h"
-JAVAC_VERSION="$("$JAVA_HOME_UNIX/bin/javac.exe" -version 2>&1)"
+JAVAC="$JAVA_HOME_UNIX/bin/javac.exe"
+[[ -f "$JAVAC" ]] || fail "missing Windows JDK 21 javac.exe: $JAVAC"
+[[ -f "$JAVA_HOME_UNIX/bin/server/jvm.dll" ]] ||
+  fail "missing Windows JDK 21 JVM library: $JAVA_HOME_UNIX/bin/server/jvm.dll"
+JAVAC_VERSION="$("$JAVAC" -version 2>&1)"
 [[ "$JAVAC_VERSION" == "javac 21"* ]] ||
   fail "expected Windows JDK 21, found: $JAVAC_VERSION"
 
 BUILD_ROOT="$ROOT/build/clang64-sanitizer"
 TEST_DIR="$BUILD_ROOT/tests"
+JAVA_TEST_DIR="$BUILD_ROOT/java-test-classes"
+JAVA_TEST_DIR_WIN="$(cygpath -am "$JAVA_TEST_DIR")"
 [[ ! -L "$ROOT/build" ]] || fail "repository build/ must not be a symlink"
 [[ ! -L "$BUILD_ROOT" ]] || fail "sanitizer build directory must not be a symlink"
 rm -rf -- "$BUILD_ROOT"
-mkdir -p "$TEST_DIR"
+mkdir -p "$TEST_DIR" "$JAVA_TEST_DIR"
 
 export PATH="$MINGW_PREFIX/bin:$PATH"
 export ASAN_OPTIONS="detect_leaks=0:halt_on_error=1"
@@ -147,9 +153,24 @@ run_expected_failure() {
 run_expected_failure address "AddressSanitizer: heap-buffer-overflow"
 run_expected_failure undefined "signed integer overflow"
 
+JAVA_TEST_SOURCES_WIN=()
+for source in \
+  "$ROOT/java/org/ckarta/connector/NativeRequest.java" \
+  "$ROOT/java/org/ckarta/bootstrap/CkartaRuntime.java" \
+  "$ROOT/tests/java/CkartaRuntimeTestSupport.java"; do
+  [[ -f "$source" ]] || fail "missing JNI integration Java source: $source"
+  JAVA_TEST_SOURCES_WIN+=("$(cygpath -aw "$source")")
+done
+MSYS2_ARG_CONV_EXCL='*' "$JAVAC" --release 21 -d "$JAVA_TEST_DIR_WIN" \
+  "${JAVA_TEST_SOURCES_WIN[@]}"
+printf 'CKARTA_SANITIZER_JAVA_BRIDGE_CLASSES_OK release=21 classes=3\n'
+
 compile_test config-load tests/config_load_test.c c/config/ck_config.c
 compile_test error tests/error/ck_error_test.c c/error/ck_error.c
 compile_test jni-completion-status tests/jni/ck_runtime_completion_test.c \
+  c/jni/ck_jni_runtime.c c/jni/ck_request.c c/completion/ck_completion_queue.c \
+  c/error/ck_error.c c/http/ck_http_parser.c
+compile_test jni-rejection-integration tests/jni/ck_runtime_rejection_integration_test.c \
   c/jni/ck_jni_runtime.c c/jni/ck_request.c c/completion/ck_completion_queue.c \
   c/error/ck_error.c c/http/ck_http_parser.c
 compile_test request-lifecycle tests/request_lifecycle_test.c \
@@ -218,8 +239,9 @@ compile_test tls-engine tests/tls/ck_tls_engine_test.c c/tls/ck_tls_engine.c
 
 run_test() {
   local name="$1"
+  shift
   printf 'CKARTA_SANITIZER_TEST_START test=%s\n' "$name"
-  "$TEST_DIR/$name.exe"
+  "$TEST_DIR/$name.exe" "$@"
   printf 'CKARTA_SANITIZER_TEST_OK test=%s\n' "$name"
 }
 
@@ -246,7 +268,8 @@ run_test http-input
 run_test http-request-body
 run_test http-response
 run_test tls-engine
+run_test jni-rejection-integration "$JAVA_TEST_DIR_WIN"
 
-printf 'CKARTA_CLANG64_ASAN_UBSAN_OK target=%s tests=23\n' "$CLANG_TARGET"
+printf 'CKARTA_CLANG64_ASAN_UBSAN_OK target=%s tests=24\n' "$CLANG_TARGET"
 printf '%s\n' \
-  'CKARTA_SANITIZER_SCOPE=instrumented native C test executables; no product build, Java tests, JNI executor-rejection integration, JVM/OpenSSL/Windows system DLL instrumentation, leak detection or TSan'
+  'CKARTA_SANITIZER_SCOPE=23 instrumented standalone native C tests plus one instrumented native JNI integration executable using Windows JDK 21; Java bytecode and HotSpot/JVM, OpenSSL and Windows system DLLs are not instrumented; no product build or full Java unit suite; leak detection disabled; TSan not run'

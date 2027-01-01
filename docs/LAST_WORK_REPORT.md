@@ -2,39 +2,39 @@
 
 ## Slice
 
-Deepen the native memory allocation research using Ckarta's security contracts and pinned NGINX, Tomcat and OpenJDK/JNI source evidence; clarify whether Ckarta needs an independent memory pool.
+Add a verified Windows-native ASan/UBSan diagnostic test profile in MSYS2 CLANG64, while preserving UCRT64 as the sole product compiler/profile.
 
 ## Baseline and mandatory startup
 
-- Completed mandatory startup in the prescribed order: root WORKING_RULES, docs/WORK_PROMPT.txt, docs/DOCUMENT_MAP.md, docs/WORK_STATE.md, live branch/HEAD/tree/working-tree availability/branches/PRs/CI, then the task-routed canonical memory, security, runtime, project-contract §21, JNI, connection ownership, thread, build, reference, evidence and Markdown documents.
-- Branch: UCRT64-dev; pre-slice HEAD: 253ee219cdb93dac6c32e9fa310e30f410a2a5f0; no open PRs. Only the remote committed tree was available. GitHub does not expose a local working-tree state; no local checkout or MSYS2 UCRT64 toolchain was available.
-- The earlier direct source inventory at 0f1dbc2764b325db6af9de04615df7ec905b07e0 remains current: comparison shows only documentation commits between that source baseline and pre-slice HEAD.
-- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow #1415 / ID 53082838704 passed UCRT64/JDK verification, Debug build/test, Release build, clean and post-job cleanup. It predates this documentation-only slice.
+- Followed the mandatory startup order: root `WORKING_RULES`; `docs/WORK_PROMPT.txt`; `docs/DOCUMENT_MAP.md`; `docs/WORK_STATE.md`; live branch, HEAD, tree, PR/branch and CI state; then the task-routed build, security, project-contract, evidence, runtime, reference, naming and Markdown documents.
+- Branch: `UCRT64-dev`. Pre-slice HEAD: `b36246eeb127b1b753e0ea7b8623247d490a9490`. No open PRs. The GitHub remote tree was available, but no local checkout or MSYS2 terminal was available to inspect or run. Therefore this report makes no local build/test claim.
+- The pre-slice exact-head UCRT64 workflow #1431 / ID 53088124008 passed before this slice.
 
-## Findings and decision
+## Decision and implementation
 
-- Mature-server memory failures repeatedly arise from lifetime/reference accounting, duplicate retirement, overflow/bounds, uninitialized state, cross-request reuse and unbounded resource growth—not from the allocator API name.
-- NGINX's request pool makes request-scope allocation efficient but does not protect against premature pool reclamation. CVE-2026-97205 shows an 8-bit asynchronous-operation counter wrapping while operations still reference the request pool; CVE-2026-137663 shows duplicate request-body discard decrementing a request reference count twice.
-- Tomcat provides distinct examples: HTTP/2 request/response recycling must wait for StreamProcessor completion and be exactly once; direct buffers and channel caches have separate memory budgets; thread context class-loader retention is a reachability leak; JNI/OpenSSL contexts require coordinated Java Cleaner, APR pool, OpenSSL handle and active-connection lifetimes.
-- OpenJDK 21.0.8 and 21.0.11 HotSpot source tags show the JNI DirectByteBuffer constructor creates a view with no Cleaner/attachment for the caller-supplied address. Java GC does not own or free Ckarta's native storage. NMT does not track arbitrary JNI-library or third-party native allocations. The actual vendor Windows JDK binary's byte-for-byte correspondence to these tags was not independently established.
-- Ckarta's current JNI smoke uses request-owned metadata storage and bodyless GET requests; production Java body streaming is not proven. The native 64 KiB SPSC body FIFO is a staging primitive, not the production Servlet body owner. IOCP receive/send submissions allocate operation records and buffers that must remain stable until completion retirement and result release.
-- Peer-reviewed Llorente-Vazquez et al. (IEEE Access, 2023) and Lu et al. (ASPLOS, 2008) provide general concurrency/memory-corruption context only; they do not establish a Ckarta vulnerability or product-specific prevalence.
-- Decision: retain UCRT/CRT malloc/calloc/free for ordinary Ckarta allocations. Do not add an independent process-wide memory pool/private heap now. A bounded IOCP operation cache and a request-scope arena are conditional future experiments only, gated by explicit owner/lifetime, hard byte caps, failure behavior and reproducible UCRT64 benchmarks.
+- Keep Windows x64 MSYS2 UCRT64 (MinGW-w64 GCC + UCRT) unchanged as the product toolchain. CLANG64 is a separate native diagnostic profile, not an alternative product compiler.
+- Added `scripts/build-clang64-sanitizers.sh`, `tests/sanitizers/sanitizer_runtime_probe.c` and an independent `clang64-asan-ubsan` job to `.github/workflows/build-smoke.yml`.
+- The script verifies the CLANG64 environment, Windows x64 GNU target, compiler-rt ASan/UBSan runtime artefacts, CLANG64 OpenSSL DLLs and Windows JDK 21 JNI headers; compiles and links with Clang/LLD; runs explicit ASan/UBSan negative probes; then builds and runs 23 native C test executables.
+- Diagnostic flags: `-O1 -g3 -fno-omit-frame-pointer -fno-optimize-sibling-calls -fno-inline-functions -fsanitize=address,undefined -fno-sanitize-recover=undefined`. The no-inline flag resolved the HTTP parser test harness stack-overflow under ASan without disabling checks or increasing the Windows stack.
+- No production C/Java source, ABI, public interface, HTTP semantics, ownership rule or UCRT64 product build behavior changed.
 
-## Documentation changes
+## Verification
 
-- Expanded docs/MEMORY_ALLOCATION_RESEARCH.md with the NGINX/Tomcat/OpenJDK root-cause comparison, Ckarta-specific ownership map, optimization candidates, pool decision, diagnostics and peer-reviewed cross-check.
-- Updated docs/rules/RUNTIME_ENGINEERING.md §8, docs/JNI_ABI.md §13, docs/SECURITY_BASELINE.md, docs/DESIGN_DECISIONS.md, docs/REFERENCE_SOURCES.md and docs/WORK_STATE.md.
-- Appended docs/WORK_LOG.md and replaced this handoff.
-- docs/DOCUMENT_MAP.md remains unchanged: existing ownership and task routing remain correct.
+- Exact source/test HEAD `c8f27087a46b0a3f8dd8cd595782a9d42ca6cabc` passed Windows workflow [#1434 / ID 53089743570](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53089743570); both jobs completed successfully.
+- UCRT64/OpenJDK 21 job: environment verification, Debug build/test, Release build, clean and post-job cleanup all passed.
+- CLANG64 job: MSYS2 Clang/compiler-rt/LLD 23.1.8-2, OpenSSL 4.1.1-3, Windows x64 GNU target and Temurin JDK 21.0.13.1 verified. The ASan heap-buffer-overflow probe and UBSan signed-integer-overflow probe emitted the expected diagnostics. All 23 native C test executables compiled and ran, including HTTP parser/chunked/input/request body/response and IOCP/TLS tests. Final marker: `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=23`.
+- Earlier attempts were not hidden: #1432 failed because `javac` was missing from MSYS2's minimal PATH (fixed by using `JAVA_HOME` directly); #1433 then exposed an ASan stack-overflow in the HTTP parser test harness (fixed by `-fno-inline-functions`). The final #1434 exact-head run passed both jobs.
+- The test profile instruments native C test executables only. It does not build the product with CLANG64 or run Java tests / JNI executor-rejection integration; HotSpot/JVM, OpenSSL and Windows system DLLs are not instrumented. Leak detection is disabled; LLVM TSan's platform list does not include Windows. No fuzz, resource-exhaustion, Servlet 6.1 TCK, clean-machine deployment or benchmark was run.
+- All results above are remote Windows CI results. No local UCRT64/CLANG64 build or test is claimed.
 
-## Verification and limitations
+## Documentation and ownership
 
-- Read back the edited documents and checked their links, headings, ownership routing, cross-references and changed paths. Comparison against pre-slice HEAD shows documentation-only changes; no C/Java source, tests, allocator implementation, build profile, ABI layout or runtime behavior changed.
-- The prior exact-head workflow #1415 passed before this slice. At pre-handoff documentation HEAD d263e8fb61d1644ad036dbd3eb58fb2bd1437a30, exact-head workflow #53088026034 was still in progress; no completed post-documentation CI result is claimed. This handoff-only documentation commit also triggers CI.
-- No local build/test, sanitizer, Application Verifier, Full Page Heap, UMDH, ETW heap trace, fuzz, TSan, Servlet TCK or benchmark was run.
-- The inventory is a bounded direct-call source review, not a runtime heap census, complete third-party/JVM audit or proof of every concurrent interleaving. No allocator performance improvement is claimed.
+- Updated `docs/BUILD_SYSTEM.md` with the isolated profile, exact build/test scope and remaining gates.
+- Updated `docs/SECURITY_BASELINE.md` with the verified native diagnostic coverage and its limitations.
+- Updated `docs/REFERENCE_SOURCES.md` with MSYS2 package provenance and official LLVM sanitizer platform/contracts.
+- Updated `docs/WORK_STATE.md` with the exact-head current verification and remaining work gates; appended `docs/WORK_LOG.md`.
+- Replaced this handoff. `docs/DOCUMENT_MAP.md` remains unchanged: existing canonical ownership and task routing remain correct.
 
 ## Next gate
 
-Keep the CRT baseline. If allocation profiling identifies meaningful IOCP allocation churn, design one bounded operation/buffer cache with explicit completion-retirement ownership, hard capacity and deterministic exhaustion tests before implementation. Do not start a global pool or production request arena until the HTTP-to-Servlet request owner and every asynchronous Java borrow have one verifiable retirement point.
+Keep the UCRT64 product build unchanged. Continue with one currently owned production integration slice after checking its callers and lifecycle owners. Sanitizer follow-up should prioritize Java/JNI integration coverage where feasible, plus fuzz/resource-exhaustion campaigns and suitable Windows concurrency diagnostics; do not claim TSan/LeakSanitizer coverage on this Windows profile.

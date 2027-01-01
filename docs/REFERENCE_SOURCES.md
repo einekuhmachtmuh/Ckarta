@@ -465,7 +465,23 @@ The WAIT_FAILED return from WaitForSingleObject is a failure result; Microsoft s
 MSYS2 MINGW-packages, Issue #3163, *AddressSanitizer does not appear to be available for mingw-w64-x86_64-gcc*:
 https://github.com/msys2/MINGW-packages/issues/3163
 
-This is issue-tracker evidence, not a normative compiler guarantee. Treat MinGW GCC ASan/UBSan as unsupported unless a current exact UCRT64 toolchain build proves otherwise; Clang/LLVM sanitizer support must be verified in its own build profile.
+This is issue-tracker evidence, not a normative compiler guarantee. It motivated keeping the primary UCRT64 GCC product profile unchanged and validating Clang/LLVM in a separate Windows profile.
+
+**MSYS2 CLANG64 profile** (exact package versions observed in Windows workflow #1434 on 2027-01-01):
+
+- MSYS2, *Environments*: https://www.msys2.org/docs/environments/ . CLANG64 uses LLVM/Clang with UCRT; UCRT64 uses GCC with UCRT.
+- `mingw-w64-clang-x86_64-clang` 23.1.8-2: https://packages.msys2.org/packages/mingw-w64-clang-x86_64-clang?repo=clang64
+- `mingw-w64-clang-x86_64-compiler-rt` 23.1.8-2 (ASan and UBSan runtime files): https://packages.msys2.org/packages/mingw-w64-clang-x86_64-compiler-rt?repo=clang64
+- `mingw-w64-clang-x86_64-lld` 23.1.8-2: https://packages.msys2.org/packages/mingw-w64-clang-x86_64-lld?repo=clang64
+- `mingw-w64-clang-x86_64-openssl` 4.1.1-3: https://packages.msys2.org/packages/mingw-w64-clang-x86_64-openssl?repo=clang64
+
+**LLVM sanitizer contracts**:
+
+- Clang, *AddressSanitizer*: https://clang.llvm.org/docs/AddressSanitizer.html . The Windows gate uses the documented Clang instrumentation/link model and frame-pointer-friendly diagnostic build. Leak detection is disabled; the documented LeakSanitizer platform support does not include Windows.
+- Clang, *UndefinedBehaviorSanitizer*: https://clang.llvm.org/docs/UndefinedBehaviorSanitizer.html . The gate uses `-fsanitize=undefined`, `-fno-sanitize-recover=undefined`, debug information and runtime stack traces.
+- Clang, *ThreadSanitizer*: https://clang.llvm.org/docs/ThreadSanitizer.html . Its supported-platform list does not include Windows; this project therefore does not claim a Windows TSan gate.
+
+The exact CI profile instruments 23 native C test executables only. It does not instrument the product executable, Java/JNI integration, HotSpot/JVM, OpenSSL or Windows system DLLs. See `BUILD_SYSTEM.md` for build flags and scope, and `WORK_STATE.md` / `WORK_LOG.md` for exact-head verification and failure history.
 
 ### Threaded-server concurrency and request-lifetime evidence
 

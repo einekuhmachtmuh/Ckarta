@@ -116,7 +116,7 @@ The TLS-specific research basis is Beurdouche et al., *A Messy State of the Unio
 - out-of-bounds read/write（邊界外讀寫）
 - integer overflow leading to undersized allocation（整數溢位導致配置不足）
 
-CI 應規劃 AddressSanitizer、UndefinedBehaviorSanitizer 等工具；實際工具版本與建置參數必須在 CI 文件確認後才列為正式基準。
+已建立並由 Windows CI 驗證獨立的 MSYS2 CLANG64 native C 診斷 gate：Clang/compiler-rt/LLD 23.1.8-2、Windows OpenJDK 21，使用 AddressSanitizer 與 UndefinedBehaviorSanitizer，先以預期失敗的 runtime probe 驗證兩種 runtime，再編譯及執行 23 個 native C test executables。此 profile 不替代 UCRT64/GCC product build；不涵蓋 Java tests、JNI executor-rejection integration、HotSpot/JVM、OpenSSL 或 Windows system DLL instrumentation，且 Windows profile 關閉 leak detection。工具鏈、精確 flags、scope 與 CI provenance 由 [`BUILD_SYSTEM.md`](BUILD_SYSTEM.md)、[`WORK_STATE.md`](WORK_STATE.md) 和 [`REFERENCE_SOURCES.md`](REFERENCE_SOURCES.md) 擁有。
 
 Allocator API 或 memory pool 本身不是 memory-safety control；bounds、integer arithmetic、ownership、asynchronous lifetime、exactly-once retirement、resource budget 與 failure-path coverage 才是主要控制。UCRT allocator、pool/cache 候選、NGINX/Tomcat/JNI 比較及診斷工具的研究由 [`MEMORY_ALLOCATION_RESEARCH.md`](MEMORY_ALLOCATION_RESEARCH.md) 擁有；C ownership 與 JNI normative rules 分別由 [`rules/RUNTIME_ENGINEERING.md`](rules/RUNTIME_ENGINEERING.md) §8、[`JNI_ABI.md`](JNI_ABI.md) §13 擁有。
 

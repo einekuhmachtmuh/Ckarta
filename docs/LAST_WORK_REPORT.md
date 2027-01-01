@@ -15,8 +15,8 @@ Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS co
 
 - `c/tls/ck_tls_engine.h/.c`: added `ck_tls_session_get_virtual_host_index()`. It locks the session and rejects reads before successful handshake, for failed sessions, or for sessions not owned by a context set.
 - `c/net/ck_iocp_tls_transport.h/.c`: retained the legacy single-`ck_tls_server_t` API and added listener-aware registry-handle and transferred-lease initializers. The new path calls `ck_tls_session_init_for_listener(context_set, listener_index, session)`; its session owner pin keeps the listener/vhost snapshot, callback arguments and all host contexts alive until SSL/BIO retirement. The caller must pass the listener index belonging to the AcceptEx dispatcher; the transport does not infer listener identity from the SOCKET.
-- `tests/net/ck_iocp_tls_transport_test.c`: the real shared-router Winsock/IOCP loopback now uses a three-host context set. It tests TLS 1.2 `localhost` SNI → index 1, TLS 1.3 absent SNI → default index 0 over IPv4 and IPv6, and TLS 1.3 `www.example.com` SNI → index 2. The client checks the actual presented leaf against each DNS/IP SAN. The test also proves context-set destroy returns busy while the transport session pin exists and succeeds after transport teardown.
-- UCRT64 and CLANG64 scripts link context-set/config sources into both the `iocp-tls-transport` and `iocp-network-shutdown` targets because both compile the TLS transport source. The executable count does not increase.
+- `tests/net/ck_iocp_tls_transport_test.c`: the real shared-router Winsock/IOCP loopback uses a three-host context set. It tests TLS 1.2 `localhost` SNI → index 1, TLS 1.3 absent SNI → default index 0 over IPv4 and IPv6, and TLS 1.3 `www.example.com` SNI → index 2. The client checks the actual presented leaf against DNS/IP SANs through leaf-only verification parameters, not a deprecated OpenSSL hostname helper. The test proves context-set destroy returns busy while the transport session pin exists and succeeds after teardown.
+- UCRT64 and CLANG64 scripts link context-set/config sources into both `iocp-tls-transport` and `iocp-network-shutdown` targets because both compile the TLS transport source. The executable count does not increase.
 
 ## Research and contract decisions
 
@@ -27,11 +27,12 @@ Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS co
 
 ## Verification
 
-- #1455 / ID 53133981309 failed at compile time in both toolchains due to the initial wrong argument order.
-- #1457 / ID 53134250824 failed at link time in both toolchains because `iocp-network-shutdown` omitted context-set/config source dependencies.
-- #1459 / ID 53134554919 failed in both toolchains because those newly added source-list continuations had two literal backslashes. The UCRT64 linker treated the stray backslash as a file; CLANG64 treated it as a missing source argument.
-- Corrected build-script commit: `1e7bcc865eadcd070f976c455c0cf2afecfab06c`. Exact-head workflow #1461 / ID 53134784170 is pending. The earlier exact-head baseline #1454 succeeded but does not validate this slice.
-- The manually checked-in `log/sanitizer.log` predates this slice and is not evidence for it. No local UCRT64/CLANG64 run, fuzz, TSan, Servlet 6.1 TCK or benchmark is claimed.
+- #1455 / ID 53133981309: compile failure in both toolchains from reversed session initializer arguments.
+- #1457 / ID 53134250824: link failure in both toolchains; the shutdown test target lacked context-set/config implementations for the shared TLS transport source.
+- #1459 / ID 53134554919: source-list continuation had two backslashes, causing CLANG64 missing-source and UCRT64 linker-file errors.
+- #1461 / ID 53134784170: both toolchains rejected deprecated `X509_check_host()` under `-Werror`.
+- Test commit `619d316b48ac651277de5636ff505293fc7be76c` replaces that helper with `X509_VERIFY_PARAM_set1_host()` and `X509_verify_cert()` using a temporary leaf-only store. Exact-head workflow #1463 / ID 53135052567 is pending.
+- Earlier documentation-only runs do not verify the latest source/test change. The checked-in `log/sanitizer.log` predates this slice. No local UCRT64/CLANG64 run, fuzz, TSan, Servlet 6.1 TCK or benchmark is claimed.
 
 ## Next gates
 

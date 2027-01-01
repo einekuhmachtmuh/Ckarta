@@ -1590,3 +1590,10 @@ Limits retained:
 - Exact-head workflow #1459 / ID 53134554919 failed in both toolchains after the dependency list was added: CLANG64 reported `CKARTA_SANITIZER_ERROR=missing source for iocp-network-shutdown: \\`, while UCRT64's linker reported `cannot find \\`. Reading the committed scripts showed the inserted continuation contained two literal backslashes, so the command boundary was not escaped as intended.
 - Rewrote the continuation line to contain one literal backslash in both `scripts/build.sh` and `scripts/build-clang64-sanitizers.sh`. Re-read both remote files and confirmed the following `ck_tls_context_set.c` / `ck_config.c` line is now part of the same `compile_test` invocation.
 - Build-script commit: `1e7bcc865eadcd070f976c455c0cf2afecfab06c`. Exact-head workflow #1461 / ID 53134784170 is pending; #1459 remains a recorded failure and must not be described as passing.
+
+
+## 2027-01-01 — Replace deprecated DNS SAN test helper
+
+- Exact-head workflow #1461 / ID 53134784170 failed in both UCRT64 and CLANG64 when the new loopback test called `X509_check_host()`; OpenSSL 4.1 marks the API deprecated and the build uses `-Werror`.
+- Replaced the helper with a temporary leaf-only `X509_STORE`/`X509_STORE_CTX`, configured `X509_VERIFY_PARAM_set1_host()` with the project's strict host flags, enabled `X509_V_FLAG_PARTIAL_CHAIN`, and called `X509_verify_cert()`. This mirrors the already established TLS engine preflight technique and deliberately does not assert issuer-chain trust.
+- Test commit: `619d316b48ac651277de5636ff505293fc7be76c`. Exact-head workflow #1463 / ID 53135052567 is pending. No warning suppression or deprecation exemption was added.

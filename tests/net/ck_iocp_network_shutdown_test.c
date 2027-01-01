@@ -1,5 +1,6 @@
 #include "../../c/net/ck_iocp_network_shutdown.h"
 #include "../../c/net/ck_iocp_tls_transport.h"
+#include "../../c/net/ck_iocp_tls_http_ingress.h"
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
@@ -139,9 +140,12 @@ static void ck_net_network_shutdown_global_drain(void)
 	ck_net_iocp_worker_pool_t workers;
 	ck_net_iocp_network_shutdown_t shutdown;
 	ck_net_iocp_tls_transport_t tls_transport;
+	ck_net_iocp_tls_http_ingress_t protocol_ingress;
 	ck_tls_server_t tls_server;
 	ck_net_connection_lease_t tls_lease;
+	ck_net_connection_lease_t protocol_lease;
 	ck_net_connection_handle_t tls_handle;
+	ck_net_connection_handle_t protocol_handle;
 	ck_net_connection_handle_t handle_one;
 	ck_net_connection_handle_t handle_two;
 	SOCKADDR_IN address_one;
@@ -175,9 +179,12 @@ static void ck_net_network_shutdown_global_drain(void)
 	memset(&workers, 0, sizeof(workers));
 	memset(&shutdown, 0, sizeof(shutdown));
 	memset(&tls_transport, 0, sizeof(tls_transport));
+	memset(&protocol_ingress, 0, sizeof(protocol_ingress));
 	memset(&tls_server, 0, sizeof(tls_server));
 	memset(&tls_lease, 0, sizeof(tls_lease));
+	memset(&protocol_lease, 0, sizeof(protocol_lease));
 	memset(&tls_handle, 0, sizeof(tls_handle));
+	memset(&protocol_handle, 0, sizeof(protocol_handle));
 	memset(&handle_one, 0, sizeof(handle_one));
 	memset(&handle_two, 0, sizeof(handle_two));
 	memset(&address_one, 0, sizeof(address_one));
@@ -315,40 +322,82 @@ static void ck_net_network_shutdown_global_drain(void)
 	}
 	assert(ck_net_network_shutdown_queue_count(&consumer) == 1U);
 
+	/*
+	 * Move the fourth queued lease into a TLS/HTTP protocol owner. A synthetic
+	 * exposed request borrow exercises the coordinator's close-then-release
+	 * handshake without relying on a parser pointer surviving this test setup.
+	 */
+	assert(ck_net_iocp_connection_consumer_take_next(
+			&consumer, &protocol_handle, &protocol_lease) == 1);
+	assert(protocol_lease.active);
+	assert(ck_net_iocp_tls_transport_init_with_lease(
+			&protocol_ingress.transport, &tls_server, &protocol_lease) == 0);
+	assert(!protocol_lease.active);
+	assert(ck_net_iocp_tls_transport_start(
+			&protocol_ingress.transport) == 0);
+	protocol_ingress.registry = &registry;
+	protocol_ingress.handle = protocol_handle;
+	protocol_ingress.initialized = 1;
+	protocol_ingress.request_exposed = 1;
+
 	assert(ck_net_iocp_network_shutdown_init(&shutdown, &runtime, &workers,
 			&router, &consumer, &registry) == 0);
 	assert(ck_net_iocp_network_shutdown_register_tls_transport(
 			&shutdown, &tls_transport) == 0);
 	assert(ck_net_iocp_network_shutdown_register_tls_transport(
 			&shutdown, &tls_transport) == -ERROR_INVALID_STATE);
+	assert(ck_net_iocp_network_shutdown_register_tls_http_ingress(
+			&shutdown, &protocol_ingress) == 0);
+	assert(ck_net_iocp_network_shutdown_register_tls_http_ingress(
+			&shutdown, &protocol_ingress) == -ERROR_INVALID_STATE);
+	assert(ck_net_iocp_network_shutdown_register_tls_transport(
+			&shutdown, &protocol_ingress.transport) == -ERROR_INVALID_STATE);
 
 	/*
-	 * Let the coordinator stop acceptors and close runtime admission. It must
-	 * reach consumer drain, then remain retryable while the body span and
-	 * pending RECEIVE completion still belong to live workers.
+	 * The first coordinator pass closes protocol admission on the registered
+	 * ingress owner, then waits for its exposed request borrow to be released.
 	 */
 	for (attempt = 0; attempt < 5000U; attempt++)
 	{
 		result = ck_net_iocp_network_shutdown_run(&shutdown);
-		assert(shutdown.run_started);
-		if (result == 0)
-		{
-			break;
-		}
 		assert(result == -ERROR_BUSY);
-		if (ck_net_network_shutdown_consumer_is_draining(&consumer))
+		if (protocol_ingress.closing)
 		{
 			break;
 		}
 		Sleep(1);
 	}
+	assert(protocol_ingress.closing);
+	assert(!shutdown.protocol_owners_drained);
+	assert(ck_net_iocp_tls_http_ingress_release_request_for_shutdown(
+			&protocol_ingress) == 0);
+
+	/*
+	 * After the borrow is released, protocol teardown may still wait for TLS
+	 * cancellation completions. It must finish before ordinary consumer drain.
+	 */
+	for (attempt = 0; attempt < 5000U; attempt++)
+	{
+		result = ck_net_iocp_network_shutdown_run(&shutdown);
+		if (result == 0 || ck_net_network_shutdown_consumer_is_draining(
+				&consumer))
+		{
+			break;
+		}
+		assert(result == -ERROR_BUSY);
+		Sleep(1);
+	}
 	assert(result == -ERROR_BUSY);
+	assert(shutdown.protocol_owners_drained);
+	assert(shutdown.protocol_owners[0].shutdown_complete);
+	assert(!protocol_ingress.initialized);
 	assert(ck_net_network_shutdown_consumer_is_draining(&consumer));
 	assert(shutdown.acceptors_drained);
 	assert(workers.initialized);
 	assert(InterlockedCompareExchange(&runtime.active_workers, 0, 0) == 2);
 	assert(ck_net_network_shutdown_queue_count(&consumer) == 0);
 	assert(shutdown.tls_owner_count == 1U);
+	assert(shutdown.protocol_owner_count == 1U);
 
 	/* Existing body borrowers may acknowledge after drain admission closes. */
 	assert(ck_net_iocp_connection_consumer_ack_body(
@@ -384,6 +433,10 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(result == 0);
 	assert(shutdown.complete);
 	assert(shutdown.tls_transports_drained);
+	assert(shutdown.protocol_owners_drained);
+	assert(shutdown.protocol_owners[0].shutdown_complete);
+	assert(!protocol_ingress.initialized);
+	assert(!protocol_lease.active);
 	assert(shutdown.tls_owner_count == 1U);
 	assert(shutdown.tls_owners[0].abort_requested);
 	assert(shutdown.tls_owners[0].transport_destroyed);
@@ -400,6 +453,7 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(!dispatch_one.initialized && !dispatch_two.initialized);
 	assert(!listener_one.initialized && !listener_two.initialized);
 	assert(ck_tls_server_destroy(&tls_server) == CK_TLS_OK);
+	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_HTTP_PROTOCOL_OWNER_DRAIN_OK");
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_TRANSPORT_DRAIN_OK");
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK");
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK");

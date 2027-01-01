@@ -807,8 +807,81 @@ static void ck_net_consumer_deferred_publish_shutdown_cleanup(void)
 	puts("CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK");
 }
 
+static void ck_net_consumer_take_next_preserves_listener_index(void)
+{
+	ck_net_runtime_t runtime;
+	ck_net_connection_registry_t registry;
+	ck_net_listener_t listener;
+	ck_net_iocp_connection_consumer_t consumer;
+	ck_net_iocp_worker_pool_t workers;
+	ck_net_iocp_accept_dispatch_t dispatch;
+	ck_net_connection_handle_t handle;
+	ck_net_connection_lease_t lease;
+	ck_net_connection_t *connection;
+	ck_net_connection_t *retired_connection = NULL;
+	SOCKADDR_IN local_address;
+	SOCKET client = INVALID_SOCKET;
+	DWORD listener_index = 0;
+
+	memset(&runtime, 0, sizeof(runtime));
+	memset(&registry, 0, sizeof(registry));
+	memset(&listener, 0, sizeof(listener));
+	memset(&consumer, 0, sizeof(consumer));
+	memset(&workers, 0, sizeof(workers));
+	memset(&dispatch, 0, sizeof(dispatch));
+	memset(&handle, 0, sizeof(handle));
+	memset(&lease, 0, sizeof(lease));
+	memset(&local_address, 0, sizeof(local_address));
+
+	ck_net_consumer_start_runtime(&runtime, &registry, &listener,
+			&consumer, &local_address);
+	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
+			ck_net_iocp_connection_consumer_publish, &consumer,
+			ck_net_iocp_connection_consumer_completion, &consumer) == 0);
+	assert(ck_net_iocp_accept_dispatch_set_listener_index(
+			&dispatch, 9U) == 0);
+	assert(ck_net_iocp_worker_pool_start(&workers, &runtime, 1,
+			ck_net_iocp_accept_dispatch_completion, &dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_set_listener_index(
+			&dispatch, 10U) == -ERROR_BUSY);
+
+	client = ck_net_consumer_connect(&local_address);
+	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
+	assert(ck_net_iocp_connection_consumer_take_next_for_listener(
+			&consumer, &handle, &lease, &listener_index) == 1);
+	assert(handle.generation != 0);
+	assert(listener_index == 9U);
+	assert(lease.active && lease.connection != NULL);
+	assert(lease.connection->listener_index == listener_index);
+
+	connection = lease.connection;
+	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
+	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
+	assert(closesocket(client) == 0);
+	client = INVALID_SOCKET;
+	assert(ck_net_connection_close(connection) == 0);
+	assert(ck_net_connection_registry_release(&lease) == 0);
+	assert(ck_net_connection_registry_retire(&registry, &handle,
+			&retired_connection) == 0);
+	assert(retired_connection == connection);
+	assert(ck_net_connection_destroy(retired_connection) == 0);
+	free(retired_connection);
+
+	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
+	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
+	assert(ck_net_iocp_connection_consumer_destroy(&consumer) == 0);
+	assert(ck_net_connection_registry_destroy(&registry) == 0);
+	assert(ck_net_runtime_destroy(&runtime) == 0);
+	puts("CKARTA_IOCP_TAKE_NEXT_LISTENER_IDENTITY_OK");
+}
+
 int main(void)
 {
+	ck_net_consumer_take_next_preserves_listener_index();
 	ck_net_consumer_http_ingress_and_cancel();
 	ck_net_consumer_drain_waits_for_body_ack();
 	ck_net_consumer_admitted_lease_survives_shutdown();

@@ -150,6 +150,27 @@ For each registered TLS owner, shutdown retries abort initiation while `closesoc
 
 The transport callback lifetime pin, registry lease and I/O operation/result references are independent. Releasing one never authorizes freeing another owner. The client-side SOCKET remains external to this runtime and must be closed before final Winsock cleanup.
 
+## Accept-route listener provenance
+
+Each `ck_net_iocp_accept_dispatch_t` represents one configured listener route. Its `listener_index` is set with `ck_net_iocp_accept_dispatch_set_listener_index()` only while the dispatcher is READY; the index is immutable after `start()`. Zero remains the default for a one-listener caller that does not set it. The setter accepts a value only; the dispatcher does not own the TLS context set and cannot validate the index against a configuration object.
+
+Before registry publication, the dispatcher copies that route index into the newly initialized `ck_net_connection_t`. The value therefore follows the accepted connection through the registry queue and lease, independently of the registry slot/generation and connection generation. It is routing metadata from the actual AcceptEx owner: it is not inferred from the socket's local address, SNI, Host, or another client-controlled value, and it is not an authenticated identity or authorization principal.
+
+Protocol owners that need listener-scoped TLS selection must call `ck_net_iocp_connection_consumer_take_next_for_listener()`. It moves the queued handle/lease and returns the connection's listener index before removing the queue item. The legacy `take_next()` remains as a compatibility wrapper for consumers that do not need this provenance; it discards the index and must not be used by a listener-aware TLS owner. Before calling the listener-aware TLS initializer, the protocol owner must range-check the returned index against the exact `ck_tls_context_set_t` listener count and ensure that the context set corresponds to the same configured listener ordering. A mismatch is a fail-closed setup error; do not substitute index zero or infer a route.
+
+The accept-dispatch setter is a component-level contract. It does not start production admission or connect the router to `main()`. The single-listener default-index behavior and explicit two-listener route propagation are covered by the accept-dispatch and shared-router tests; the lease-transfer test verifies that `take_next_for_listener()` returns the same value without creating a plain HTTP input slot or posting WSARecv.
+
+## Required next owner: TLS-decrypted HTTP request ingress
+
+The next integration must be one per-connection protocol owner, not a second consumer path on the same socket. It must use `take_next_for_listener()` to obtain the accepted listener index and lease, range-check that index against the supplied context set, and transfer the lease into the listener-aware lease initializer for `ck_net_iocp_tls_transport_t`. The TLS transport remains the only owner that registers the connection completion handler and posts encrypted WSARecv/WSASend.
+
+The protocol owner must pair that transport/session with a bounded plaintext staging/FIFO and `ck_http_input_t`. Decrypted bytes must enter through an explicit bounded plaintext-input path; do not forge a raw `ck_net_io_result_t` or call `ck_net_http_input_accept_receive()`, because neither represents TLS plaintext. The staging owner must preserve unconsumed bytes and pipelined next-request bytes, and must not overwrite storage borrowed by a BODY event until `ack_body` succeeds. Request/header/authority spans borrowed from the parser must be consumed synchronously by `ck_http_tls_authority_validate()` before `next_request` resets parser storage; keep the TLS session and its context-set pin alive throughout that check and all request/body borrowers.
+
+The combined owner needs an explicit borrower/admission count and retryable teardown. Shutdown first closes new request admission and wakes waiters; it returns BUSY while an existing request or body span remains borrowed. After the borrower releases/acknowledges its span and the parser can be reset, shutdown aborts and drains the TLS transport while IOCP workers remain alive, waits for operation/result/callback/API references, destroys the TLS session/transport, releases the registry lease, then retires the handle and destroys the connection. Do not let the existing transport-only shutdown record reclaim parser storage it does not own or know to be quiescent.
+
+Acceptance tests for the combined owner must cover listener-index-to-SNI context selection on more than one listener; fragmented TLS plaintext and HTTP headers/body; Content-Length and chunked body acknowledgement; pipelined requests with staging leftovers preserved; EOF/close_notify versus truncated TCP/TLS input; authority validator outcomes before request exposure; and shutdown while a request/body borrower is held, followed by release and successful retry with exactly-once connection retirement. Until these gates and reverse partial-startup cleanup pass, keep production listener admission blocked and TLS session resumption/tickets disabled.
+
+
 ## Required next owner: TLS-decrypted HTTP request ingress
 
 There are currently two distinct per-connection input paths; they must not be combined by attaching both to one socket:

@@ -39,6 +39,7 @@ typedef struct ck_net_iocp_accept_dispatch
 	HANDLE idle_event;
 	PTP_TIMER retry_timer;
 	DWORD retry_delay_ms;
+	DWORD listener_index;
 	volatile LONG active_accept_callbacks;
 	volatile LONG first_error;
 	ck_net_accept_cleanup_kind_t cleanup_kind;
@@ -78,6 +79,13 @@ int ck_net_iocp_accept_dispatch_init(
 		void *publish_context,
 		ck_net_iocp_dispatch_fn fallback,
 		void *fallback_context);
+
+/*
+ * Set the immutable context-set listener index associated with this accept
+ * route. Call only while READY, before start(); zero is the default index.
+ */
+int ck_net_iocp_accept_dispatch_set_listener_index(
+		ck_net_iocp_accept_dispatch_t *dispatch, DWORD listener_index);
 
 /* Posts one AcceptEx. Use completion() as the worker-pool dispatch callback. */
 int ck_net_iocp_accept_dispatch_start(

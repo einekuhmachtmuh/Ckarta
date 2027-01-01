@@ -260,6 +260,10 @@ static void ck_net_completion_router_mixed_family(void)
 	assert(ck_net_iocp_accept_dispatch_init(&dispatch_two, &listener_two,
 			&registry, ck_net_iocp_connection_consumer_publish,
 			&consumer, NULL, NULL) == 0);
+	assert(ck_net_iocp_accept_dispatch_set_listener_index(
+			&dispatch_one, 0U) == 0);
+	assert(ck_net_iocp_accept_dispatch_set_listener_index(
+			&dispatch_two, 1U) == 0);
 	assert(ck_net_iocp_completion_router_init(&router, &consumer, 2) == 0);
 	assert(ck_net_iocp_completion_router_register_accept_dispatch(
 			&router, &dispatch_one) == 0);
@@ -282,6 +286,8 @@ static void ck_net_completion_router_mixed_family(void)
 			ck_net_iocp_completion_router_completion, &router) == 0);
 	assert(ck_net_iocp_accept_dispatch_start(&dispatch_one) == 0);
 	assert(ck_net_iocp_accept_dispatch_start(&dispatch_two) == 0);
+	assert(ck_net_iocp_accept_dispatch_set_listener_index(
+			&dispatch_one, 2U) == -ERROR_BUSY);
 
 	client_one = ck_net_completion_router_connect(&address_one,
 			address_one_length);
@@ -296,6 +302,10 @@ static void ck_net_completion_router_mixed_family(void)
 			&consumer, &handle_two) == 1);
 	assert(handle_one.generation != 0 && handle_two.generation != 0);
 	assert(handle_one.slot_index != handle_two.slot_index);
+	assert(consumer.entries[handle_one.slot_index].lease.connection
+			->listener_index == 0U);
+	assert(consumer.entries[handle_two.slot_index].lease.connection
+			->listener_index == 1U);
 
 	ck_net_completion_router_send_all(client_one, request_one,
 			sizeof(request_one) - 1U);

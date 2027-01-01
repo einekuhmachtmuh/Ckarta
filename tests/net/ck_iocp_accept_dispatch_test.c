@@ -269,9 +269,13 @@ static void ck_net_accept_test_success(void)
 	ck_net_accept_test_queue_init(&queue, 0);
 	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
 			ck_net_accept_test_publish, &queue, NULL, NULL) == 0);
+	assert(ck_net_iocp_accept_dispatch_set_listener_index(
+			&dispatch, 23U) == 0);
 	assert(ck_net_iocp_worker_pool_start(&workers, &runtime, 2,
 			ck_net_iocp_accept_dispatch_completion, &dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_set_listener_index(
+			&dispatch, 24U) == -ERROR_BUSY);
 
 	for (index = 0; index < 2U; index++)
 	{
@@ -288,6 +292,7 @@ static void ck_net_accept_test_success(void)
 				&handles[index], &lease) == 0);
 		assert(lease.connection->runtime == &runtime);
 		assert(lease.connection->generation > 0);
+		assert(lease.connection->listener_index == 23U);
 		assert(ck_net_connection_registry_release(&lease) == 0);
 	}
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);

@@ -313,22 +313,24 @@ int ck_net_iocp_connection_consumer_accept_next(
 	return 1;
 }
 
-int ck_net_iocp_connection_consumer_take_next(
+int ck_net_iocp_connection_consumer_take_next_for_listener(
 		ck_net_iocp_connection_consumer_t *consumer,
 		ck_net_connection_handle_t *handle,
-		ck_net_connection_lease_t *lease)
+		ck_net_connection_lease_t *lease,
+		DWORD *listener_index)
 {
 	ck_net_connection_consumer_item_t *item;
 	ck_net_connection_t *connection;
 	int valid;
 
 	if (consumer == NULL || !consumer->initialized || handle == NULL
-			|| lease == NULL || lease->active)
+			|| lease == NULL || listener_index == NULL || lease->active)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
 	memset(lease, 0, sizeof(*lease));
 	memset(handle, 0, sizeof(*handle));
+	*listener_index = 0;
 	EnterCriticalSection(&consumer->lock);
 	if (consumer->shutting_down)
 	{
@@ -373,10 +375,22 @@ int ck_net_iocp_connection_consumer_take_next(
 
 	*handle = item->handle;
 	*lease = item->lease;
+	*listener_index = connection->listener_index;
 	memset(item, 0, sizeof(*item));
 	ck_net_consumer_remove_queue_head_locked(consumer);
 	LeaveCriticalSection(&consumer->lock);
 	return 1;
+}
+
+int ck_net_iocp_connection_consumer_take_next(
+		ck_net_iocp_connection_consumer_t *consumer,
+		ck_net_connection_handle_t *handle,
+		ck_net_connection_lease_t *lease)
+{
+	DWORD listener_index = 0;
+
+	return ck_net_iocp_connection_consumer_take_next_for_listener(
+			consumer, handle, lease, &listener_index);
 }
 
 int ck_net_iocp_connection_consumer_completion(

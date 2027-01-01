@@ -328,6 +328,28 @@ int ck_net_iocp_accept_dispatch_init(
 	return 0;
 }
 
+int ck_net_iocp_accept_dispatch_set_listener_index(
+		ck_net_iocp_accept_dispatch_t *dispatch, DWORD listener_index)
+{
+	int result = 0;
+
+	if (dispatch == NULL || !dispatch->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&dispatch->lock);
+	if (dispatch->state != CK_NET_ACCEPT_DISPATCH_READY)
+	{
+		result = -ERROR_BUSY;
+	}
+	else
+	{
+		dispatch->listener_index = listener_index;
+	}
+	LeaveCriticalSection(&dispatch->lock);
+	return result;
+}
+
 int ck_net_iocp_accept_dispatch_start(
 		ck_net_iocp_accept_dispatch_t *dispatch)
 {
@@ -387,6 +409,8 @@ static int ck_net_accept_dispatch_publish_socket(
 		return result;
 	}
 
+	/* Stamp the route before publishing the connection to any consumer. */
+	connection->listener_index = dispatch->listener_index;
 	result = ck_net_connection_registry_publish(dispatch->registry,
 			connection, &handle);
 	if (result != 0)

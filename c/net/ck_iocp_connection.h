@@ -23,6 +23,8 @@ typedef struct ck_net_connection
 	ck_net_connection_completion_fn completion_handler;
 	void *completion_handler_context;
 	LONG64 generation;
+	/* AcceptEx route identity, assigned before registry publication. */
+	DWORD listener_index;
 	int initialized;
 	int closing;
 	int receive_active;

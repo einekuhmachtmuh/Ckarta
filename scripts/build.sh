@@ -304,7 +304,8 @@ if [[ "$MODE" == "debug" ]]; then
     c/net/ck_iocp_completion_router.c c/net/ck_iocp_network_shutdown.c \
     c/net/ck_iocp_http_input.c c/http/ck_http_input.c \
     c/http/ck_http_parser.c c/http/ck_http_chunked.c \
-    c/net/ck_iocp_tls_transport.c c/tls/ck_tls_engine.c
+    c/net/ck_iocp_tls_transport.c c/tls/ck_tls_engine.c \\
+     c/tls/ck_tls_context_set.c c/config/ck_config.c
   compile_test iocp-tls-transport tests/net/ck_iocp_tls_transport_test.c \
     c/net/ck_iocp_listener.c c/net/ck_iocp_connection.c \
     c/net/ck_iocp_connection_registry.c c/net/ck_iocp_worker.c \

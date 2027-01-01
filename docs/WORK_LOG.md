@@ -1537,3 +1537,8 @@ Limits retained:
 - The checked-in log/sanitizer.log remains an older manual CLANG64 run (23 native C tests plus one JNI integration); it was read before work and was not rewritten to pretend the remote workflow was a local run. No local UCRT64/CLANG64 execution, fuzz campaign, TSan, Servlet TCK or benchmark is claimed.
 - Updated STARTUP_CONFIGURATION_RESEARCH, STARTUP_STATE_MACHINE, SECURITY_BASELINE, CORE_CONFIGURATION_CANDIDATES, REFERENCE_SOURCES, BUILD_SYSTEM, WORK_STATE, this log and LAST_WORK_REPORT. DOCUMENT_MAP remains unchanged because the existing canonical owners and task routing remain correct. All changed documents are read back after commit; exact-head source/test verification is #1446.
 - Remaining work is not production-ready: ClientHello SNI selection, explicit per-SSL verification policy application, set-level session/configuration lifetime pinning, host-bound resumption policy, HTTP authority binding, production process/listener owner and stage-aware rollback remain pending.
+
+
+## 2027-01-01 — Documentation commit verification
+
+- Documentation commit 6eecb816f9b29fc55235834171541b5c5503a01d passed exact-head workflow #1447 / ID 53116507779. Both UCRT64 Debug/Release/clean and CLANG64 ASan/UBSan succeeded. This was a documentation-only commit; the source/test baseline remains the #1446-verified commit a365a17737d2fd0b66baaf41aa11dd66eecdb0f6.

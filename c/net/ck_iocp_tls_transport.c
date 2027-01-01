@@ -355,8 +355,8 @@ static int ck_net_iocp_tls_session_init_for_listener(
 {
 	ck_net_iocp_tls_listener_session_context_t *listener_context =
 			(ck_net_iocp_tls_listener_session_context_t *)context;
-	return ck_tls_session_init_for_listener(session,
-			listener_context->context_set, listener_context->listener_index);
+	return ck_tls_session_init_for_listener(listener_context->context_set,
+			listener_context->listener_index, session);
 }
 
 static int ck_net_iocp_tls_transport_init_with_session(

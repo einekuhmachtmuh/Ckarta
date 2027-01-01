@@ -109,18 +109,24 @@ Apte／Hansen／Reeser：https://doi.org/10.1016/S0140-3664(02)00221-9
 
 這是已選定的產品與部署決策，不代表 TLS handshake、certificate management 或 network integration 已實作。mTLS client-certificate verification depth 是 opt-in policy：`tls_client_verify_depth` 只接受 strict decimal 0–100，且只能搭配 `tls_client_auth "required"`；未設定時不呼叫 OpenSSL depth setter，保留 OpenSSL effective default 100。完整設定、validation、engine 與測試契約由 `docs/SECURITY_BASELINE.md` 擁有。DLL 與 build details 由 `docs/BUILD_SYSTEM.md` 擁有。
 
-## 13. 尚未決定
+## 13. Native memory allocation and pool strategy
+
+決策：一般 Ckarta-owned allocation 保留 UCRT/CRT malloc/calloc/free；目前不建立獨立 process-wide memory pool/private heap，也不整體改用 HeapAlloc 或 VirtualAlloc。Allocator API family 本身不修復 bounds、integer overflow、use-after-free、duplicate completion、stale borrow 或 resource exhaustion。
+
+Request-scope scratch arena 僅在 production request owner、所有 asynchronous borrower 與 exactly-once retirement boundary 明確，且 workload benchmark 證明收益後才評估。IOCP operation/buffer reuse 是較具體的 allocation-churn 候選，但必須在 completion retirement/result release 後才回收，並具有 hard byte/slot cap 與 backpressure。完整 source evidence、NGINX/Tomcat/JNI 比較及 acceptance gates 由 [MEMORY_ALLOCATION_RESEARCH.md](MEMORY_ALLOCATION_RESEARCH.md) 擁有。
+
+## 15. 尚未決定
 
 allocator strategy beyond pool、HTTP/2、HTTP/3、exact JNI ABI、Java package layout、JNI benchmark threshold、C worker／JNI bridge 的最終 thread count 與 topology。
 
 任何效能優勢宣稱都必須由 Ckarta + OpenJDK 21 可重現 benchmark 證明。
 
-## 14. Web server 理論修正
+## 15. Web server 理論修正
 
 結論：不推翻 Ckarta 的 C data plane + Java Servlet container；改為「C event-driven data plane + bounded semantic handoff + Java Servlet semantic plane」。理論依據與 Little／SEDA／事件遞送分析見 docs/WEB_SERVER_THEORY_SERVLET_NGINX.md。
 
 
-## 15. Servlet 6.1 compatibility boundary
+## 16. Servlet 6.1 compatibility boundary
 
 決策：保持 Servlet 6.1 compatibility surface（相容性表面），不把 Servlet 6.1 object model（物件模型）當成整個 Web server internal representation（內部表示）。
 
@@ -128,17 +134,17 @@ Level 1 API、Level 2 semantics、Level 3 timing/concurrency semantics 必須遵
 
 完整研究：docs/SERVLET_6_1_CRITIQUE.md
 
-## 16. CGI／FastCGI gateway
+## 17. CGI／FastCGI gateway
 
 決策：CGI/1.1 可作 optional compatibility gateway；FastCGI 優先作 PHP integration。CGI child process 與 Servlet container 不共用 application semantics，也不得讓 child process execution 形成 C event-loop blocking point。完整證據見 docs/CGI_FASTCGI_RESEARCH.md。
 
-## 17. CGI／FastCGI 不進核心
+## 18. CGI／FastCGI 不進核心
 
 決策：CGI 與 FastCGI 為未來可掛接模組。核心 Web server 不依賴 CGI、FastCGI 或 PHP；PHP 優先以 FastCGI/PHP-FPM 整合。
 
 效能基線分三層：模組不存在、模組存在但未命中、模組 request 實際執行。只有最後一層包含 gateway execution cost。此決策保留核心 hot path 最小化與 optional functionality（可選功能）的隔離。
 
-## 18. 啟動配置
+## 19. 啟動配置
 
 決策：Ckarta 採單一主設定檔 + C directive registry + 驗證後設定快照。core directives 包含 `class_path`、`tls_certificate_chain`、`tls_private_key`、可選 `tls_server_dns_name`、可選 `tls_server_ip_address`、`tls_client_auth`、`tls_client_ca`、可選 `tls_client_crl` 與可選 `tls_client_verify_depth`；server chain/key 必須成對設定，`tls_server_dns_name` 若存在即要求 local leaf 有匹配的 SAN dNSName 且不使用 CN fallback，`tls_server_ip_address` 若存在即要求 local leaf 有完全相同的 SAN iPAddress，兩者同時設定時都必須匹配同一張 leaf；required client auth 必須配置 client CA，CRL 與 verification depth 也只允許在 required mode 使用。server context 在 JVM bootstrap 前準備。此 slice 不啟動 listener，也不宣稱 client principal/authorization；未來模組仍可註冊自身設定指令，但不能使核心知道其協定。未採 Tomcat XML 物件樹，亦不複製 Apache 完整 configuration vector。具體 depth 範圍與 default 語意見 `docs/SECURITY_BASELINE.md`。
 

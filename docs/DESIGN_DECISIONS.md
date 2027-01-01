@@ -117,7 +117,7 @@ Request-scope scratch arena 僅在 production request owner、所有 asynchronou
 
 ## 14. 尚未決定
 
-allocator strategy beyond pool、HTTP/2、HTTP/3、exact JNI ABI、Java package layout、JNI benchmark threshold、C worker／JNI bridge 的最終 thread count 與 topology。
+HTTP/2、HTTP/3、exact JNI ABI、Java package layout、JNI benchmark threshold、C worker／JNI bridge 的最終 thread count 與 topology、bounded IOCP operation-cache 的具體設計，以及 request-scope arena 是否採用與其容量／retention policy。
 
 任何效能優勢宣稱都必須由 Ckarta + OpenJDK 21 可重現 benchmark 證明。
 

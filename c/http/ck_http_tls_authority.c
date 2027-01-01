@@ -289,6 +289,11 @@ static int ck_http_tls_authority_parse(
 		struct in6_addr address6;
 		int parsed;
 
+		/* IPvFuture is valid syntax, but this host model cannot resolve it. */
+		if (ck_http_tls_authority_is_ipvfuture(host_data, host_length))
+		{
+			return CK_HTTP_TLS_AUTHORITY_PARSE_UNSUPPORTED;
+		}
 		if (host_length >= sizeof(host_text))
 		{
 			return -1;
@@ -298,12 +303,6 @@ static int ck_http_tls_authority_parse(
 		parsed = InetPtonA(AF_INET6, host_text, &address6);
 		if (parsed != 1)
 		{
-			/* RFC 3986 IPvFuture is valid syntax but unsupported here. */
-			if (parsed == 0 && ck_http_tls_authority_is_ipvfuture(
-					host_data, host_length))
-			{
-				return CK_HTTP_TLS_AUTHORITY_PARSE_UNSUPPORTED;
-			}
 			return -1;
 		}
 		memcpy(value->address, &address6, sizeof(address6));

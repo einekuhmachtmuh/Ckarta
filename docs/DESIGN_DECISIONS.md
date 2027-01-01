@@ -115,7 +115,7 @@ Apte／Hansen／Reeser：https://doi.org/10.1016/S0140-3664(02)00221-9
 
 Request-scope scratch arena 僅在 production request owner、所有 asynchronous borrower 與 exactly-once retirement boundary 明確，且 workload benchmark 證明收益後才評估。IOCP operation/buffer reuse 是較具體的 allocation-churn 候選，但必須在 completion retirement/result release 後才回收，並具有 hard byte/slot cap 與 backpressure。完整 source evidence、NGINX/Tomcat/JNI 比較及 acceptance gates 由 [MEMORY_ALLOCATION_RESEARCH.md](MEMORY_ALLOCATION_RESEARCH.md) 擁有。
 
-## 15. 尚未決定
+## 14. 尚未決定
 
 allocator strategy beyond pool、HTTP/2、HTTP/3、exact JNI ABI、Java package layout、JNI benchmark threshold、C worker／JNI bridge 的最終 thread count 與 topology。
 

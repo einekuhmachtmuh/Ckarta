@@ -310,6 +310,50 @@ failed:
 	return 0;
 }
 
+static int ck_tls_validate_server_certificate_identities(
+		ck_tls_server_t *server, SSL_CTX *context,
+		const char *server_dns_name,
+		const char *const *server_dns_names,
+		size_t server_dns_name_count, const char *server_ip_address)
+{
+	size_t index;
+
+	if (server_dns_name != NULL && server_dns_name_count != 0)
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"configure either one server_dns_name or a server_dns_names list, not both");
+		return 0;
+	}
+	if (server_dns_name_count > CK_TLS_MAX_SERVER_DNS_NAMES ||
+			(server_dns_name_count != 0 && server_dns_names == NULL) ||
+			(server_dns_name_count == 0 && server_dns_names != NULL))
+	{
+		(void)snprintf(server->error, sizeof(server->error),
+				"server_dns_names has an invalid pointer/count combination or exceeds its limit");
+		return 0;
+	}
+	if (server_dns_name_count == 0)
+	{
+		return ck_tls_validate_server_certificate_identity(server, context,
+				server_dns_name, server_ip_address);
+	}
+	for (index = 0; index < server_dns_name_count; index++)
+	{
+		if (!ck_tls_server_dns_name_is_valid(server_dns_names[index]))
+		{
+			(void)snprintf(server->error, sizeof(server->error),
+					"server_dns_names contains an invalid ASCII DNS name");
+			return 0;
+		}
+		if (!ck_tls_validate_server_certificate_identity(server, context,
+				server_dns_names[index], server_ip_address))
+		{
+			return 0;
+		}
+	}
+	return 1;
+}
+
 static int ck_tls_load_client_crl(ck_tls_server_t *server, SSL_CTX *context,
 		const char *client_crl_path)
 {
@@ -366,7 +410,10 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	const char *client_ca_path;
 	const char *client_crl_path;
 	const char *server_dns_name;
+	const char *const *server_dns_names;
+	size_t server_dns_name_count;
 	const char *server_ip_address;
+	size_t dns_name_index;
 	size_t bio_buffer_size;
 	int require_client_certificate;
 	int client_verify_depth;
@@ -383,18 +430,34 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	client_ca_path = options->client_ca_path;
 	client_crl_path = options->client_crl_path;
 	server_dns_name = options->server_dns_name;
+	server_dns_names = options->server_dns_names;
+	server_dns_name_count = options->server_dns_name_count;
 	server_ip_address = options->server_ip_address;
 	bio_buffer_size = options->bio_buffer_size;
 	require_client_certificate = options->require_client_certificate;
 	client_verify_depth = options->client_verify_depth;
 	client_verify_depth_configured =
 			options->client_verify_depth_configured;
-	if (server_dns_name != NULL &&
-			!ck_tls_server_dns_name_is_valid(server_dns_name))
+	if ((server_dns_name != NULL &&
+			!ck_tls_server_dns_name_is_valid(server_dns_name)) ||
+			(server_dns_name != NULL && server_dns_name_count != 0) ||
+			server_dns_name_count > CK_TLS_MAX_SERVER_DNS_NAMES ||
+			(server_dns_name_count != 0 && server_dns_names == NULL) ||
+			(server_dns_name_count == 0 && server_dns_names != NULL))
 	{
 		(void)snprintf(server->error, sizeof(server->error),
 				"tls_server_dns_name must be an ASCII DNS name in A-label form");
 		return CK_TLS_INVALID;
+	}
+	for (dns_name_index = 0; dns_name_index < server_dns_name_count;
+			dns_name_index++)
+	{
+		if (!ck_tls_server_dns_name_is_valid(server_dns_names[dns_name_index]))
+		{
+			(void)snprintf(server->error, sizeof(server->error),
+					"server_dns_names contains an invalid ASCII DNS name");
+			return CK_TLS_INVALID;
+		}
 	}
 	if (server_ip_address != NULL &&
 			(server_ip_address[0] == '\0' || strlen(server_ip_address) > 45))
@@ -556,8 +619,9 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 	{
 		goto failed;
 	}
-	if (!ck_tls_validate_server_certificate_identity(server, context,
-			server_dns_name, server_ip_address))
+	if (!ck_tls_validate_server_certificate_identities(server, context,
+			server_dns_name, server_dns_names, server_dns_name_count,
+			server_ip_address))
 	{
 		goto failed;
 	}

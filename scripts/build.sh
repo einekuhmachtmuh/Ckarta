@@ -175,6 +175,7 @@ PRODUCT_SOURCES=(
   c/http/ck_http_input.c
   c/output/ck_http_response.c
   c/tls/ck_tls_engine.c
+  c/tls/ck_tls_context_set.c
 )
 PRODUCT_HAS_TLS=0
 for source in "${PRODUCT_SOURCES[@]}"; do
@@ -326,6 +327,8 @@ if [[ "$MODE" == "debug" ]]; then
   compile_test http-response tests/output/ck_http_response_test.c \
     c/output/ck_http_response.c
   compile_test tls-engine tests/tls/ck_tls_engine_test.c c/tls/ck_tls_engine.c
+  compile_test tls-context-set tests/tls/ck_tls_context_set_test.c \
+    c/tls/ck_tls_context_set.c c/tls/ck_tls_engine.c c/config/ck_config.c
 
   JAVA_TEST_SOURCES_WIN=()
   for source in \
@@ -358,6 +361,44 @@ if [[ "$MODE" == "debug" ]]; then
     fail "JVM started after TLS certificate/key validation failed"
   fi
   printf 'CKARTA_TLS_CONFIG_FAIL_CLOSED_OK\n'
+
+  LISTENER_CONFIG_WIN="$(cygpath -am "$ROOT/tests/config/listener-valid.conf")"
+  LISTENER_CONFIG_OUTPUT="$MODE_DIR/listener-config-test.log"
+  if ! MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$LISTENER_CONFIG_WIN" -t \
+      >"$LISTENER_CONFIG_OUTPUT" 2>&1; then
+    cat "$LISTENER_CONFIG_OUTPUT" >&2
+    fail "valid listener/vhost configuration failed TLS context preparation"
+  fi
+  grep -Fq 'CKARTA_TLS_CONTEXT_SET_OK hosts=3' "$LISTENER_CONFIG_OUTPUT" ||
+    fail "listener/vhost test did not prepare all TLS contexts"
+  grep -Fq 'CKARTA_CONFIG_OK' "$LISTENER_CONFIG_OUTPUT" ||
+    fail "listener/vhost test did not complete cleanup"
+
+  LISTENER_DUMP_OUTPUT="$MODE_DIR/listener-config-dump.log"
+  if ! MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$LISTENER_CONFIG_WIN" -T \
+      >"$LISTENER_DUMP_OUTPUT" 2>&1; then
+    cat "$LISTENER_DUMP_OUTPUT" >&2
+    fail "valid listener/vhost configuration failed TLS context dump"
+  fi
+  grep -Fq 'virtual_host_tls_private_key "default4" "[redacted]";' "$LISTENER_DUMP_OUTPUT" ||
+    fail "listener/vhost -T did not redact private-key paths"
+
+  for invalid_listener_config in listener-invalid-ip-san.conf listener-invalid-dns-san.conf; do
+    INVALID_LISTENER_WIN="$(cygpath -am "$ROOT/tests/config/$invalid_listener_config")"
+    INVALID_LISTENER_OUTPUT="$MODE_DIR/$invalid_listener_config.log"
+    if MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$INVALID_LISTENER_WIN" -t \
+        >"$INVALID_LISTENER_OUTPUT" 2>&1; then
+      fail "$invalid_listener_config unexpectedly passed TLS context preparation"
+    fi
+    grep -Fq 'CKARTA_TLS_CONTEXT_SET_ERROR=' "$INVALID_LISTENER_OUTPUT" || {
+      cat "$INVALID_LISTENER_OUTPUT" >&2
+      fail "$invalid_listener_config did not preserve TLS preparation diagnostics"
+    }
+    if grep -Fq 'CKARTA_JAVA_READY' "$INVALID_LISTENER_OUTPUT"; then
+      fail "JVM started after $invalid_listener_config failed"
+    fi
+  done
+  printf 'CKARTA_TLS_CONTEXT_SET_CONFIG_TESTS_OK\n'
 
   TLS_CRL_CONFIG_WIN="$(cygpath -am "$ROOT/tests/config/valid.conf")"
   TLS_CRL_OUTPUT="$MODE_DIR/tls-client-crl-config.log"
@@ -402,6 +443,7 @@ if [[ "$MODE" == "debug" ]]; then
   "$TEST_DIR/http-request-body.exe"
   "$TEST_DIR/http-response.exe"
   "$TEST_DIR/tls-engine.exe"
+  "$TEST_DIR/tls-context-set.exe"
 
   JAVA_TEST_CP_WIN="$JAVA_TEST_DIR_WIN;$CLASS_DIR_WIN;$SERVLET_API_WIN"
   MSYS2_ARG_CONV_EXCL='*' "$TEST_DIR/jni-rejection-integration.exe" "$JAVA_TEST_CP_WIN"

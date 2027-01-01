@@ -367,10 +367,10 @@ static void expect_load_failure(ck_config_t *config, const char *path,
 
 static void assert_listener_snapshot(const ck_config_t *config)
 {
-	static const unsigned char ipv4[4] = { 192, 0, 2, 10 };
+	static const unsigned char ipv4[4] = { 127, 0, 0, 1 };
 	static const unsigned char ipv6[16] = {
-		0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0,
-		0, 0, 0, 0, 0, 0, 0, 0x10
+		0, 0, 0, 0, 0, 0, 0, 0,
+		0, 0, 0, 0, 0, 0, 0, 1
 	};
 	const ck_config_virtual_host_t *host;
 
@@ -404,8 +404,9 @@ static void assert_listener_snapshot(const ck_config_t *config)
 	assert(strcmp(host->id, "app4") == 0);
 	assert(host->is_default == 0);
 	assert(host->listener_index == 0U);
-	assert(host->server_name_count == 1U);
+	assert(host->server_name_count == 2U);
 	assert(strcmp(host->server_names[0], "www.example.com") == 0);
+	assert(strcmp(host->server_names[1], "api.example.com") == 0);
 	assert(host->tls_certificate_chain_configured == 1);
 	assert(host->tls_private_key_configured == 1);
 	assert(host->tls_client_auth_required == 1);
@@ -418,8 +419,7 @@ static void assert_listener_snapshot(const ck_config_t *config)
 	assert(strcmp(host->id, "default6") == 0);
 	assert(host->is_default == 1);
 	assert(host->listener_index == 1U);
-	assert(host->server_name_count == 1U);
-	assert(strcmp(host->server_names[0], "v6.example.net") == 0);
+	assert(host->server_name_count == 0U);
 }
 
 static void test_listener_capacity_and_name_policy(void)

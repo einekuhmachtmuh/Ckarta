@@ -10,6 +10,7 @@
 #define CK_TLS_MIN_BIO_BUFFER_SIZE (17U * 1024U)
 #define CK_TLS_MAX_BIO_BUFFER_SIZE (1024U * 1024U)
 #define CK_TLS_SERVER_NAME_SIZE 256U
+#define CK_TLS_MAX_SERVER_DNS_NAMES 16U
 #define CK_TLS_ALPN_SIZE 32U
 
 typedef enum ck_tls_result
@@ -43,6 +44,8 @@ typedef struct ck_tls_server_options
 	const char *certificate_chain_path;
 	const char *private_key_path;
 	const char *server_dns_name;
+	const char *const *server_dns_names;
+	size_t server_dns_name_count;
 	const char *server_ip_address;
 	const char *client_ca_path;
 	const char *client_crl_path;
@@ -92,8 +95,10 @@ typedef struct ck_tls_session_info
  *
  * The configured leaf certificate must be valid at the current system time;
  * initialization rejects malformed, not-yet-valid or expired validity dates.
- * The optional server_dns_name requires a matching subjectAltName dNSName on
- * the local leaf; the subject CN is never used. It accepts one ASCII DNS name
+ * The optional server_dns_name or server_dns_names list requires every
+ * configured name to match a subjectAltName dNSName on the local leaf; the
+ * subject CN is never used. The list is bounded by
+ * CK_TLS_MAX_SERVER_DNS_NAMES and accepts ASCII DNS names
  * in A-label form, not an IP address or wildcard. The optional server_ip_address
  * requires an exact subjectAltName iPAddress match and accepts one IPv4 or IPv6
  * literal without a zone identifier. When both are configured, both identities

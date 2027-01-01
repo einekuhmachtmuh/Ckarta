@@ -2,6 +2,7 @@
 #include "../jni/ck_jni_runtime.h"
 #include "../http/ck_http_parser.h"
 #include "../tls/ck_tls_engine.h"
+#include "../tls/ck_tls_context_set.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -323,6 +324,7 @@ int main(int argc, char **argv)
 	static ck_config_t config;
 	static ck_runtime_t runtime;
 	static ck_tls_server_t tls_server;
+	static ck_tls_context_set_t tls_context_set;
 	static ck_request_t requests[2];
 	ck_tls_server_options_t tls_options;
 	char config_error[512];
@@ -348,6 +350,7 @@ int main(int argc, char **argv)
 	memset(&config, 0, sizeof(config));
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&tls_server, 0, sizeof(tls_server));
+	memset(&tls_context_set, 0, sizeof(tls_context_set));
 	memset(config_error, 0, sizeof(config_error));
 	result = ck_config_init(&config);
 	if (check_result("CONFIG_INIT", result) != 0)
@@ -386,8 +389,50 @@ int main(int argc, char **argv)
 	}
 	if (config.listener_count > 0)
 	{
+		result = ck_tls_context_set_init(&tls_context_set, &config,
+				CK_TLS_DEFAULT_BIO_BUFFER_SIZE);
+		if (result != CK_TLS_OK)
+		{
+			fprintf(stderr, "CKARTA_TLS_CONTEXT_SET_ERROR=%s\n",
+					ck_tls_context_set_error(&tls_context_set));
+			(void)ck_tls_context_set_destroy(&tls_context_set);
+			ck_config_destroy(&config);
+			return EXIT_FAILURE;
+		}
+		printf("CKARTA_TLS_CONTEXT_SET_OK hosts=%zu\n",
+				tls_context_set.server_count);
+		if (dump_config)
+		{
+			result = ck_config_dump(&config);
+			if (ck_tls_context_set_destroy(&tls_context_set) != CK_TLS_OK)
+			{
+				result = -1;
+			}
+			ck_config_destroy(&config);
+			return check_result("CONFIG_DUMP", result) == 0
+					? EXIT_SUCCESS : EXIT_FAILURE;
+		}
+		if (test_only)
+		{
+			result = ck_tls_context_set_destroy(&tls_context_set);
+			ck_config_destroy(&config);
+			if (result != CK_TLS_OK)
+			{
+				fprintf(stderr,
+						"CKARTA_TLS_CONTEXT_SET_ERROR=destruction failed during configuration test\n");
+				return EXIT_FAILURE;
+			}
+			printf("CKARTA_CONFIG_OK\n");
+			return EXIT_SUCCESS;
+		}
 		fprintf(stderr,
-				"CKARTA_CONFIG_ERROR=listener/virtual-host configuration was validated, but TLS context preparation and production listener startup are not implemented\n");
+				"CKARTA_STARTUP_BLOCKED=TLS contexts are prepared, but production SNI selection and listener startup are not implemented\n");
+		result = ck_tls_context_set_destroy(&tls_context_set);
+		if (result != CK_TLS_OK)
+		{
+			fprintf(stderr, "CKARTA_TLS_CONTEXT_SET_ERROR=%s\n",
+					ck_tls_context_set_error(&tls_context_set));
+		}
 		ck_config_destroy(&config);
 		return EXIT_FAILURE;
 	}

@@ -1696,6 +1696,18 @@ static int ck_config_validate_tls_paths(const ck_config_t *config,
 	return 0;
 }
 
+int ck_config_validate(const ck_config_t *config,
+		char *error, size_t error_size)
+{
+	if (config == NULL || config->class_path == NULL ||
+			config->class_path[0] == '\0')
+	{
+		return ck_config_set_message(error, error_size,
+				"configuration requires a non-empty class_path");
+	}
+	return ck_config_validate_tls_paths(config, error, error_size);
+}
+
 static int ck_config_parse_token(char **cursor, char *token,
 		size_t token_size, size_t line, char *error, size_t error_size)
 {
@@ -2036,7 +2048,7 @@ done:
 		}
 	}
 
-	if (result == 0 && ck_config_validate_tls_paths(&staged,
+	if (result == 0 && ck_config_validate(&staged,
 			error, error_size) != 0)
 	{
 		result = -1;

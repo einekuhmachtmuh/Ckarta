@@ -1276,6 +1276,27 @@ int ck_tls_session_get_info(ck_tls_session_t *session,
 	return CK_TLS_OK;
 }
 
+int ck_tls_session_get_virtual_host_index(ck_tls_session_t *session,
+		size_t *virtual_host_index)
+{
+	if (session == NULL || !session->initialized
+			|| !session->lock_initialized || virtual_host_index == NULL)
+	{
+		return CK_TLS_INVALID;
+	}
+	EnterCriticalSection(&session->lock);
+	if (!session->handshake_complete || session->failed
+			|| session->context_set_owner == NULL
+			|| session->selected_virtual_host_index == (size_t)-1)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_INVALID;
+	}
+	*virtual_host_index = session->selected_virtual_host_index;
+	LeaveCriticalSection(&session->lock);
+	return CK_TLS_OK;
+}
+
 const char *ck_tls_session_error(const ck_tls_session_t *session)
 {
 	return session == NULL ? "invalid TLS session" : session->error;

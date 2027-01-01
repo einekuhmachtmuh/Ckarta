@@ -335,17 +335,43 @@ static void ck_net_tls_transport_pump_locked(
 	}
 }
 
-int ck_net_iocp_tls_transport_init_with_lease(
+typedef int (*ck_net_iocp_tls_session_init_pt)(
+		ck_tls_session_t *session, void *context);
+
+typedef struct ck_net_iocp_tls_listener_session_context
+{
+	ck_tls_context_set_t *context_set;
+	size_t listener_index;
+} ck_net_iocp_tls_listener_session_context_t;
+
+static int ck_net_iocp_tls_session_init_legacy(
+		ck_tls_session_t *session, void *context)
+{
+	return ck_tls_session_init(session, (ck_tls_server_t *)context);
+}
+
+static int ck_net_iocp_tls_session_init_for_listener(
+		ck_tls_session_t *session, void *context)
+{
+	ck_net_iocp_tls_listener_session_context_t *listener_context =
+			(ck_net_iocp_tls_listener_session_context_t *)context;
+	return ck_tls_session_init_for_listener(session,
+			listener_context->context_set, listener_context->listener_index);
+}
+
+static int ck_net_iocp_tls_transport_init_with_session(
 		ck_net_iocp_tls_transport_t *transport,
-		ck_tls_server_t *server,
-		ck_net_connection_lease_t *lease)
+		ck_net_connection_lease_t *lease,
+		ck_net_iocp_tls_session_init_pt session_init,
+		void *session_context)
 {
 	ck_net_connection_t *connection;
 	ck_net_connection_registry_t *registry;
 	DWORD error;
 	int result;
+	int tls_result;
 
-	if (transport == NULL || server == NULL || !server->initialized
+	if (transport == NULL || session_init == NULL
 			|| lease == NULL || !lease->active || lease->registry == NULL
 			|| lease->connection == NULL || transport->initialized)
 	{
@@ -384,13 +410,14 @@ int ck_net_iocp_tls_transport_init_with_lease(
 		memset(transport, 0, sizeof(*transport));
 		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
-	if (ck_tls_session_init(&transport->session, server) != CK_TLS_OK)
+	tls_result = session_init(&transport->session, session_context);
+	if (tls_result != CK_TLS_OK)
 	{
 		CloseHandle(transport->plaintext_event);
 		free(transport->plaintext);
 		DeleteCriticalSection(&transport->lock);
 		memset(transport, 0, sizeof(*transport));
-		return -ERROR_INVALID_DATA;
+		return tls_result == CK_TLS_BUSY ? -ERROR_BUSY : -ERROR_INVALID_DATA;
 	}
 	result = ck_net_connection_set_completion_handler(connection,
 			ck_net_iocp_tls_transport_completion, transport);
@@ -408,6 +435,37 @@ int ck_net_iocp_tls_transport_init_with_lease(
 	transport->state = CK_NET_TLS_TRANSPORT_READY;
 	transport->initialized = 1;
 	return 0;
+}
+
+int ck_net_iocp_tls_transport_init_with_lease(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_tls_server_t *server,
+		ck_net_connection_lease_t *lease)
+{
+	if (server == NULL || !server->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	return ck_net_iocp_tls_transport_init_with_session(transport, lease,
+			ck_net_iocp_tls_session_init_legacy, server);
+}
+
+int ck_net_iocp_tls_transport_init_for_listener_with_lease(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_tls_context_set_t *context_set, size_t listener_index,
+		ck_net_connection_lease_t *lease)
+{
+	ck_net_iocp_tls_listener_session_context_t listener_context;
+
+	if (context_set == NULL || !context_set->initialized
+			|| listener_index >= context_set->listener_count)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	listener_context.context_set = context_set;
+	listener_context.listener_index = listener_index;
+	return ck_net_iocp_tls_transport_init_with_session(transport, lease,
+			ck_net_iocp_tls_session_init_for_listener, &listener_context);
 }
 
 int ck_net_iocp_tls_transport_init(
@@ -433,6 +491,40 @@ int ck_net_iocp_tls_transport_init(
 	}
 	result = ck_net_iocp_tls_transport_init_with_lease(
 			transport, server, &lease);
+	if (lease.active)
+	{
+		int release_result = ck_net_connection_registry_release(&lease);
+		if (result == 0 && release_result != 0)
+		{
+			return release_result;
+		}
+	}
+	return result;
+}
+
+int ck_net_iocp_tls_transport_init_for_listener(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_tls_context_set_t *context_set, size_t listener_index,
+		ck_net_connection_registry_t *registry,
+		const ck_net_connection_handle_t *handle)
+{
+	ck_net_connection_lease_t lease;
+	int result;
+
+	if (transport == NULL || context_set == NULL || registry == NULL
+			|| !registry->initialized || handle == NULL
+			|| transport->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	memset(&lease, 0, sizeof(lease));
+	result = ck_net_connection_registry_acquire(registry, handle, &lease);
+	if (result != 0)
+	{
+		return result;
+	}
+	result = ck_net_iocp_tls_transport_init_for_listener_with_lease(
+			transport, context_set, listener_index, &lease);
 	if (lease.active)
 	{
 		int release_result = ck_net_connection_registry_release(&lease);

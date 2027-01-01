@@ -204,6 +204,9 @@ ck_tls_result_t ck_tls_session_shutdown(ck_tls_session_t *session);
 /* Negotiated metadata is available only after a successful handshake. */
 int ck_tls_session_get_info(ck_tls_session_t *session,
 		ck_tls_session_info_t *info);
+/* Available only after a successful listener-scoped TLS handshake. */
+int ck_tls_session_get_virtual_host_index(ck_tls_session_t *session,
+		size_t *virtual_host_index);
 const char *ck_tls_session_error(const ck_tls_session_t *session);
 
 /* Destroy only after the connection owner has cancelled/drained all socket

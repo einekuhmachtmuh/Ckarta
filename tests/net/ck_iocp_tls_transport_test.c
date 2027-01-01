@@ -1,10 +1,12 @@
 #include "../../c/net/ck_iocp_tls_transport.h"
 #include "../../c/net/ck_iocp_completion_router.h"
 #include "../../c/net/ck_iocp_worker.h"
+#include "../../c/tls/ck_tls_context_set.h"
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509_vfy.h>
+#include <openssl/x509v3.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +17,8 @@
 
 typedef struct ck_net_tls_router_test_context
 {
-	ck_tls_server_t *server;
+	ck_tls_context_set_t *context_set;
+	size_t listener_index;
 	ck_net_connection_registry_t *registry;
 	ck_net_iocp_tls_transport_t *transport;
 	HANDLE published_event;
@@ -33,8 +36,9 @@ static int ck_net_tls_router_publish(
 	int result;
 
 	test_context->handle = *handle;
-	result = ck_net_iocp_tls_transport_init(test_context->transport,
-			test_context->server, test_context->registry, handle);
+	result = ck_net_iocp_tls_transport_init_for_listener(
+			test_context->transport, test_context->context_set,
+			test_context->listener_index, test_context->registry, handle);
 	if (result == 0)
 	{
 		result = ck_net_iocp_tls_transport_start(test_context->transport);
@@ -75,6 +79,54 @@ static int ck_net_tls_router_fallback(
 	ck_net_io_result_release(&result);
 	InterlockedIncrement(&test_context->fallback_completions);
 	return 0;
+}
+
+static void set_host_certificate(ck_config_t *config,
+		const char *host_id, const char *certificate_path)
+{
+	char error[256];
+
+	assert(ck_config_set_virtual_host_tls_certificate_chain(config,
+			host_id, certificate_path, error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_private_key(config, host_id,
+			TEST_PRIVATE_KEY, error, sizeof(error)) == 0);
+}
+
+static void build_transport_context_set(ck_config_t *config,
+		ck_tls_context_set_t *context_set, const char *listener_address)
+{
+	char error[256];
+
+	assert(ck_config_init(config) == 0);
+	assert(ck_config_add_listener(config, "loopback", listener_address,
+			"8443", "128", "4096", error, sizeof(error)) == 0);
+	assert(ck_config_add_virtual_host(config, "loopback", "default",
+			"default", error, sizeof(error)) == 0);
+	set_host_certificate(config, "default", TEST_CERTIFICATE);
+
+	assert(ck_config_add_virtual_host(config, "loopback", "localhost",
+			"named", error, sizeof(error)) == 0);
+	assert(ck_config_add_virtual_host_server_name(config, "localhost",
+			"localhost", error, sizeof(error)) == 0);
+	set_host_certificate(config, "localhost",
+			"tests/tls/fixtures/server-cert.pem");
+
+	assert(ck_config_add_virtual_host(config, "loopback", "example",
+			"named", error, sizeof(error)) == 0);
+	assert(ck_config_add_virtual_host_server_name(config, "example",
+			"www.example.com", error, sizeof(error)) == 0);
+	set_host_certificate(config, "example",
+			"tests/tls/fixtures/wildcard-server-cert.pem");
+
+	assert(ck_config_validate(config, error, sizeof(error)) == 0);
+	assert(ck_tls_context_set_init(context_set, config, 0) == CK_TLS_OK);
+	assert(context_set->server_count == 3U);
+}
+
+static int test_server_certificate_matches_dns_id(X509 *certificate,
+		const char *dns_name)
+{
+	return X509_check_host(certificate, dns_name, 0U, 0U, NULL) == 1;
 }
 
 static int test_server_certificate_matches_ip_id(X509 *certificate,
@@ -134,7 +186,8 @@ static void wait_for_operations(ck_net_runtime_t *runtime,
 }
 
 static void run_tls_transport_loopback(int protocol_version,
-		const char *server_name, const char *ip_address, int address_family)
+		const char *server_name, const char *ip_address, int address_family,
+		size_t expected_host_index)
 {
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -146,7 +199,8 @@ static void run_tls_transport_loopback(int protocol_version,
 	ck_net_iocp_worker_pool_t workers;
 	ck_net_tls_router_test_context_t test_context;
 	ck_net_connection_t *connection;
-	ck_tls_server_t tls_server;
+	ck_config_t config;
+	ck_tls_context_set_t context_set;
 	SOCKADDR_STORAGE listen_address;
 	SOCKADDR_STORAGE local_address;
 	int listen_address_length;
@@ -174,9 +228,13 @@ static void run_tls_transport_loopback(int protocol_version,
 	memset(&transport, 0, sizeof(transport));
 	memset(&workers, 0, sizeof(workers));
 	memset(&test_context, 0, sizeof(test_context));
-	memset(&tls_server, 0, sizeof(tls_server));
+	memset(&config, 0, sizeof(config));
+	memset(&context_set, 0, sizeof(context_set));
 
-	test_context.server = &tls_server;
+	build_transport_context_set(&config, &context_set,
+			address_family == AF_INET6 ? "::1" : "127.0.0.1");
+	test_context.context_set = &context_set;
+	test_context.listener_index = 0U;
 	test_context.registry = &registry;
 	test_context.transport = &transport;
 	test_context.published_event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -222,8 +280,6 @@ static void run_tls_transport_loopback(int protocol_version,
 		assert(ipv6_only == 1);
 	}
 
-	assert(ck_tls_server_init(&tls_server, TEST_CERTIFICATE,
-			TEST_PRIVATE_KEY, CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_OK);
 	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
 			ck_net_tls_router_publish, &test_context, NULL, NULL) == 0);
 	assert(ck_net_iocp_completion_router_init(&router, &consumer, 1) == 0);
@@ -292,9 +348,15 @@ static void run_tls_transport_loopback(int protocol_version,
 	{
 		ck_tls_session_info_t session_info;
 
+		size_t selected_host_index = (size_t)-1;
+
 		assert(ck_tls_session_get_info(&transport.session, &session_info)
 				== CK_TLS_OK);
 		assert(session_info.protocol_version == protocol_version);
+		assert(ck_tls_session_get_virtual_host_index(&transport.session,
+				&selected_host_index) == CK_TLS_OK);
+		assert(selected_host_index == expected_host_index);
+		assert(ck_tls_context_set_destroy(&context_set) == CK_TLS_BUSY);
 		if (ip_address != NULL)
 		{
 			X509 *server_certificate;
@@ -308,7 +370,14 @@ static void run_tls_transport_loopback(int protocol_version,
 		}
 		else
 		{
+			X509 *server_certificate;
+
 			assert(strcmp(session_info.server_name, server_name) == 0);
+			server_certificate = SSL_get1_peer_certificate(client_ssl);
+			assert(server_certificate != NULL);
+			assert(test_server_certificate_matches_dns_id(server_certificate,
+					server_name) == 1);
+			X509_free(server_certificate);
 		}
 	}
 
@@ -358,7 +427,8 @@ static void run_tls_transport_loopback(int protocol_version,
 	assert(ck_net_listener_destroy(&listener) == 0);
 	assert(ck_net_iocp_connection_consumer_destroy(&consumer) == 0);
 	assert(ck_net_connection_registry_destroy(&registry) == 0);
-	assert(ck_tls_server_destroy(&tls_server) == CK_TLS_OK);
+	assert(ck_tls_context_set_destroy(&context_set) == CK_TLS_OK);
+	ck_config_destroy(&config);
 	assert(CloseHandle(test_context.published_event));
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 
@@ -374,9 +444,14 @@ static void run_tls_transport_loopback(int protocol_version,
 
 int main(void)
 {
-	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL, AF_INET);
-	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "127.0.0.1", AF_INET);
-	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "::1", AF_INET6);
+	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL, AF_INET,
+			1U);
+	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "127.0.0.1", AF_INET,
+			0U);
+	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "::1", AF_INET6, 0U);
+	run_tls_transport_loopback(TLS1_3_VERSION, "www.example.com", NULL,
+			AF_INET, 2U);
+	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");
 	return 0;
 }

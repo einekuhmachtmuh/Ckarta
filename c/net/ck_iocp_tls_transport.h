@@ -2,7 +2,7 @@
 #define CKARTA_NET_IOCP_TLS_TRANSPORT_H
 
 #include "ck_iocp_connection_registry.h"
-#include "../tls/ck_tls_engine.h"
+#include "../tls/ck_tls_context_set.h"
 
 #include <stddef.h>
 
@@ -67,6 +67,29 @@ int ck_net_iocp_tls_transport_init(
 int ck_net_iocp_tls_transport_init_with_lease(
 		ck_net_iocp_tls_transport_t *transport,
 		ck_tls_server_t *server,
+		ck_net_connection_lease_t *lease);
+
+/*
+ * Initialize a listener-scoped TLS session for an accepted connection.
+ * listener_index must be the index owned by the AcceptEx dispatcher that
+ * accepted this connection; this transport does not infer listener identity
+ * from the SOCKET. The context set is borrowed, and its session owner pin is
+ * retained until transport destruction releases the TLS session.
+ */
+int ck_net_iocp_tls_transport_init_for_listener(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_tls_context_set_t *context_set, size_t listener_index,
+		ck_net_connection_registry_t *registry,
+		const ck_net_connection_handle_t *handle);
+
+/*
+ * Lease variant for a protocol-specific accept consumer. As with the legacy
+ * initializer, the caller retains the active lease on failure; ownership
+ * moves into the transport only on success.
+ */
+int ck_net_iocp_tls_transport_init_for_listener_with_lease(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_tls_context_set_t *context_set, size_t listener_index,
 		ck_net_connection_lease_t *lease);
 
 /* Start the TLS handshake and submit the first tracked WSARecv as required. */

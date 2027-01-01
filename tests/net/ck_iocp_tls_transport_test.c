@@ -126,7 +126,49 @@ static void build_transport_context_set(ck_config_t *config,
 static int test_server_certificate_matches_dns_id(X509 *certificate,
 		const char *dns_name)
 {
-	return X509_check_host(certificate, dns_name, 0U, 0U, NULL) == 1;
+	X509_STORE *store = NULL;
+	X509_STORE_CTX *verify_context = NULL;
+	X509_VERIFY_PARAM *verify_parameters;
+	int result = 0;
+
+	/*
+	 * OpenSSL 4.1 deprecates X509_check_host(). Use the same supported
+	 * verification-parameter path as the TLS engine and trust only the
+	 * observed leaf. PARTIAL_CHAIN keeps this a leaf SAN check, not an
+	 * issuer-chain trust assertion.
+	 */
+	ERR_clear_error();
+	store = X509_STORE_new();
+	verify_context = X509_STORE_CTX_new();
+	if (store == NULL || verify_context == NULL)
+	{
+		goto done;
+	}
+	if (X509_STORE_add_cert(store, certificate) != 1 ||
+			X509_STORE_CTX_init(verify_context, store, certificate, NULL) != 1)
+	{
+		goto done;
+	}
+	verify_parameters = X509_STORE_CTX_get0_param(verify_context);
+	if (verify_parameters == NULL)
+	{
+		goto done;
+	}
+	X509_VERIFY_PARAM_set_hostflags(verify_parameters,
+			X509_CHECK_FLAG_NEVER_CHECK_SUBJECT |
+			X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
+	if (X509_VERIFY_PARAM_set1_host(verify_parameters, dns_name, 0U) != 1 ||
+			X509_VERIFY_PARAM_set_flags(verify_parameters,
+					X509_V_FLAG_PARTIAL_CHAIN) != 1)
+	{
+		goto done;
+	}
+	result = X509_verify_cert(verify_context);
+
+done:
+	X509_STORE_CTX_free(verify_context);
+	X509_STORE_free(store);
+	return result;
 }
 
 static int test_server_certificate_matches_ip_id(X509 *certificate,

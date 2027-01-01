@@ -43,8 +43,13 @@ CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/iocp-tls-tran
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/iocp-tls-transport.exe dll=libssl-4-x64.dll source=/ucrt64/bin/libssl-4-x64.dll
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-engine.exe dll=libcrypto-4-x64.dll source=/ucrt64/bin/libcrypto-4-x64.dll
 CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-engine.exe dll=libssl-4-x64.dll source=/ucrt64/bin/libssl-4-x64.dll
+CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-context-set.exe dll=libcrypto-4-x64.dll source=/ucrt64/bin/libcrypto-4-x64.dll
+CKARTA_OPENSSL_DLL_STAGED image=/e/coding/Ckarta/build/debug/tests/tls-context-set.exe dll=libssl-4-x64.dll source=/ucrt64/bin/libssl-4-x64.dll
 CKARTA_CONFIG_LOAD_TRANSACTION_OK
+CKARTA_CONFIG_LISTENER_VHOST_TRANSACTION_OK
 CKARTA_TLS_CONFIG_FAIL_CLOSED_OK
+CKARTA_TLS_CONTEXT_SET_PRODUCTION_BLOCKED_OK
+CKARTA_TLS_CONTEXT_SET_CONFIG_TESTS_OK
 CKARTA_TLS_SERVER_DNS_NAME_CONFIG_OK
 CKARTA_TLS_SERVER_IP_ADDRESS_CONFIG_OK
 CKARTA_TLS_CLIENT_CRL_CONFIG_OK
@@ -106,6 +111,7 @@ CKARTA_TLS_MALFORMED_AND_TRUNCATED_INPUT_REJECTED_OK
 CKARTA_TLS_LOCAL_CLOSE_NOTIFY_EXCHANGE_OK
 CKARTA_TLS_UNEXPECTED_TRANSPORT_EOF_REJECTED_OK
 CKARTA_TLS_ENGINE_TEST_OK
+CKARTA_TLS_CONTEXT_SET_TEST_OK
 CKARTA_JAVA_READY
 CKARTA_JAVA_EXECUTOR_SATURATED
 CKARTA_JAVA_TASK_REJECTED request=805500 type=java.util.concurrent.RejectedExecutionException message=Task org.ckarta.bootstrap.CkartaRuntime$$Lambda/0x0000000021002a10@e2e606b rejected from java.util.concurrent.ThreadPoolExecutor@30f39991[Running, pool size = 1, active threads = 1, queued tasks = 16, completed tasks = 0]

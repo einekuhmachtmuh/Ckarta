@@ -33,8 +33,10 @@ CKARTA_SANITIZER_BUILD_OK test=http-input
 CKARTA_SANITIZER_BUILD_OK test=http-request-body
 CKARTA_SANITIZER_BUILD_OK test=http-response
 CKARTA_SANITIZER_BUILD_OK test=tls-engine
+CKARTA_SANITIZER_BUILD_OK test=tls-context-set
 CKARTA_SANITIZER_TEST_START test=config-load
 CKARTA_CONFIG_LOAD_TRANSACTION_OK
+CKARTA_CONFIG_LISTENER_VHOST_TRANSACTION_OK
 CKARTA_SANITIZER_TEST_OK test=config-load
 CKARTA_SANITIZER_TEST_START test=error
 CKARTA_SANITIZER_TEST_OK test=error
@@ -137,6 +139,9 @@ CKARTA_TLS_LOCAL_CLOSE_NOTIFY_EXCHANGE_OK
 CKARTA_TLS_UNEXPECTED_TRANSPORT_EOF_REJECTED_OK
 CKARTA_TLS_ENGINE_TEST_OK
 CKARTA_SANITIZER_TEST_OK test=tls-engine
+CKARTA_SANITIZER_TEST_START test=tls-context-set
+CKARTA_TLS_CONTEXT_SET_TEST_OK
+CKARTA_SANITIZER_TEST_OK test=tls-context-set
 CKARTA_SANITIZER_TEST_START test=jni-rejection-integration
 CKARTA_JAVA_READY
 CKARTA_JAVA_EXECUTOR_SATURATED
@@ -156,5 +161,5 @@ CKARTA_DISPATCH handle=805504 owner=805505 lifetime=805506 result=0 status=-2147
 CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK
 CKARTA_JNI_NATIVE_REJECTION_CLEANUP_OK
 CKARTA_SANITIZER_TEST_OK test=jni-rejection-integration
-CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=24
-CKARTA_SANITIZER_SCOPE=23 instrumented standalone native C tests plus one instrumented native JNI integration executable using Windows JDK 21; Java bytecode and HotSpot/JVM, OpenSSL and Windows system DLLs are not instrumented; no product build or full Java unit suite; leak detection disabled; TSan not run
+CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25
+CKARTA_SANITIZER_SCOPE=24 instrumented standalone native C tests plus one instrumented native JNI integration executable using Windows JDK 21; Java bytecode and HotSpot/JVM, OpenSSL and Windows system DLLs are not instrumented; no product build or full Java unit suite; leak detection disabled; TSan not run

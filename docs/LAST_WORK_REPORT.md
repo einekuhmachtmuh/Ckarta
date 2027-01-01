@@ -29,8 +29,9 @@ Extend the separate MSYS2 CLANG64 ASan/UBSan diagnostic profile to execute the e
 
 ## Verification and limits
 
-- Exact-head Windows CI for this new script/test scope is pending at handoff. The passing #1434 result verifies only the previous 23-test profile; #1436 verifies only the preceding log-only commit.
-- No local MSYS2 CLANG64 or UCRT64 execution is claimed. The checked-in `log/sanitizer.log` is intentionally left as the actual pre-slice human log and must be replaced by actual complete output when the expanded script is manually run.
+- Exact source/test HEAD `fd12cccba9ab30021521cf960a9b70468f75c3cf` passed Windows workflow [#1437 / ID 53094404640](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53094404640); both CLANG64 and UCRT64 jobs completed successfully. CLANG64 verified Clang/compiler-rt/LLD 23.1.8-2, OpenSSL 4.1.1-3, JDK 21.0.13.1 and the Windows x64 GNU target; both expected-failure sanitizer probes, Java bridge compilation, all 24 executable builds and all 24 test executions passed. JNI rejection, fatal-completion and cleanup markers all appeared. UCRT64 environment verification, Debug build/test, Release build, PE import-closure/mitigation audit and clean passed.
+- No local MSYS2 CLANG64 or UCRT64 execution is claimed. The checked-in `log/sanitizer.log` is intentionally left as the actual pre-slice human log (23 native C tests); remote CI output was not copied into this manual-run log. Replace it only with actual complete output from a local manual run.
+- The worker emits an uncaught `AssertionError` from the deliberately injected fatal task; this is the expected integration stimulus, followed by the native fatal-completion and cleanup success markers. It is not an ASan/UBSan report or a failing Actions job.
 - ASan/UBSan covers the native integration executable and Ckarta C dependencies, not Java bytecode, the Java heap, HotSpot/JVM, OpenSSL or Windows system DLLs. Leak detection is disabled and TSan is not run on this Windows profile. This does not replace fuzzing, resource-exhaustion testing, full Java tests, Servlet 6.1 TCK, concurrency schedules or deployment checks.
 
 ## Documentation and ownership
@@ -43,6 +44,5 @@ Extend the separate MSYS2 CLANG64 ASan/UBSan diagnostic profile to execute the e
 
 ## Next gate
 
-1. Check the exact-head Windows workflow for the new commit; do not count the old #1434 result as verification of this change.
-2. In a local MSYS2 CLANG64 shell, run `bash scripts/build-clang64-sanitizers.sh 2>&1 | tee log/sanitizer.log` and retain the complete output at that fixed path.
-3. After the expanded sanitizer gate is verified, continue with the next production integration slice only after checking the corresponding canonical owners, callers, tests and lifecycle gates.
+1. In a local MSYS2 CLANG64 shell, run `set -o pipefail; bash scripts/build-clang64-sanitizers.sh 2>&1 | tee log/sanitizer.log` and retain the complete output at that fixed path; the parent shell must preserve the script's nonzero exit status through `tee`.
+2. After the manual run is captured, continue with the next production integration slice only after checking the corresponding canonical owners, callers, tests and lifecycle gates.

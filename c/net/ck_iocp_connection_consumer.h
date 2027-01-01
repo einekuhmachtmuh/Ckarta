@@ -88,13 +88,13 @@ int ck_net_iocp_connection_consumer_accept_next(
  * protocol-specific owner without initializing HTTP input or posting
  * WSARecv. The caller provides zero-initialized lease storage and becomes
  * responsible for close, lease release, registry retirement and destruction.
+ * Returns 1 when transferred, 0 when empty, or a negative native error.
  */
 int ck_net_iocp_connection_consumer_take_next_for_listener(
 		ck_net_iocp_connection_consumer_t *consumer,
 		ck_net_connection_handle_t *handle,
 		ck_net_connection_lease_t *lease,
 		DWORD *listener_index);
-/* Returns 1 when transferred, 0 when empty, or a negative native error. */
 
 /* Compatibility form for callers that do not need listener provenance. */
 int ck_net_iocp_connection_consumer_take_next(

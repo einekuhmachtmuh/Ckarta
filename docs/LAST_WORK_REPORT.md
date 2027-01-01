@@ -23,7 +23,7 @@ This is a prerequisite slice only. The combined TLS-decrypted HTTP request owner
 
 - The route index is server-assigned from the specific AcceptEx dispatcher. It is separate from registry slot/generation and connection generation. It must not be derived from peer-controlled SNI/Host or a socket address. The future TLS-aware owner must range-check it against the exact context-set listener ordering; invalid indices fail closed.
 - The new handoff is still a low-level component contract. It does not initialize TLS, HTTP parsing, production admission or request dispatch, and it does not authorize an application principal.
-- `CONNECTION_OWNERSHIP.md` now records the next owner design: one TLS/HTTP owner, TLS transport as sole encrypted-socket completion/WSARecv/WSASend owner, explicit bounded decrypted-plaintext staging, body/request borrowed-span lifetime, synchronous authority validation before request exposure, and shutdown waiting for borrowers before TLS/session/lease reclamation.
+- `CONNECTION_OWNERSHIP.md` now has one consolidated canonical next-owner section covering the distinct plain/TLS ingress paths, listener-provenance handoff, bounded decrypted-plaintext staging, body/request borrowed-span lifetime, synchronous authority validation before request exposure, and borrower-aware shutdown before TLS/session/lease reclamation.
 - Bounded pinned-source review used NGINX 1.30.4 request-line/SNI/virtual-server handling and Tomcat 11.0.25 input-buffer/request-reset paths already indexed in `REFERENCE_SOURCES.md`. No Java/JNI/JVM or HTTP parser semantics were changed. `DOCUMENT_MAP.md` remains unchanged because the existing canonical ownership and task-routing rows still apply.
 
 ## Verification

@@ -676,3 +676,42 @@ Pinned Apache Tomcat 11.0.25 source (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`)
 - `NioEndpoint.java`: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/NioEndpoint.java
 
 These sources define or illustrate allocator API contracts and ownership strategies. The upstream NGINX/Tomcat sources are comparison evidence, not normative Windows API contracts and not code copied into Ckarta. The Windows API pages are not fully consistent on the exact maximum single-allocation size for a non-growable private heap; the research report records the discrepancy rather than assuming one limit.
+
+
+### Pinned web-server, JNI and native-memory lifetime evidence
+
+**NGINX 1.30.4** (017cf98dcce217946572a896f0992370475e189f):
+
+- Pool allocation, cleanup, reset and destroy: src/core/ngx_palloc.c, src/core/ngx_palloc.h, and the request-pool creation/finalization path in src/http/ngx_http_request.c.
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/core/ngx_palloc.c
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/core/ngx_palloc.h
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c
+- Official security advisory index, checked 2027-01-01: https://nginx.org/en/security_advisories.html
+- CVE-2026-137663 request-body discard / duplicate request-reference decrement: https://nvd.nist.gov/vuln/detail/CVE-2026-137663
+- CVE-2026-97205 pending asynchronous-operation counter overflow. The inspected patch explains that r->main->blocked was an unchecked 8-bit count and wrapped at 256 pending operations, allowing pool reclamation while operations still referenced it. Patch origin and content: https://sources.debian.org/patches/nginx/1.26.3-3%2Bdeb13u10/CVE-2026-97205.patch/ and https://github.com/nginx/nginx/commit/587c47aed19ddec799eee953a38837936e585b39
+
+**Apache Tomcat 11.0.25** (cbe6e15ee81e2fc6232954292a80cca5d1e84009):
+
+- Request/response recycle separation and bounded channel/buffer reuse: java/org/apache/coyote/http2/Stream.java, StreamProcessor.java, java/org/apache/tomcat/util/net/SocketBufferHandler.java, and NioEndpoint.java.
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http2/Stream.java
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http2/StreamProcessor.java
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/SocketBufferHandler.java
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/NioEndpoint.java
+- CVE-2024-52317 official Tomcat 11 security history: https://tomcat.apache.org/security-11.html
+- Mark Thomas, Tomcat commit 9e840ccacb40881c03a03b1e0746bfba7369b3bd, Split Stream.recycle() into replace() and recycle() (2024-10-01/02). The change separates stream replacement from request/response recycling, guards duplicate recycle and waits until StreamProcessor completion: https://github.com/apache/tomcat/commit/9e840ccacb40881c03a03b1e0746bfba7369b3bd
+- JNI/OpenSSL native-resource lifecycle and APR pool cleanup: OpenSSLContext.java, OpenSSLEngine.java, JreMemoryLeakPreventionListener.java, and ByteBufferUtils.java.
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/openssl/OpenSSLContext.java
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/openssl/OpenSSLEngine.java
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/catalina/core/JreMemoryLeakPreventionListener.java
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/buf/ByteBufferUtils.java
+
+**OpenJDK 21.0.8 GA** (jdk-21.0.8-ga, commit 54f2095960f01d957f2335cafa0defb956e13a2c):
+
+- JNI entry and HotSpot NewDirectByteBuffer path: https://github.com/openjdk/jdk21u/blob/jdk-21.0.8-ga/src/hotspot/share/prims/jni.cpp
+- JNI-created direct-buffer constructor and Cleaner/attachment fields: https://github.com/openjdk/jdk21u/blob/jdk-21.0.8-ga/src/java.base/share/classes/java/nio/Direct-X-Buffer.java.template
+- Java SE 21 JNI contract: https://docs.oracle.com/en/java/javase/21/docs/specs/jni/functions.html
+- Java SE 21 direct-buffer allocation and memory-footprint guidance: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html
+- HotSpot Native Memory Tracking scope: https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html
+- JNI/native-library leak diagnosis and tracking limitations: https://docs.oracle.com/en/java/javase/21/troubleshoot/troubleshooting-memory-leaks.html
+
+These sources support implementation observations and regression-test ideas only. NGINX/Tomcat CVEs are not evidence of equivalent Ckarta exposure. The fixed OpenJDK constructor behavior is implementation evidence for the pinned 21.0.8 build; the portable ownership requirement comes from the Java SE JNI specification. NMT does not account for arbitrary JNI or third-party native allocations.

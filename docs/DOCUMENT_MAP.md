@@ -84,6 +84,7 @@ The root `WORKING_RULES` is the quick entry. Detailed normative rules are split 
 | `docs/TOMCAT_SERVLET_USER_COMPATIBILITY.md` | Servlet/Tomcat user-facing mental models and compatibility expectations from public developer material. |
 | `docs/JNI_COST_MODEL.md` | JNI transition/objectification cost model and OpenJDK HotSpot implementation observations. |
 | `docs/OPENJDK_21U_SOURCE_AUDIT.md` | OpenJDK 21u tag-difference audit for JNI/HotSpot conclusions. |
+| `docs/MEMORY_ALLOCATION_RESEARCH.md` | Ckarta native allocation ownership, Windows allocator API feasibility, and security assessment; research only, not a normative allocator contract. |
 
 ## 7. Verification plans and retained historical evidence
 
@@ -112,6 +113,7 @@ Dated audit snapshots are historical evidence only, not current authority. Retai
 | Threading, notification, shutdown, cancellation | THREAD_MODEL, CONCURRENCY_MODEL, EVENT_BACKEND, CANCELLATION_MODEL, ERROR_STATE_MATRIX |
 | Windows IOCP/Winsock completion backend | EVENT_BACKEND, CONNECTION_OWNERSHIP, THREAD_MODEL, WORK_STATE |
 | UCRT64 native platform implementation | PROJECT_CONTRACTS, BUILD_SYSTEM, EVENT_BACKEND, THREAD_MODEL, current Win32 source |
+| Native memory allocation / allocator strategy | MEMORY_ALLOCATION_RESEARCH, RUNTIME_ENGINEERING, PROJECT_CONTRACTS, SECURITY_BASELINE, BUILD_SYSTEM and REFERENCE_SOURCES |
 | Build script, profiles, release compile-out, UCRT64 toolchain/JNI/runtime dependencies | BUILD_SYSTEM, PROJECT_CONTRACTS, THREAD_MODEL, EVENT_BACKEND |
 | Servlet behavior/compatibility | Servlet 6.1 specification/API first; SERVLET_INPUT_STREAM_MODEL, SERVLET_6_1_CRITIQUE, TOMCAT_SERVLET_USER_COMPATIBILITY, TCK_INTEGRATION_PLAN |
 | CGI/FastCGI/external gateway | CGI_FASTCGI_RESEARCH, GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH, MODULE_ARCHITECTURE_RESEARCH |

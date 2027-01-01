@@ -626,3 +626,53 @@ The pinned Nginx 1.30.4 implementation (`017cf98dcce217946572a896f0992370475e189
 The pinned Tomcat 11.0.25 implementation (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`) uses `Acceptor.handleExceptionWithDelay()` in its blocking acceptor path, starting at 50 ms and increasing the delay up to 1,600 ms; `Acceptor.run()` destroys an accepted socket if stop/pause wins before handoff. This is a synchronous endpoint-owned design, not an IOCP callback scheduler. Ckarta adopts neither its blocking sleep nor its endpoint ownership model. Neither this path nor Nginx's event-cycle repost order models Ckarta's separate consumer queue notification and later dispatcher-state commit; the Ckarta regression therefore waits for its own callback completion, and the dispatcher keeps its active callback pin through `post_next()`. No upstream synchronization scheme was copied. Source: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/Acceptor.java .
 
 The Nginx security-advisory index was checked on 2027-01-01: https://nginx.org/en/security_advisories.html . Its 2026 advisories include CVE-2026-137663 (request-body-discard use-after-free), CVE-2026-141128 (TLS 1.3 keepalive segmentation fault), CVE-2026-141132 (header-buffer overflow involving underscores), and CVE-2026-141133 (memory disclosure involving `$document_root`). These are upstream regression prompts for lifetime, bounds, and transport-state reviews, not evidence of equivalent Ckarta exposure; the changed ACCEPT publication path does not implement the affected Nginx HTTP/TLS features. RFC 9112 parsing/framing is unchanged in this slice. No Java/JNI code changed, so an OpenJDK/HotSpot source trace was not applicable.
+
+### Windows native memory allocation and secure-memory APIs
+
+Microsoft Learn, *Heap Functions* (updated 2026-07-17; accessed 2027-01-01):
+https://learn.microsoft.com/en-us/windows/win32/memory/heap-functions
+
+Microsoft Learn, *HeapAlloc function (heapapi.h)* (updated 2024-02-02; accessed 2027-01-01):
+https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapalloc
+
+Microsoft Learn, *HeapFree function (heapapi.h)* (accessed 2027-01-01):
+https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapfree
+
+Microsoft Learn, *HeapCreate function (heapapi.h)* (updated 2024-02-02; accessed 2027-01-01):
+https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heapcreate
+
+Microsoft Learn, *HeapReAlloc function (heapapi.h)* (updated 2024-02-02; accessed 2027-01-01):
+https://learn.microsoft.com/en-us/windows/win32/api/heapapi/nf-heapapi-heaprealloc
+
+Microsoft Learn, *VirtualAlloc function (memoryapi.h)* (accessed 2027-01-01):
+https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualalloc
+
+Microsoft Learn, *VirtualFree function (memoryapi.h)* (updated 2024-02-05; accessed 2027-01-01):
+https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualfree
+
+Microsoft Learn, UCRT/CRT reference, *malloc* and *free* (accessed 2027-01-01):
+https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/malloc?view=msvc-170
+https://learn.microsoft.com/en-us/cpp/c-runtime-library/reference/free?view=msvc-180
+
+Microsoft Learn, *SecureZeroMemory function* (accessed 2027-01-01):
+https://learn.microsoft.com/en-us/previous-versions/windows/desktop/legacy/aa366877(v=vs.85)
+
+OpenSSL Project, OpenSSL 4.1, *OPENSSL_malloc(3)*, including `CRYPTO_set_mem_functions()`:
+https://docs.openssl.org/4.1/man3/OPENSSL_malloc/
+
+OpenSSL Project, OpenSSL 4.1, *OPENSSL_secure_malloc(3)*:
+https://docs.openssl.org/4.1/man3/OPENSSL_secure_malloc/
+
+NGINX, *Development Guide — Memory management*:
+https://nginx.org/en/docs/dev/development_guide.html
+
+Pinned NGINX 1.30.4 source (`017cf98dcce217946572a896f0992370475e189f`):
+- `src/core/ngx_palloc.c`: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/core/ngx_palloc.c
+- `src/core/ngx_palloc.h`: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/core/ngx_palloc.h
+- `src/http/ngx_http_request.c`: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c
+
+Pinned Apache Tomcat 11.0.25 source (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`):
+- `SocketBufferHandler.java`: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/SocketBufferHandler.java
+- `NioEndpoint.java`: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/NioEndpoint.java
+
+These sources define or illustrate allocator API contracts and ownership strategies. The upstream NGINX/Tomcat sources are comparison evidence, not normative Windows API contracts and not code copied into Ckarta. The Windows API pages are not fully consistent on the exact maximum single-allocation size for a non-growable private heap; the research report records the discrepancy rather than assuming one limit.

@@ -2,49 +2,39 @@
 
 ## Slice
 
-Fix the IOCP deferred-ACCEPT automatic-retry regression race and callback idle accounting.
+Research the feasibility and security value of converting Ckarta native memory allocation to Windows APIs.
 
 ## Baseline and mandatory startup
 
-- Followed the required startup order: repository `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/HEAD/tree/branches/PRs/CI, then the IOCP, thread/concurrency, error, build, and reference owners.
-- Branch: `UCRT64-dev`. Pre-fix HEAD: `9eba01a6b5022f2954491815d6c84d5e52cc5e8d`.
-- Pre-fix exact-head workflow #1409 passed. This did not disprove the user-reported failure because the test race depends on scheduling.
-- No open PR was found. There is no local repository checkout or local UCRT64 toolchain in this session; repository contents and Git state were read from the live remote branch.
+- Completed the required startup order: root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/HEAD/tree/branches/PRs/CI, then the relevant runtime, security, build, JNI, connection ownership, thread and reference documents.
+- Working branch: `UCRT64-dev`. Pre-documentation HEAD: `0f1dbc2764b325db6af9de04615df7ec905b07e0`.
+- The exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow #1412 / ID 53073457312 passed before documentation changes.
+- No local repository checkout or local UCRT64 toolchain was available; source and Git operations used the live GitHub repository.
 
-## Failure analysis
+## Findings
 
-The reported assertion was `!dispatch.pending_publish` at the first automatic-retry success phase in `tests/net/ck_iocp_connection_consumer_test.c`.
+- Direct source-call inventory covered 23 product C files and 25 native-test C files. Product-owned dynamic allocation uses UCRT/CRT `malloc`/`calloc`/`free`; no direct Win32 heap or virtual-memory allocation calls were found. The scan does not cover allocations inside external DLLs, HotSpot or the Windows runtime.
+- Ckarta-owned C allocations are technically migratable to `HeapAlloc`/`HeapFree`, but a blanket replacement provides no established memory-safety or isolation benefit. A private heap is still within the same process; `VirtualAlloc` is page-level memory management, not a general small-object replacement.
+- IOCP `OVERLAPPED` operation records and buffers must remain address-stable until completion retirement and result release. The maximum accepted SEND is 1 MiB; a fixed-size private heap cannot be assumed to support that single allocation under the documented Windows limits.
+- OpenSSL owns its objects and has separate optional allocator hooks/secure heap; Java heap objects remain HotSpot-owned. JNI `NewDirectByteBuffer` does not transfer ownership of the backing native memory to Java.
+- Recommendation: retain the current CRT allocator for ordinary Ckarta allocations; prioritize ownership/lifetime, size and resource bounds, failure-path testing and supported memory diagnostics. Consider domain-specific pools or page allocators only for a proven use case.
 
-`ck_net_iocp_connection_consumer_publish()` inserts `{handle, lease}`, increments the consumer queue count and signals `queued_event` while still in the notifier. The timer callback does not clear `dispatch.pending_publish` until the notifier returns and the retry callback reacquires `dispatch.lock`. Therefore `ck_net_iocp_connection_consumer_wait_queued()` can return before the dispatcher has committed the successful transfer. The test immediately dequeued the handle and inspected `pending_publish`, confusing queue availability with dispatcher callback completion. The second registry-lock contention phase had the same ordering.
+## Documentation changes
 
-The preceding JNI fatal-task, unknown completion-status and invalid-handle join diagnostics are expected fault-injection output from `ck_runtime_completion_test.c`: the test deliberately publishes fatal Java status, unknown status 7, supplies an invalid thread HANDLE, and injects wait failures at bootstrap/dispatch join sites. Its assertions verify those fatal and resource-pinning outcomes. They are not the failure that aborts this run.
+- Added `docs/MEMORY_ALLOCATION_RESEARCH.md` as the sole owner of the feasibility/security assessment.
+- Updated `docs/DOCUMENT_MAP.md` registry and task routing.
+- Added the Windows memory API source entries to `docs/REFERENCE_SOURCES.md`.
+- Added the source-scan result and pre-documentation CI baseline to `docs/WORK_STATE.md`.
+- Appended this slice to `docs/WORK_LOG.md` and replaced this handoff.
+- No C/Java source, tests, build scripts, ABI, ownership contract or normative allocator policy changed. `WORKING_TREE.md` was not updated because it is a directory guide, not the document registry.
 
-There was also a related callback-lifetime gap: the retry callback decremented `active_accept_callbacks` and updated `idle_event` before `ck_net_accept_dispatch_post_next()` returned. This could expose an idle interval before the retry callback's next-AcceptEx post attempt had completed. The normal ACCEPT completion path already keeps its callback reservation through `post_next()`.
+## Verification and limitations
 
-## Changes
-
-- `ck_net_accept_dispatch_retry_publish()` now keeps `active_accept_callbacks` reserved while it calls `ck_net_accept_dispatch_post_next()`. It decrements the count and updates `idle_event` only after that call returns. This keeps `wait_idle()` from reporting idle in the gap between notifier enqueue and the next AcceptEx submission attempt.
-- Added `ck_net_consumer_wait_auto_publish_complete()`. After `wait_queued()`, both success phases wait for the dispatcher to be RUNNING, `pending_publish` and `publish_retry_in_progress` to be clear, retry backoff to be zero, the next AcceptEx to be pending, and the active callback count to be zero before dequeuing and checking state.
-- Clarified the public header contracts: `wait_queued()` signals queue availability only; `wait_idle()` waits for the current AcceptEx and active ACCEPT/retry callbacks, including the retry callback's next-AcceptEx post attempt, but it does not quiesce an already queued timer callback that has not started. Use `stop()` for timer-callback quiescence.
-
-## Upstream and contract review
-
-- Nginx 1.30.4 pinned commit `017cf98dcce217946572a896f0992370475e189f`: `src/event/ngx_event_acceptex.c` posts the next AcceptEx before invoking the listener handler; `src/event/ngx_event.c` owns its event/timer polling architecture. This is a different event-loop boundary and does not define Ckarta's consumer-queue/dispatcher-state commit ordering.
-- Tomcat 11.0.25 pinned commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`: `Acceptor.run()` retries exceptions from blocking endpoint accept via `handleExceptionWithDelay()` and resets delay after successful accept. This does not model Ckarta's asynchronous notifier handoff. No upstream code was copied.
-- No HTTP bytes, parsing, framing or RFC 9112 behavior changed. No Java/JNI implementation changed, so an OpenJDK/HotSpot trace was not applicable. The existing security/advisory review remains general regression context; no Ckarta exposure is inferred.
-
-## Verification
-
-- Corrected source/test commit: `38efd31d6fd8a64d380e880f5761066cde9f8f92`.
-- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1410 / ID 53071451646](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53071451646) passed environment/JDK verification, Debug build/test, Release build, clean and post-job cleanup.
-- The decoded job log contains exactly one each of `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_AUTO_RETRY_OK`, `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`, and `CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK`, plus exactly two `CKARTA_BUILD_OK` markers (Debug and Release).
-- The tracked `log/compile.log` on the pre-fix branch was stale and contains the former manual-retry marker; it does not reproduce the user-supplied failing run. The complete local failing command/output and toolchain version were not provided. No local MSYS2 UCRT64 build/test is claimed.
-- No sanitizer, fuzz, TSan, Servlet 6.1 TCK, clean-machine deployment or benchmark is claimed.
-
-## Documentation
-
-Updated `EVENT_BACKEND.md`, `THREAD_MODEL.md`, `BUILD_SYSTEM.md`, the public accept-dispatch/consumer header comments, `WORK_STATE.md`, appended `WORK_LOG.md`, and replaced this report. `DOCUMENT_MAP.md` remains unchanged because document ownership and task routing did not move. `ERROR_STATE_MATRIX.md` and `CANCELLATION_MODEL.md` were not changed because no error taxonomy or I/O cancellation contract changed.
+- Workflow #1412 / ID 53073457312 passed its UCRT64/JDK environment check, Debug build/test, Release build, clean and post-job cleanup on the pre-documentation HEAD. It is not a CI run of this documentation commit.
+- The job log contains two `CKARTA_BUILD_OK` markers and one each of `CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK`, `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_AUTO_RETRY_OK` and `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`.
+- No local build/test, post-change CI, Application Verifier/Full Page Heap, UMDH, ETW heap tracing, sanitizer, fuzz, TSan or benchmark was performed or claimed.
+- The source scan is a direct-call inventory, not a runtime memory census or exhaustive dependency audit. The fixed-heap threshold wording on two Microsoft API pages differs; the report preserves the discrepancy and requires target-runtime verification before any such design.
 
 ## Next gate
 
-Continue with production process-owner integration: listener/router/consumer/TLS startup and partial-failure rollback, followed by coordinated network/JVM shutdown. Production HTTP/Servlet dispatch remains separate.
+Do not start a global allocator migration. A future proposal should select one bounded Ckarta-owned memory domain, state the specific security/resource/performance objective, and prove allocation/free pairing, failure rollback, IOCP completion retirement, JNI/Java borrows, heap teardown, memory diagnostics and measured workload behavior before changing the implementation.

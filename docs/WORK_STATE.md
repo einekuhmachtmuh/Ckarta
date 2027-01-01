@@ -25,6 +25,8 @@
 
 **Java.** The repository contains JNI bootstrap/runtime and tested async/Servlet semantic adapters. It does not yet provide a complete production request/response container path or Servlet 6.1 TCK certification.
 
+**Native memory allocation.** A direct source-call inventory at pre-documentation HEAD `0f1dbc2764b325db6af9de04615df7ec905b07e0` covered 23 product C files and 25 native-test C files. Ckarta-owned dynamic allocations use the UCRT/CRT `malloc`/`calloc`/`free` family; no direct Win32 heap/virtual-memory allocator calls were found. OpenSSL and the JVM retain their own allocation domains; JNI `NewDirectByteBuffer` exposes a view over C-owned storage and does not transfer its lifetime to Java. No allocator migration is implemented. The research-only assessment is [MEMORY_ALLOCATION_RESEARCH.md](MEMORY_ALLOCATION_RESEARCH.md).
+
 ## 3. Build and verification baseline
 
 - `scripts/build.sh debug|release|clean` is the only build implementation; the root Makefile provides thin aliases.
@@ -44,6 +46,7 @@
 - Source/test commit `9d14c9ae6844b12b149296739d7f0ebfe6fc2b19` passed exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1408 / ID 53069761745](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53069761745). Environment/JDK verification, Debug build/test, Release build, clean and post-job cleanup all succeeded. The decoded job log contains exactly one each of `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_AUTO_RETRY_OK` and `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`, and exactly two `CKARTA_BUILD_OK` markers (Debug and Release). No local MSYS2 UCRT64 execution was performed in this session.
 - Source/test commit `38efd31d6fd8a64d380e880f5761066cde9f8f92` passed exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1410 / ID 53071451646](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53071451646). Environment/JDK verification, Debug build/test, Release build, clean and post-job cleanup all succeeded. The decoded job log contains exactly one each of `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_AUTO_RETRY_OK`, `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`, and `CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK`, plus exactly two `CKARTA_BUILD_OK` markers. No local MSYS2 UCRT64 execution was performed in this session.
 
+- Pre-documentation research baseline HEAD `0f1dbc2764b325db6af9de04615df7ec905b07e0` passed exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1412 / ID 53073457312](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53073457312). UCRT64/JDK verification, Debug build/test, Release build, clean and post-job cleanup succeeded; the job log contains one each of `CKARTA_IOCP_CONNECTION_CONSUMER_GLOBAL_DRAIN_OK`, `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_AUTO_RETRY_OK` and `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`, plus two `CKARTA_BUILD_OK` markers. This verifies the source/test baseline before this documentation-only slice, not the documentation commit. No local MSYS2 UCRT64 execution was performed.
 ## 4. Retired material
 
 The Linux/POSIX socket/readiness transport and Linux-only JNI benchmark harness have been removed. Transport-independent HTTP algorithms remain. The UCRT64 benchmark protocol is `docs/THREAD_BENCHMARK_PLAN.md`; no benchmark executable or performance result currently exists.

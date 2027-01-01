@@ -140,6 +140,17 @@ int ck_net_iocp_network_shutdown_init(
 		return -ERROR_NOT_ENOUGH_MEMORY;
 	}
 	shutdown->tls_owner_capacity = registry->capacity;
+	shutdown->protocol_owners =
+			(ck_net_iocp_network_shutdown_protocol_owner_t *)calloc(
+					registry->capacity, sizeof(*shutdown->protocol_owners));
+	if (shutdown->protocol_owners == NULL)
+	{
+		free(shutdown->tls_owners);
+		free(shutdown->routes);
+		memset(shutdown, 0, sizeof(*shutdown));
+		return -ERROR_NOT_ENOUGH_MEMORY;
+	}
+	shutdown->protocol_owner_capacity = registry->capacity;
 	shutdown->runtime = runtime;
 	shutdown->workers = workers;
 	shutdown->router = router;
@@ -355,6 +366,24 @@ int ck_net_iocp_network_shutdown_register_tls_transport(
 	}
 	if (valid)
 	{
+		for (index = 0; index < shutdown->protocol_owner_count; index++)
+		{
+			ck_net_iocp_network_shutdown_protocol_owner_t *existing =
+					&shutdown->protocol_owners[index];
+			if (existing->owner != NULL
+					&& (&existing->owner->transport == transport
+					|| (existing->owner->handle.slot_index
+							== transport->lease.slot_index
+					&& existing->owner->handle.generation
+							== transport->lease.generation)))
+			{
+				valid = 0;
+				break;
+			}
+		}
+	}
+	if (valid)
+	{
 		for (index = 0; index < shutdown->tls_owner_count; index++)
 		{
 			ck_net_iocp_network_shutdown_tls_owner_t *existing =
@@ -383,6 +412,143 @@ int ck_net_iocp_network_shutdown_register_tls_transport(
 	LeaveCriticalSection(&transport->lock);
 	InterlockedExchange(&shutdown->active_calls, 0);
 	return valid ? 0 : -ERROR_INVALID_STATE;
+}
+
+
+int ck_net_iocp_network_shutdown_register_tls_http_ingress(
+		ck_net_iocp_network_shutdown_t *shutdown,
+		ck_net_iocp_tls_http_ingress_t *owner)
+{
+	ck_net_connection_t *connection;
+	ck_net_iocp_tls_transport_t *transport;
+	DWORD index;
+	int valid;
+
+	if (shutdown == NULL || owner == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (InterlockedCompareExchange(&shutdown->active_calls, 1, 0) != 0)
+	{
+		return -ERROR_BUSY;
+	}
+	if (!shutdown->initialized || shutdown->run_started
+			|| shutdown->acceptors_stopped || shutdown->admission_closed
+			|| shutdown->acceptors_drained || shutdown->protocol_owners_drained
+			|| shutdown->complete || shutdown->protocol_owners == NULL
+			|| shutdown->protocol_owner_count
+					>= shutdown->protocol_owner_capacity
+			|| !owner->initialized || owner->closing
+			|| owner->registry != shutdown->registry
+			|| !owner->transport.initialized)
+	{
+		InterlockedExchange(&shutdown->active_calls, 0);
+		return -ERROR_INVALID_STATE;
+	}
+
+	transport = &owner->transport;
+	EnterCriticalSection(&transport->lock);
+	connection = transport->lease.connection;
+	valid = transport->initialized && transport->lease.active
+			&& transport->lease.registry == shutdown->registry
+			&& connection != NULL
+			&& transport->lease.slot_index < shutdown->registry->capacity
+			&& transport->lease.generation != 0
+			&& owner->handle.slot_index == transport->lease.slot_index
+			&& owner->handle.generation == transport->lease.generation
+			&& transport->state != CK_NET_TLS_TRANSPORT_READY
+			&& transport->session.initialized
+			&& connection->initialized
+			&& connection->runtime == shutdown->runtime;
+	if (valid)
+	{
+		EnterCriticalSection(&connection->lock);
+		valid = connection->completion_handler
+					== ck_net_iocp_tls_transport_completion
+				&& connection->completion_handler_context == transport;
+		LeaveCriticalSection(&connection->lock);
+	}
+	if (valid)
+	{
+		for (index = 0; index < shutdown->protocol_owner_count; index++)
+		{
+			ck_net_iocp_network_shutdown_protocol_owner_t *existing =
+					&shutdown->protocol_owners[index];
+			if (existing->owner == owner
+					|| (existing->owner != NULL
+					&& existing->owner->handle.slot_index
+							== owner->handle.slot_index
+					&& existing->owner->handle.generation
+							== owner->handle.generation))
+			{
+				valid = 0;
+				break;
+			}
+		}
+	}
+	if (valid)
+	{
+		for (index = 0; index < shutdown->tls_owner_count; index++)
+		{
+			ck_net_iocp_network_shutdown_tls_owner_t *existing =
+					&shutdown->tls_owners[index];
+			if (existing->transport == transport
+					|| (existing->handle.slot_index == owner->handle.slot_index
+					&& existing->handle.generation == owner->handle.generation))
+			{
+				valid = 0;
+				break;
+			}
+		}
+	}
+	if (valid)
+	{
+		ck_net_iocp_network_shutdown_protocol_owner_t *entry =
+				&shutdown->protocol_owners[shutdown->protocol_owner_count++];
+		memset(entry, 0, sizeof(*entry));
+		entry->owner = owner;
+	}
+	LeaveCriticalSection(&transport->lock);
+	InterlockedExchange(&shutdown->active_calls, 0);
+	return valid ? 0 : -ERROR_INVALID_STATE;
+}
+
+static int ck_net_network_shutdown_drain_protocol_owners(
+		ck_net_iocp_network_shutdown_t *shutdown)
+{
+	DWORD index;
+	int pending = 0;
+
+	for (index = 0; index < shutdown->protocol_owner_count; index++)
+	{
+		ck_net_iocp_network_shutdown_protocol_owner_t *entry =
+				&shutdown->protocol_owners[index];
+		int result;
+
+		if (entry->shutdown_complete)
+		{
+			continue;
+		}
+		result = ck_net_iocp_tls_http_ingress_shutdown(entry->owner);
+		if (result == -ERROR_BUSY)
+		{
+			pending = 1;
+			continue;
+		}
+		if (result != 0)
+		{
+			ck_net_network_shutdown_record_error(shutdown,
+					(DWORD)(-result));
+			return result;
+		}
+		entry->shutdown_complete = 1;
+	}
+	if (pending)
+	{
+		return -ERROR_BUSY;
+	}
+	shutdown->protocol_owners_drained = 1;
+	return 0;
 }
 
 static int ck_net_network_shutdown_drain_tls_transports(
@@ -532,6 +698,15 @@ int ck_net_iocp_network_shutdown_run(
 		shutdown->acceptors_drained = 1;
 	}
 
+	if (!shutdown->protocol_owners_drained)
+	{
+		result = ck_net_network_shutdown_drain_protocol_owners(shutdown);
+		if (result != 0)
+		{
+			goto shutdown_exit;
+		}
+	}
+
 	if (!shutdown->tls_transports_drained)
 	{
 		result = ck_net_network_shutdown_drain_tls_transports(shutdown);
@@ -668,6 +843,7 @@ int ck_net_iocp_network_shutdown_destroy(
 	}
 	free(shutdown->routes);
 	free(shutdown->tls_owners);
+	free(shutdown->protocol_owners);
 	memset(shutdown, 0, sizeof(*shutdown));
 	return 0;
 }

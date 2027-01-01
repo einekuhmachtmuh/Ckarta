@@ -118,6 +118,8 @@ The TLS-specific research basis is Beurdouche et al., *A Messy State of the Unio
 
 CI 應規劃 AddressSanitizer、UndefinedBehaviorSanitizer 等工具；實際工具版本與建置參數必須在 CI 文件確認後才列為正式基準。
 
+Allocator API 或 memory pool 本身不是 memory-safety control；bounds、integer arithmetic、ownership、asynchronous lifetime、exactly-once retirement、resource budget 與 failure-path coverage 才是主要控制。UCRT allocator、pool/cache 候選、NGINX/Tomcat/JNI 比較及診斷工具的研究由 [`MEMORY_ALLOCATION_RESEARCH.md`](MEMORY_ALLOCATION_RESEARCH.md) 擁有；C ownership 與 JNI normative rules 分別由 [`rules/RUNTIME_ENGINEERING.md`](rules/RUNTIME_ENGINEERING.md) §8、[`JNI_ABI.md`](JNI_ABI.md) §13 擁有。
+
 ## 7. Static file security
 
 路徑處理必須防止：

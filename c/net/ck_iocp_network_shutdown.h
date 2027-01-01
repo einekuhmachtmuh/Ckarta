@@ -70,14 +70,17 @@ typedef struct ck_net_iocp_network_shutdown
  * callback, and every router route must belong to the supplied runtime and
  * registry. Storage must be zero-initialized.
  *
- * Before run(), stop admitting new external protocol/consumer API callers and
- * register every TLS transport which has taken a lease out of the consumer
- * queue. The caller must then relinquish those transports to this coordinator.
- * Every active runtime listener must be registered in the sealed router, and
- * each dispatcher must publish new accepted handles to the supplied consumer.
- * The coordinator drains registered TLS owners before the remaining consumer
- * entries. Existing HTTP body borrowers may still call ack_body() while drain
- * is pending. No borrowed component may be independently destroyed or mutated.
+ * Before run(), stop admitting new external protocol/consumer API callers.
+ * Register each TLS/HTTP ingress owner with register_tls_http_ingress(); register
+ * standalone TLS transports with register_tls_transport(). Never register an
+ * ingress owner's embedded transport separately. The caller relinquishes
+ * teardown ownership after successful registration. Existing request/body
+ * borrowers may release/ack after the first run() marks their protocol owner
+ * closing and returns BUSY; ingress calls must remain externally serialized
+ * with run(). Exclude event waiters and other API entrants before reclamation.
+ * Every active listener must be in the sealed router, and each dispatcher must
+ * publish accepted handles to the supplied consumer. No borrowed component may
+ * be independently destroyed or mutated.
  */
 int ck_net_iocp_network_shutdown_init(
 		ck_net_iocp_network_shutdown_t *shutdown,
@@ -98,10 +101,13 @@ int ck_net_iocp_network_shutdown_register_tls_transport(
 		ck_net_iocp_tls_transport_t *transport);
 
 /*
- * Transfer exclusive shutdown ownership of one TLS/HTTP ingress owner. Its
- * shutdown callback is driven before generic TLS transports so HTTP request
- * and BODY borrows are released before the embedded TLS transport/lease and
- * registry connection are retired. Do not separately register its transport.
+ * Transfer exclusive shutdown ownership of one started TLS/HTTP ingress
+ * owner before the first run(). On success, the caller must not independently
+ * abort/destroy the owner or its embedded transport. The coordinator calls
+ * ingress shutdown before generic TLS drain; if it returns BUSY for an exposed
+ * request/body borrow, the existing caller may release/ack that borrow while
+ * serializing all ingress calls with run(). Do not separately register the
+ * embedded transport.
  */
 int ck_net_iocp_network_shutdown_register_tls_http_ingress(
 		ck_net_iocp_network_shutdown_t *shutdown,

@@ -1583,3 +1583,10 @@ Limits retained:
 - Exact-head workflow #1457 / ID 53134250824 reached link stage in both UCRT64 and CLANG64, then failed with undefined symbol `ck_tls_session_init_for_listener`. Source inspection showed the `iocp-network-shutdown` test target also compiles `c/net/ck_iocp_tls_transport.c`, but its source list omitted `c/tls/ck_tls_context_set.c` and `c/config/ck_config.c`; the dedicated `iocp-tls-transport` target already included them, and the product source list already contained them.
 - Added both dependencies to the `iocp-network-shutdown` test target in `scripts/build.sh` and `scripts/build-clang64-sanitizers.sh`. No product source or runtime behavior changed in this correction.
 - Build-source commit: `8f1bc16731f527a9cf5622935206cb3e3a64ad19`. Exact-head workflow #1459 / ID 53134554919 is pending. Earlier failures remain recorded: #1455 was the argument-order compile failure; #1457 was the missing link dependency. Docs-only #1456/#1458 ran against older failing source commits.
+
+
+## 2027-01-01 — Correct build-script continuation for shared TLS dependencies
+
+- Exact-head workflow #1459 / ID 53134554919 failed in both toolchains after the dependency list was added: CLANG64 reported `CKARTA_SANITIZER_ERROR=missing source for iocp-network-shutdown: \\`, while UCRT64's linker reported `cannot find \\`. Reading the committed scripts showed the inserted continuation contained two literal backslashes, so the command boundary was not escaped as intended.
+- Rewrote the continuation line to contain one literal backslash in both `scripts/build.sh` and `scripts/build-clang64-sanitizers.sh`. Re-read both remote files and confirmed the following `ck_tls_context_set.c` / `ck_config.c` line is now part of the same `compile_test` invocation.
+- Build-script commit: `1e7bcc865eadcd070f976c455c0cf2afecfab06c`. Exact-head workflow #1461 / ID 53134784170 is pending; #1459 remains a recorded failure and must not be described as passing.

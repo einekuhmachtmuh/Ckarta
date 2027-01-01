@@ -27,9 +27,10 @@ Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS co
 
 ## Verification
 
-- Initial source/test commit `ae6a80ad1fa89e97218781348049b1a93f71e891` failed exact-head #1455 / ID 53133981309 in both toolchains due to wrong listener-session initializer argument order.
-- Argument-order correction `06ef81a511ab1f7e4846675629069101354483bb` then failed exact-head #1457 / ID 53134250824 at link time: `iocp-network-shutdown` compiled the shared TLS transport source without its context-set/config implementations.
-- Build-source correction `8f1bc16731f527a9cf5622935206cb3e3a64ad19` adds those dependencies to both UCRT64 and CLANG64 network-shutdown test targets. Exact-head workflow #1459 / ID 53134554919 is pending; no pass is claimed yet.
+- #1455 / ID 53133981309 failed at compile time in both toolchains due to the initial wrong argument order.
+- #1457 / ID 53134250824 failed at link time in both toolchains because `iocp-network-shutdown` omitted context-set/config source dependencies.
+- #1459 / ID 53134554919 failed in both toolchains because those newly added source-list continuations had two literal backslashes. The UCRT64 linker treated the stray backslash as a file; CLANG64 treated it as a missing source argument.
+- Corrected build-script commit: `1e7bcc865eadcd070f976c455c0cf2afecfab06c`. Exact-head workflow #1461 / ID 53134784170 is pending. The earlier exact-head baseline #1454 succeeded but does not validate this slice.
 - The manually checked-in `log/sanitizer.log` predates this slice and is not evidence for it. No local UCRT64/CLANG64 run, fuzz, TSan, Servlet 6.1 TCK or benchmark is claimed.
 
 ## Next gates

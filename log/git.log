@@ -1,0 +1,419 @@
+ M .github/workflows/build-smoke.yml
+ M .gitignore
+ M Makefile
+ M README.md
+ M WORKING_RULES
+ M c/completion/ck_completion_queue.c
+ M c/completion/ck_completion_queue.h
+ M c/config/ck_config.c
+ M c/config/ck_config.h
+ M c/core/main.c
+ M c/http/ck_http_chunked.c
+ M c/http/ck_http_chunked.h
+ M c/http/ck_http_input.c
+ M c/http/ck_http_input.h
+ M c/http/ck_http_parser.c
+ M c/http/ck_http_parser.h
+ M c/jni/ck_jni_runtime.c
+ M c/jni/ck_jni_runtime.h
+ M c/jni/ck_request.c
+ M c/jni/ck_request.h
+ M c/net/ck_iocp_accept_dispatch.c
+ M c/net/ck_iocp_accept_dispatch.h
+ M c/net/ck_iocp_completion_router.c
+ M c/net/ck_iocp_completion_router.h
+ M c/net/ck_iocp_connection.c
+ M c/net/ck_iocp_connection.h
+ M c/net/ck_iocp_connection_consumer.c
+ M c/net/ck_iocp_connection_consumer.h
+ M c/net/ck_iocp_connection_registry.c
+ M c/net/ck_iocp_connection_registry.h
+ M c/net/ck_iocp_http_input.c
+ M c/net/ck_iocp_http_input.h
+ M c/net/ck_iocp_http_output.c
+ M c/net/ck_iocp_http_output.h
+ M c/net/ck_iocp_listener.c
+ M c/net/ck_iocp_listener.h
+ M c/net/ck_iocp_network_shutdown.c
+ M c/net/ck_iocp_network_shutdown.h
+ M c/net/ck_iocp_tls_transport.c
+ M c/net/ck_iocp_tls_transport.h
+ M c/net/ck_iocp_worker.c
+ M c/net/ck_iocp_worker.h
+ M c/output/ck_http_response.c
+ M c/tls/ck_tls_context_set.c
+ M c/tls/ck_tls_context_set.h
+ M c/tls/ck_tls_engine.c
+ M c/tls/ck_tls_engine.h
+ M c/tls/ck_tls_policy.h
+ M conf/ckarta.conf
+ M docs/ARCHITECTURE.md
+ M docs/BUILD_SYSTEM.md
+ M docs/CANCELLATION_MODEL.md
+ M docs/CKARTA_FUNCTION_FLOW.md
+ M docs/CONCURRENCY_MODEL.md
+ M docs/CONNECTION_OWNERSHIP.md
+ M docs/CORE_CONFIGURATION_CANDIDATES.md
+ M docs/DESIGN_DECISIONS.md
+ M docs/DOCUMENT_MAP.md
+ M docs/ENTRYPOINT_DESIGN.md
+ M docs/ERROR_STATE_MATRIX.md
+ M docs/EVENT_BACKEND.md
+ M docs/EXCEPTION_HANDLING_RESEARCH.md
+ M docs/HOT_PATH_REVIEW.md
+ M docs/HTTP_FRAMING_POLICY.md
+ M docs/HTTP_RESPONSE_STATE.md
+ M docs/JNI_ABI.md
+ M docs/LAST_WORK_REPORT.md
+ M docs/MEMORY_ALLOCATION_RESEARCH.md
+ M docs/OPENJDK_21U_SOURCE_AUDIT.md
+ M docs/REFERENCE_SOURCES.md
+ M docs/REQUEST_HANDOFF.md
+ M docs/SECURITY_BASELINE.md
+ M docs/SERVLET_INPUT_STREAM_MODEL.md
+ M docs/STARTUP_CONFIGURATION_RESEARCH.md
+ M docs/STARTUP_STATE_MACHINE.md
+ M docs/THREAD_BENCHMARK_PLAN.md
+ M docs/THREAD_MODEL.md
+ M docs/TOMCAT_SERVLET_USER_COMPATIBILITY.md
+ M docs/WORKING_TREE.md
+ M docs/WORK_LOG.md
+ M docs/WORK_PROMPT.txt
+ M docs/WORK_STATE.md
+ M docs/rules/DOCUMENT_CONTROL.md
+ M docs/rules/EVIDENCE_AND_VERIFICATION.md
+ M docs/rules/PROJECT_CONTRACTS.md
+ M docs/rules/RUNTIME_ENGINEERING.md
+ M java/org/ckarta/bootstrap/CkartaRuntime.java
+ M java/org/ckarta/connector/NativeRequest.java
+ M java/org/ckarta/servlet/CkartaAsyncContext.java
+ M java/org/ckarta/servlet/CkartaAsyncCycleBinding.java
+ M java/org/ckarta/servlet/CkartaServletAsyncContext.java
+ M java/org/ckarta/servlet/CkartaServletInputStream.java
+ M log/compile.log
+ M log/sanitizer.log
+ M scripts/audit_pe_dependencies.sh
+ M scripts/build-clang64-sanitizers.sh
+ M scripts/build.sh
+ M scripts/verify-windows-runtime.ps1
+ M tests/build/openssl_import_probe.c
+ M tests/completion/ck_completion_queue_test.c
+ M tests/config/client-auth-missing-ca.conf
+ M tests/config/client-ca-without-auth.conf
+ M tests/config/client-crl-without-auth.conf
+ M tests/config/client-verify-depth-duplicate.conf
+ M tests/config/client-verify-depth-invalid.conf
+ M tests/config/client-verify-depth-over-limit.conf
+ M tests/config/client-verify-depth-without-auth.conf
+ M tests/config/late-invalid.conf
+ M tests/config/listener-client-auth-missing-ca.conf
+ M tests/config/listener-client-ca-without-auth.conf
+ M tests/config/listener-depth-without-auth.conf
+ M tests/config/listener-duplicate-endpoint.conf
+ M tests/config/listener-duplicate-name.conf
+ M tests/config/listener-global-tls-mix.conf
+ M tests/config/listener-invalid-dns-san.conf
+ M tests/config/listener-invalid-ip-san.conf
+ M tests/config/listener-invalid-ipv6.conf
+ M tests/config/listener-missing-default.conf
+ M tests/config/listener-missing-name.conf
+ M tests/config/listener-valid.conf
+ M tests/config/mismatched-tls.conf
+ M tests/config/missing-tls.conf
+ M tests/config/partial-tls.conf
+ M tests/config/tls-server-dns-name-duplicate.conf
+ M tests/config/tls-server-dns-name-invalid.conf
+ M tests/config/tls-server-dns-name-ip.conf
+ M tests/config/tls-server-ip-address-duplicate.conf
+ M tests/config/valid.conf
+ M tests/config_load_test.c
+ M tests/error/request_error_race_test.c
+ M tests/error/request_failing_state_test.c
+ M tests/error/request_terminal_race_test.c
+ M tests/http/ck_http_chunked_test.c
+ M tests/http/ck_http_input_test.c
+ M tests/http/ck_http_parser_test.c
+ M tests/java/CkartaAsyncContextTest.java
+ M tests/java/CkartaRuntimeTest.java
+ M tests/java/CkartaRuntimeTestSupport.java
+ M tests/java/CkartaServletAsyncContextTest.java
+ M tests/java/NativeRequestTest.java
+ M tests/jni/ck_runtime_completion_test.c
+ M tests/jni/ck_runtime_rejection_integration_test.c
+ M tests/net/ck_iocp_accept_dispatch_test.c
+ M tests/net/ck_iocp_completion_router_test.c
+ M tests/net/ck_iocp_connection_consumer_test.c
+ M tests/net/ck_iocp_connection_handler_test.c
+ M tests/net/ck_iocp_connection_registry_test.c
+ M tests/net/ck_iocp_listener_test.c
+ M tests/net/ck_iocp_network_shutdown_test.c
+ M tests/net/ck_iocp_tls_transport_test.c
+ M tests/net/ck_iocp_worker_test.c
+ M tests/output/ck_http_response_test.c
+ M tests/request_lifecycle_test.c
+ M tests/sanitizers/sanitizer_runtime_probe.c
+ M tests/tls/ck_tls_context_set_test.c
+ M tests/tls/ck_tls_engine_test.c
+ M tests/tls/fixtures/README.md
+ M tests/tls/fixtures/client-ca.pem
+ M tests/tls/fixtures/client-cert.pem
+ M tests/tls/fixtures/client-crl-ca.pem
+ M tests/tls/fixtures/client-crl-revoked-cert.pem
+ M tests/tls/fixtures/client-crl-revoked-key.pem
+ M tests/tls/fixtures/client-crl-valid-cert.pem
+ M tests/tls/fixtures/client-crl-valid-key.pem
+ M tests/tls/fixtures/client-crl.pem
+ M tests/tls/fixtures/client-depth-ca.pem
+ M tests/tls/fixtures/client-depth-chain.pem
+ M tests/tls/fixtures/client-depth-key.pem
+ M tests/tls/fixtures/client-key.pem
+ M tests/tls/fixtures/cn-only-server-cert.pem
+ M tests/tls/fixtures/encrypted-key.pem
+ M tests/tls/fixtures/expired-cert.pem
+ M tests/tls/fixtures/expired-client-crl.pem
+ M tests/tls/fixtures/foreign-client-crl.pem
+ M tests/tls/fixtures/invalid-client-crl.pem
+ M tests/tls/fixtures/ip-server-cert.pem
+ M tests/tls/fixtures/mismatch-key.pem
+ M tests/tls/fixtures/not-yet-valid-cert.pem
+ M tests/tls/fixtures/partial-wildcard-server-cert.pem
+ M tests/tls/fixtures/server-cert.pem
+ M tests/tls/fixtures/server-key.pem
+ M tests/tls/fixtures/untrusted-client-cert.pem
+ M tests/tls/fixtures/untrusted-client-key.pem
+ M tests/tls/fixtures/wildcard-server-cert.pem
+?? log/git.log
+UCRT64-dev
+70862cf60f48623d4044869faa165324e532867e
+.github/workflows/build-smoke.yml
+.gitignore
+.gitmodules
+Makefile
+README.md
+WORKING_RULES
+c/cache/.gitkeep
+c/completion/ck_completion_queue.c
+c/completion/ck_completion_queue.h
+c/config/ck_config.c
+c/config/ck_config.h
+c/core/main.c
+c/error/ck_error.c
+c/error/ck_error.h
+c/http/.gitkeep
+c/http/ck_http_chunked.c
+c/http/ck_http_chunked.h
+c/http/ck_http_input.c
+c/http/ck_http_input.h
+c/http/ck_http_parser.c
+c/http/ck_http_parser.h
+c/http/ck_http_request_body.c
+c/http/ck_http_request_body.h
+c/jni/ck_jni_runtime.c
+c/jni/ck_jni_runtime.h
+c/jni/ck_request.c
+c/jni/ck_request.h
+c/limit/.gitkeep
+c/logging/.gitkeep
+c/net/ck_iocp_accept_dispatch.c
+c/net/ck_iocp_accept_dispatch.h
+c/net/ck_iocp_completion_router.c
+c/net/ck_iocp_completion_router.h
+c/net/ck_iocp_connection.c
+c/net/ck_iocp_connection.h
+c/net/ck_iocp_connection_consumer.c
+c/net/ck_iocp_connection_consumer.h
+c/net/ck_iocp_connection_registry.c
+c/net/ck_iocp_connection_registry.h
+c/net/ck_iocp_http_input.c
+c/net/ck_iocp_http_input.h
+c/net/ck_iocp_http_output.c
+c/net/ck_iocp_http_output.h
+c/net/ck_iocp_listener.c
+c/net/ck_iocp_listener.h
+c/net/ck_iocp_network_shutdown.c
+c/net/ck_iocp_network_shutdown.h
+c/net/ck_iocp_tls_transport.c
+c/net/ck_iocp_tls_transport.h
+c/net/ck_iocp_worker.c
+c/net/ck_iocp_worker.h
+c/output/.gitkeep
+c/output/ck_http_response.c
+c/output/ck_http_response.h
+c/proxy/.gitkeep
+c/static/.gitkeep
+c/tls/.gitkeep
+c/tls/ck_tls_context_set.c
+c/tls/ck_tls_context_set.h
+c/tls/ck_tls_engine.c
+c/tls/ck_tls_engine.h
+c/tls/ck_tls_policy.h
+conf/ckarta.conf
+docs/ARCHITECTURE.md
+docs/BUILD_SYSTEM.md
+docs/CANCELLATION_MODEL.md
+docs/CGI_FASTCGI_RESEARCH.md
+docs/CKARTA_FUNCTION_FLOW.md
+docs/CODEX_PROMPT.md
+docs/CODE_SIMPLICITY_AND_PERFORMANCE.md
+docs/CONCURRENCY_MODEL.md
+docs/CONNECTION_OWNERSHIP.md
+docs/CORE_CONFIGURATION_CANDIDATES.md
+docs/DESIGN_DECISIONS.md
+docs/DOCUMENT_MAP.md
+docs/ENTRYPOINT_DESIGN.md
+docs/ERROR_STATE_MATRIX.md
+docs/EVENT_BACKEND.md
+docs/EXCEPTION_HANDLING_RESEARCH.md
+docs/FUNCTION_TRACE.md
+docs/GATEWAY_SERVLET_NATIVE_BRIDGE_RESEARCH.md
+docs/HOT_PATH_REVIEW.md
+docs/HTTP_FRAMING_POLICY.md
+docs/HTTP_RESPONSE_STATE.md
+docs/JNI_ABI.md
+docs/JNI_COST_MODEL.md
+docs/LAST_WORK_REPORT.md
+docs/MARKDOWN_LATEX_RULES.txt
+docs/MEMORY_ALLOCATION_RESEARCH.md
+docs/MODULE_ARCHITECTURE_RESEARCH.md
+docs/NAMING_CONVENTIONS.txt
+docs/OPENJDK_21U_SOURCE_AUDIT.md
+docs/REFERENCE_SOURCES.md
+docs/REQUEST_HANDOFF.md
+docs/SECURITY_BASELINE.md
+docs/SERVLET_6_1_CRITIQUE.md
+docs/SERVLET_INPUT_STREAM_MODEL.md
+docs/STARTUP_CONFIGURATION_RESEARCH.md
+docs/STARTUP_STATE_MACHINE.md
+docs/TCK_INTEGRATION_PLAN.md
+docs/THREAD_BENCHMARK_PLAN.md
+docs/THREAD_MODEL.md
+docs/TOMCAT_SERVLET_USER_COMPATIBILITY.md
+docs/WEB_SERVER_THEORY_SERVLET_NGINX.md
+docs/WORKING_TREE.md
+docs/WORK_LOG.md
+docs/WORK_PROMPT.txt
+docs/WORK_STATE.md
+docs/rules/DOCUMENT_CONTROL.md
+docs/rules/EVIDENCE_AND_VERIFICATION.md
+docs/rules/PROJECT_CONTRACTS.md
+docs/rules/RUNTIME_ENGINEERING.md
+java/org/ckarta/bootstrap/CkartaRuntime.java
+java/org/ckarta/connector/NativeRequest.java
+java/org/ckarta/container/.gitkeep
+java/org/ckarta/servlet/CkartaAsyncContext.java
+java/org/ckarta/servlet/CkartaAsyncCycleBinding.java
+java/org/ckarta/servlet/CkartaNativeAsyncBridge.java
+java/org/ckarta/servlet/CkartaServletAsyncContext.java
+java/org/ckarta/servlet/CkartaServletInputStream.java
+java/org/ckarta/servlet/CkartaServletRequestAdapter.java
+java/org/ckarta/session/.gitkeep
+java/org/ckarta/web/.gitkeep
+log/compile.log
+log/sanitizer.log
+scripts/audit_pe_dependencies.sh
+scripts/build-clang64-sanitizers.sh
+scripts/build.sh
+scripts/verify-windows-runtime.ps1
+secure_advice.txt
+sr28Lucas_advice.md
+tests/build/openssl_import_probe.c
+tests/c/.gitkeep
+tests/compatibility/.gitkeep
+tests/completion/ck_completion_queue_test.c
+tests/config/client-auth-missing-ca.conf
+tests/config/client-ca-without-auth.conf
+tests/config/client-crl-without-auth.conf
+tests/config/client-verify-depth-duplicate.conf
+tests/config/client-verify-depth-invalid.conf
+tests/config/client-verify-depth-over-limit.conf
+tests/config/client-verify-depth-without-auth.conf
+tests/config/invalid.conf
+tests/config/late-invalid.conf
+tests/config/listener-client-auth-missing-ca.conf
+tests/config/listener-client-ca-without-auth.conf
+tests/config/listener-depth-without-auth.conf
+tests/config/listener-duplicate-endpoint.conf
+tests/config/listener-duplicate-name.conf
+tests/config/listener-global-tls-mix.conf
+tests/config/listener-invalid-dns-san.conf
+tests/config/listener-invalid-ip-san.conf
+tests/config/listener-invalid-ipv6.conf
+tests/config/listener-missing-default.conf
+tests/config/listener-missing-name.conf
+tests/config/listener-valid.conf
+tests/config/mismatched-tls.conf
+tests/config/missing-tls.conf
+tests/config/partial-tls.conf
+tests/config/tls-server-dns-name-duplicate.conf
+tests/config/tls-server-dns-name-invalid.conf
+tests/config/tls-server-dns-name-ip.conf
+tests/config/tls-server-ip-address-duplicate.conf
+tests/config/valid.conf
+tests/config_load_test.c
+tests/error/ck_error_test.c
+tests/error/request_error_race_test.c
+tests/error/request_failing_state_test.c
+tests/error/request_terminal_race_test.c
+tests/fuzz/.gitkeep
+tests/http/ck_http_chunked_test.c
+tests/http/ck_http_input_test.c
+tests/http/ck_http_parser_test.c
+tests/http/ck_http_request_body_test.c
+tests/integration/.gitkeep
+tests/java/CkartaAsyncContextTest.java
+tests/java/CkartaRuntimeTest.java
+tests/java/CkartaRuntimeTestSupport.java
+tests/java/CkartaServletAsyncContextTest.java
+tests/java/CkartaServletRequestAsyncTest.java
+tests/java/NativeRequestTest.java
+tests/jni/ck_runtime_completion_test.c
+tests/jni/ck_runtime_rejection_integration_test.c
+tests/net/ck_iocp_accept_dispatch_test.c
+tests/net/ck_iocp_completion_router_test.c
+tests/net/ck_iocp_connection_consumer_test.c
+tests/net/ck_iocp_connection_handler_test.c
+tests/net/ck_iocp_connection_registry_test.c
+tests/net/ck_iocp_listener_test.c
+tests/net/ck_iocp_network_shutdown_test.c
+tests/net/ck_iocp_tls_transport_test.c
+tests/net/ck_iocp_worker_test.c
+tests/output/ck_http_response_test.c
+tests/protocol/.gitkeep
+tests/request_lifecycle_test.c
+tests/sanitizers/sanitizer_runtime_probe.c
+tests/security/.gitkeep
+tests/tls/ck_tls_context_set_test.c
+tests/tls/ck_tls_engine_test.c
+tests/tls/fixtures/README.md
+tests/tls/fixtures/client-ca.pem
+tests/tls/fixtures/client-cert.pem
+tests/tls/fixtures/client-crl-ca.pem
+tests/tls/fixtures/client-crl-revoked-cert.pem
+tests/tls/fixtures/client-crl-revoked-key.pem
+tests/tls/fixtures/client-crl-valid-cert.pem
+tests/tls/fixtures/client-crl-valid-key.pem
+tests/tls/fixtures/client-crl.pem
+tests/tls/fixtures/client-depth-ca.pem
+tests/tls/fixtures/client-depth-chain.pem
+tests/tls/fixtures/client-depth-key.pem
+tests/tls/fixtures/client-key.pem
+tests/tls/fixtures/cn-only-server-cert.pem
+tests/tls/fixtures/encrypted-key.pem
+tests/tls/fixtures/expired-cert.pem
+tests/tls/fixtures/expired-client-crl.pem
+tests/tls/fixtures/foreign-client-crl.pem
+tests/tls/fixtures/invalid-client-crl.pem
+tests/tls/fixtures/ip-server-cert.pem
+tests/tls/fixtures/mismatch-key.pem
+tests/tls/fixtures/not-yet-valid-cert.pem
+tests/tls/fixtures/partial-wildcard-server-cert.pem
+tests/tls/fixtures/server-cert.pem
+tests/tls/fixtures/server-key.pem
+tests/tls/fixtures/untrusted-client-cert.pem
+tests/tls/fixtures/untrusted-client-key.pem
+tests/tls/fixtures/wildcard-server-cert.pem
+third_party/nginx
+third_party/tomcat
+tools/analysis/.gitkeep
+tools/development/.gitkeep
+tools/trace/.gitkeep

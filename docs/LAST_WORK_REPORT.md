@@ -29,6 +29,8 @@ Research and record the next production listener/TLS virtual-host integration sl
 
 ## Verification and limits
 
+- At final repository status check, branch HEAD was `0b68de9a6e36b8fa5c12ffad794c0dbf638e591d`; workflow #1440 was in progress and #1441 was queued. Neither result is reported as passed here.
+
 - No production C/Java source changed and no build/test was run for this documentation-only planning slice.
 - The previous manual CLANG64 log and exact-head CI are evidence for the existing source/test baseline, not for any future production integration.
 - No production listener, SNI selection, HTTP authority binding, Servlet dispatch, OCSP, CRL refresh, principal mapping or Servlet 6.1 TCK readiness is claimed.

@@ -136,7 +136,7 @@ String／array：優先 lazy materialization（延遲物件化）；不可假設
 
 GetPrimitiveArrayCritical：只可作符合 JNI critical region 限制的短操作。
 
-NewDirectByteBuffer／GetDirectBufferAddress：優先作大量 native bytes 視圖，但 ownership／lifetime 必須由 Ckarta 明確管理。
+NewDirectByteBuffer／GetDirectBufferAddress：優先作大量 native bytes 視圖，但 ownership／lifetime 必須由 Ckarta 明確管理。JNI function 建立 view，不配置或釋放傳入的 C storage；刪除 JNI local reference 也不是 native storage 的 release。固定 OpenJDK 21.0.8 HotSpot 的 JNI-only DirectByteBuffer constructor 將 Cleaner 與 attachment 設為 null，因此不能期待 GC 替 JNI 傳入的任意 native address 執行 free。C owner 必須 pin backing storage，直到所有 Java task/view borrower 完成或取消並退休；capacity 必須先驗證為非負且不超過 INT32_MAX。
 
 Java-origin signed numeric arguments, DirectByteBuffer capacities, lengths and offsets must be validated before conversion or pointer arithmetic. Current request descriptor validation bounds metadata/body lengths to INT32_MAX before NewDirectByteBuffer receives jlong capacities. Local references created inside a loop must be deleted before the next iteration or bounded with PushLocalFrame/PopLocalFrame; native-method return cleanup is not a substitute for loop-scoped release.
 

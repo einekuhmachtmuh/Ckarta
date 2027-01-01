@@ -1668,3 +1668,13 @@ Limits retained:
 - Exact-head workflow #1476 / ID 53152760122 passed with conclusion `success` on 2027-01-01. UCRT64/OpenJDK 21 passed environment verification, Debug build/test, Release build, clean and post-job cleanup. Debug and Release each emitted `CKARTA_BUILD_OK`; the TLS loopback emitted the chunk-CRLF-split, authority-reject-before-exposure, fragmented-body-ack, close_notify-incomplete-400, borrowed-shutdown and owner-complete markers.
 - CLANG64 `clang64-asan-ubsan` passed its complete test step and emitted `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. The new ingress test remains inside the existing `iocp-tls-transport` executable; total sanitizer executable count remains 25.
 - This is hosted exact-head Windows CI, not a local MSYS2 run. No fuzz campaign, TSan run, Servlet 6.1 TCK run or reproducible workload benchmark is claimed.
+
+
+## 2027-01-01 — Register TLS/HTTP protocol owners in process shutdown
+
+- Added `ck_net_iocp_network_shutdown_register_tls_http_ingress()` and a bounded protocol-owner table sized to registry capacity. Registration validates the embedded TLS transport's active lease, registry handle, runtime and completion-handler identity; duplicate registration across protocol and generic TLS owner tables is rejected.
+- The shutdown state machine now drains registered TLS/HTTP owners after ACCEPT/dispatcher drain and before generic TLS transports or the ordinary consumer queue. Owner shutdown closes protocol admission; `ERROR_BUSY` preserves request/body borrows for explicit release/acknowledgement, and retries keep IOCP workers alive until TLS cancellation callbacks, lease release and registry connection retirement finish.
+- Extended `iocp-network-shutdown` with a TLS/HTTP owner whose request borrow blocks the first drain attempt, then is released before transport cancellation and connection retirement. Updated UCRT64 and CLANG64 test link inputs for the ingress and authority-validator sources.
+- Updated CONNECTION_OWNERSHIP, EVENT_BACKEND, THREAD_MODEL, BUILD_SYSTEM, WORK_STATE and this handoff. DOCUMENT_MAP remains unchanged because all responsibilities remain within its existing canonical owners.
+- Source/test/build-script commits were written to `UCRT64-dev`; exact-head Windows CI has not yet been confirmed. No local MSYS2 UCRT64/CLANG64 build or runtime test is claimed. The checked-in `log/sanitizer.log` is prior-slice evidence and is not verification for this change.
+- No fuzz campaign, TSan/concurrency diagnostic, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.

@@ -536,14 +536,22 @@ static int ck_net_accept_dispatch_retry_publish(
 		ck_net_accept_dispatch_record_error(dispatch, (DWORD)(-result));
 	}
 	dispatch->publish_retry_in_progress = 0;
+	LeaveCriticalSection(&dispatch->lock);
+
+	/*
+	 * Keep this retry callback active until the next AcceptEx submission has
+	 * completed. Otherwise wait_idle() can observe the publication state as
+	 * idle in the gap before post_next() reserves the next accept operation.
+	 */
+	if (result == 0 && post_next)
+	{
+		result = ck_net_accept_dispatch_post_next(dispatch);
+	}
+
+	EnterCriticalSection(&dispatch->lock);
 	InterlockedDecrement(&dispatch->active_accept_callbacks);
 	ck_net_accept_dispatch_set_idle_locked(dispatch);
 	LeaveCriticalSection(&dispatch->lock);
-
-	if (result == 0 && post_next)
-	{
-		return ck_net_accept_dispatch_post_next(dispatch);
-	}
 	return result;
 }
 

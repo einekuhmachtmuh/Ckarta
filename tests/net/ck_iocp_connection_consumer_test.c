@@ -535,6 +535,38 @@ static void ck_net_consumer_wait_retry_backoff(
 	assert(0);
 }
 
+static void ck_net_consumer_wait_auto_publish_complete(
+		ck_net_iocp_accept_dispatch_t *dispatch)
+{
+	DWORD elapsed;
+
+	/*
+	 * queued_event is raised when the consumer queue accepts the lease, before
+	 * the notifier returns to the dispatcher. Wait for the dispatcher to commit
+	 * that transfer and finish posting the next AcceptEx before inspecting it.
+	 */
+	for (elapsed = 0; elapsed < 5000U; elapsed++)
+	{
+		int complete;
+
+		EnterCriticalSection(&dispatch->lock);
+		complete = dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING
+				&& !dispatch->pending_publish
+				&& !dispatch->publish_retry_in_progress
+				&& dispatch->retry_delay_ms == 0
+				&& dispatch->accept_pending
+				&& InterlockedCompareExchange(
+						&dispatch->active_accept_callbacks, 0, 0) == 0;
+		LeaveCriticalSection(&dispatch->lock);
+		if (complete)
+		{
+			return;
+		}
+		Sleep(1);
+	}
+	assert(0);
+}
+
 static void ck_net_consumer_deferred_publish_auto_retry(void)
 {
 	ck_net_runtime_t runtime;
@@ -606,6 +638,7 @@ static void ck_net_consumer_deferred_publish_auto_retry(void)
 	assert(WaitForSingleObject(lock_thread, 5000) == WAIT_OBJECT_0);
 	assert(CloseHandle(lock_thread));
 	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
+	ck_net_consumer_wait_auto_publish_complete(&dispatch);
 	assert(ck_net_iocp_connection_consumer_accept_next(&consumer, &handle) == 1);
 	assert(handle.slot_index == deferred_handle.slot_index);
 	assert(handle.generation == deferred_handle.generation);
@@ -661,6 +694,7 @@ static void ck_net_consumer_deferred_publish_auto_retry(void)
 	assert(CloseHandle(gate.entered_event));
 	assert(CloseHandle(gate.release_event));
 	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
+	ck_net_consumer_wait_auto_publish_complete(&dispatch);
 	assert(ck_net_iocp_connection_consumer_accept_next(
 			&consumer, &second_handle) == 1);
 	assert(second_handle.slot_index == deferred_handle.slot_index);

@@ -383,6 +383,18 @@ if [[ "$MODE" == "debug" ]]; then
   grep -Fq 'virtual_host_tls_private_key "default4" "[redacted]";' "$LISTENER_DUMP_OUTPUT" ||
     fail "listener/vhost -T did not redact private-key paths"
 
+  LISTENER_PRODUCTION_OUTPUT="$MODE_DIR/listener-production-blocked.log"
+  if MSYS2_ARG_CONV_EXCL='*' "$PRODUCT_EXE" -c "$LISTENER_CONFIG_WIN" \
+      >"$LISTENER_PRODUCTION_OUTPUT" 2>&1; then
+    fail "listener/vhost production mode unexpectedly started"
+  fi
+  grep -Fq 'CKARTA_STARTUP_BLOCKED=' "$LISTENER_PRODUCTION_OUTPUT" ||
+    fail "listener/vhost production mode did not fail closed"
+  if grep -Fq 'CKARTA_JAVA_READY' "$LISTENER_PRODUCTION_OUTPUT"; then
+    fail "JVM started before the production listener owner exists"
+  fi
+  printf 'CKARTA_TLS_CONTEXT_SET_PRODUCTION_BLOCKED_OK\n'
+
   for invalid_listener_config in listener-invalid-ip-san.conf listener-invalid-dns-san.conf; do
     INVALID_LISTENER_WIN="$(cygpath -am "$ROOT/tests/config/$invalid_listener_config")"
     INVALID_LISTENER_OUTPUT="$MODE_DIR/$invalid_listener_config.log"

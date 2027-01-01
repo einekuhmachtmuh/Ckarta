@@ -98,7 +98,7 @@ static void test_dns_san_failure_rolls_back_prior_contexts(void)
 
 	memset(&set, 0, sizeof(set));
 	build_valid_config(&config);
-	(void)snprintf(config.virtual_hosts[1].server_names[0],
+	(void)snprintf(config.virtual_hosts[1].server_names[1],
 			sizeof(config.virtual_hosts[1].server_names[0]),
 			"outside.invalid");
 	assert(ck_config_validate(&config, error, sizeof(error)) == 0);

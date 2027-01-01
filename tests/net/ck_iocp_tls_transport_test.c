@@ -1,4 +1,5 @@
 #include "../../c/net/ck_iocp_tls_transport.h"
+#include "../../c/net/ck_iocp_tls_http_ingress.h"
 #include "../../c/net/ck_iocp_completion_router.h"
 #include "../../c/net/ck_iocp_worker.h"
 #include "../../c/tls/ck_tls_context_set.h"
@@ -18,10 +19,7 @@
 
 typedef struct ck_net_tls_router_test_context
 {
-	ck_tls_context_set_t *context_set;
-	size_t listener_index;
-	ck_net_connection_registry_t *registry;
-	ck_net_iocp_tls_transport_t *transport;
+	ck_net_iocp_connection_consumer_t *consumer;
 	HANDLE published_event;
 	ck_net_connection_handle_t handle;
 	int publish_result;
@@ -37,22 +35,8 @@ static int ck_net_tls_router_publish(
 	int result;
 
 	test_context->handle = *handle;
-	result = ck_net_iocp_tls_transport_init_for_listener(
-			test_context->transport, test_context->context_set,
-			test_context->listener_index, test_context->registry, handle);
-	if (result == 0)
-	{
-		result = ck_net_iocp_tls_transport_start(test_context->transport);
-	}
-	if (result != 0 && test_context->transport->initialized)
-	{
-		int destroy_result = ck_net_iocp_tls_transport_destroy(
-				test_context->transport);
-		if (destroy_result != 0)
-		{
-			result = destroy_result;
-		}
-	}
+	result = ck_net_iocp_connection_consumer_publish(
+			test_context->consumer, handle);
 	test_context->publish_result = result;
 	if (!SetEvent(test_context->published_event))
 	{
@@ -229,6 +213,161 @@ static void wait_for_operations(ck_net_runtime_t *runtime,
 }
 
 
+static void wait_for_tls_http_event(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_net_tls_http_ingress_event_t expected,
+		const ck_http_request_t **request,
+		const unsigned char **body_data,
+		size_t *body_length)
+{
+	DWORD start = GetTickCount();
+	for (;;)
+	{
+		ck_net_tls_http_ingress_event_t event;
+		unsigned http_status = 0;
+		DWORD transport_error = ERROR_SUCCESS;
+		int result = ck_net_iocp_tls_http_ingress_next_event(owner,
+				&event, request, body_data, body_length, &http_status,
+				&transport_error);
+		assert(result == 0);
+		if (event != CK_NET_TLS_HTTP_EVENT_NEED_INPUT)
+		{
+			if (event != expected)
+			{
+				(void)fprintf(stderr,
+						"TLS HTTP ingress event mismatch: expected=%d actual=%d status=%u transport=%lu\n",
+						(int)expected, (int)event, http_status,
+						(unsigned long)transport_error);
+			}
+			assert(event == expected);
+			return;
+		}
+		assert(ck_net_iocp_tls_http_ingress_event(owner) != NULL);
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(owner), 500U)
+				!= WAIT_FAILED);
+		assert(GetTickCount() - start < 10000U);
+	}
+}
+
+static void wait_for_tls_http_authority_rejection(
+		ck_net_iocp_tls_http_ingress_t *owner, unsigned expected_status)
+{
+	DWORD start = GetTickCount();
+	for (;;)
+	{
+		ck_net_tls_http_ingress_event_t event;
+		const ck_http_request_t *request = NULL;
+		const unsigned char *body_data = NULL;
+		size_t body_length = 0;
+		unsigned http_status = 0;
+		DWORD transport_error = ERROR_SUCCESS;
+		assert(ck_net_iocp_tls_http_ingress_next_event(owner,
+				&event, &request, &body_data, &body_length, &http_status,
+				&transport_error) == 0);
+		if (event == CK_NET_TLS_HTTP_EVENT_NEED_INPUT)
+		{
+			assert(WaitForSingleObject(
+					ck_net_iocp_tls_http_ingress_event(owner), 500U)
+					!= WAIT_FAILED);
+			assert(GetTickCount() - start < 10000U);
+			continue;
+		}
+		assert(event == CK_NET_TLS_HTTP_EVENT_AUTHORITY_REJECTED);
+		assert(http_status == expected_status);
+		assert(request == NULL && body_data == NULL && body_length == 0U);
+		assert(transport_error == ERROR_SUCCESS);
+		return;
+	}
+}
+
+static void wait_for_tls_http_protocol_error(
+		ck_net_iocp_tls_http_ingress_t *owner, unsigned expected_status)
+{
+	DWORD start = GetTickCount();
+	for (;;)
+	{
+		ck_net_tls_http_ingress_event_t event;
+		const ck_http_request_t *request = NULL;
+		const unsigned char *body_data = NULL;
+		size_t body_length = 0;
+		unsigned http_status = 0;
+		DWORD transport_error = ERROR_SUCCESS;
+		assert(ck_net_iocp_tls_http_ingress_next_event(owner,
+				&event, &request, &body_data, &body_length, &http_status,
+				&transport_error) == 0);
+		if (event == CK_NET_TLS_HTTP_EVENT_NEED_INPUT)
+		{
+			assert(WaitForSingleObject(
+					ck_net_iocp_tls_http_ingress_event(owner), 500U)
+					!= WAIT_FAILED);
+			assert(GetTickCount() - start < 10000U);
+			continue;
+		}
+		assert(event == CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR);
+		assert(http_status == expected_status);
+		assert(request == NULL && body_data == NULL && body_length == 0U);
+		assert(transport_error == ERROR_SUCCESS);
+		return;
+	}
+}
+
+static void wait_for_tls_http_chunk_crlf_fragment(
+		ck_net_iocp_tls_http_ingress_t *owner)
+{
+	DWORD start = GetTickCount();
+	for (;;)
+	{
+		ck_net_tls_http_ingress_event_t event;
+		const ck_http_request_t *request = NULL;
+		const unsigned char *body_data = NULL;
+		size_t body_length = 0;
+		unsigned http_status = 0;
+		DWORD transport_error = ERROR_SUCCESS;
+		assert(ck_net_iocp_tls_http_ingress_next_event(owner,
+				&event, &request, &body_data, &body_length, &http_status,
+				&transport_error) == 0);
+		assert(event == CK_NET_TLS_HTTP_EVENT_NEED_INPUT);
+		if (owner->input.chunked.state == CK_HTTP_CHUNKED_DATA_CRLF
+				&& owner->staging_size == 1U
+				&& owner->staging[0] == '\r')
+		{
+			return;
+		}
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(owner), 100U)
+				!= WAIT_FAILED);
+		assert(GetTickCount() - start < 10000U);
+	}
+}
+
+static void wait_for_tls_http_partial_header(
+		ck_net_iocp_tls_http_ingress_t *owner)
+{
+	DWORD start = GetTickCount();
+	for (;;)
+	{
+		ck_net_tls_http_ingress_event_t event;
+		const ck_http_request_t *request = NULL;
+		const unsigned char *body_data = NULL;
+		size_t body_length = 0;
+		unsigned http_status = 0;
+		DWORD transport_error = ERROR_SUCCESS;
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(owner), 500U)
+				!= WAIT_FAILED);
+		assert(ck_net_iocp_tls_http_ingress_next_event(owner,
+				&event, &request, &body_data, &body_length, &http_status,
+				&transport_error) == 0);
+		assert(event == CK_NET_TLS_HTTP_EVENT_NEED_INPUT);
+		if (owner->input.parser.length != 0)
+		{
+			return;
+		}
+		assert(GetTickCount() - start < 10000U);
+	}
+}
+
 static ck_http_tls_authority_result_t validate_http_tls_authority_text(
 		const ck_tls_context_set_t *context_set,
 		ck_tls_session_t *session, const char *request_text)
@@ -359,7 +498,7 @@ static void run_tls_transport_loopback(int protocol_version,
 	ck_net_iocp_connection_consumer_t consumer;
 	ck_net_iocp_accept_dispatch_t dispatch;
 	ck_net_iocp_completion_router_t router;
-	ck_net_iocp_tls_transport_t transport;
+	ck_net_iocp_tls_http_ingress_t ingress;
 	ck_net_iocp_worker_pool_t workers;
 	ck_net_tls_router_test_context_t test_context;
 	ck_net_connection_t *connection;
@@ -373,11 +512,9 @@ static void run_tls_transport_loopback(int protocol_version,
 	SSL_CTX *client_context = NULL;
 	SSL *client_ssl = NULL;
 	DWORD timeout = 5000U;
-	char request[512];
+	char request[1024];
 	size_t request_length;
-	char plaintext[256];
 	char diagnostic[256];
-	size_t bytes_read = 0;
 	int result;
 
 	assert((server_name == NULL) == (ip_address != NULL));
@@ -389,7 +526,7 @@ static void run_tls_transport_loopback(int protocol_version,
 	memset(&consumer, 0, sizeof(consumer));
 	memset(&dispatch, 0, sizeof(dispatch));
 	memset(&router, 0, sizeof(router));
-	memset(&transport, 0, sizeof(transport));
+	memset(&ingress, 0, sizeof(ingress));
 	memset(&workers, 0, sizeof(workers));
 	memset(&test_context, 0, sizeof(test_context));
 	memset(&config, 0, sizeof(config));
@@ -397,10 +534,7 @@ static void run_tls_transport_loopback(int protocol_version,
 
 	build_transport_context_set(&config, &context_set,
 			address_family == AF_INET6 ? "::1" : "127.0.0.1");
-	test_context.context_set = &context_set;
-	test_context.listener_index = 0U;
-	test_context.registry = &registry;
-	test_context.transport = &transport;
+	test_context.consumer = &consumer;
 	test_context.published_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 	assert(test_context.published_event != NULL);
 
@@ -467,8 +601,13 @@ static void run_tls_transport_loopback(int protocol_version,
 			== WAIT_OBJECT_0);
 	assert(test_context.signal_error == ERROR_SUCCESS);
 	assert(test_context.publish_result == 0);
-	assert(transport.initialized);
-	connection = transport.lease.connection;
+	assert(ck_net_iocp_tls_http_ingress_init_from_consumer(
+			&ingress, &context_set, &consumer) == 0);
+	assert(ingress.listener_index == 0U);
+	assert(ck_net_iocp_tls_http_ingress_start(&ingress) == 0);
+	assert(ingress.transport.initialized);
+	assert(ingress.handle.generation == test_context.handle.generation);
+	connection = ingress.transport.lease.connection;
 	assert(connection != NULL);
 
 	client_context = SSL_CTX_new(TLS_client_method());
@@ -500,36 +639,173 @@ static void run_tls_transport_loopback(int protocol_version,
 	assert(result == 1);
 
 	request_length = (size_t)snprintf(request, sizeof(request),
-			"GET /tls-transport HTTP/1.1\r\nHost: %s\r\n\r\n",
-			origin_authority);
+			"POST /one HTTP/1.1\r\nHost: %s\r\n"
+			"Content-Length: 5\r\n\r\nhello"
+			"POST /two HTTP/1.1\r\nHost: %s\r\n"
+			"Transfer-Encoding: chunked\r\n\r\n"
+			"3\r\nabc\r\n0\r\nX-Test: value\r\n\r\n"
+			"GET /three HTTP/1.1\r\nHost: %s\r\n\r\n",
+			origin_authority, origin_authority, origin_authority);
 	assert(request_length > 0U && request_length < sizeof(request));
-	assert(SSL_write(client_ssl, request, (int)request_length)
-			== (int)request_length);
-	assert(WaitForSingleObject(
-			ck_net_iocp_tls_transport_event(&transport), 5000)
-			== WAIT_OBJECT_0);
-	memset(plaintext, 0, sizeof(plaintext));
-	assert(ck_net_iocp_tls_transport_read_plaintext(&transport, plaintext,
-			sizeof(plaintext), &bytes_read) == 0);
-	assert(bytes_read == request_length);
-	assert(memcmp(plaintext, request, bytes_read) == 0);
 	{
-		assert_http_tls_authority(&context_set, &transport.session,
-				plaintext, CK_HTTP_TLS_AUTHORITY_MATCH);
-		test_http_tls_authority_binding(&context_set, &transport.session,
-				origin_authority, origin_host, absolute_target,
+		const char *host_start = strstr(request, "\r\nHost:");
+		const char *chunk_tail = strstr(request, "\n0\r\nX-Test: value");
+		size_t first_fragment;
+		size_t chunk_tail_offset;
+		assert(host_start != NULL && chunk_tail != NULL);
+		first_fragment = (size_t)(host_start - request) + 7U;
+		chunk_tail_offset = (size_t)(chunk_tail - request);
+		assert(first_fragment < chunk_tail_offset
+				&& chunk_tail_offset < request_length);
+		assert(SSL_write(client_ssl, request, (int)first_fragment)
+				== (int)first_fragment);
+		wait_for_tls_http_partial_header(&ingress);
+		assert(SSL_write(client_ssl, request + first_fragment,
+				(int)(chunk_tail_offset - first_fragment))
+				== (int)(chunk_tail_offset - first_fragment));
+	}
+	{
+		const ck_http_request_t *parsed_request = NULL;
+		const unsigned char *body_data = NULL;
+		size_t body_length = 0;
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS,
+				&parsed_request, &body_data, &body_length);
+		assert(parsed_request != NULL);
+		assert(parsed_request->method.length == 4U);
+		assert(memcmp(parsed_request->method.data, "POST", 4U) == 0);
+		assert(parsed_request->body_mode == CK_HTTP_BODY_CONTENT_LENGTH);
+		wait_for_tls_http_event(&ingress, CK_NET_TLS_HTTP_EVENT_BODY,
+				&parsed_request, &body_data, &body_length);
+		assert(body_length == 5U && memcmp(body_data, "hello", 5U) == 0);
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE,
+				&parsed_request, &body_data, &body_length);
+		assert(ck_net_iocp_tls_http_ingress_next_request(&ingress) == 0);
+
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS,
+				&parsed_request, &body_data, &body_length);
+		assert(parsed_request->body_mode == CK_HTTP_BODY_CHUNKED);
+		wait_for_tls_http_event(&ingress, CK_NET_TLS_HTTP_EVENT_BODY,
+				&parsed_request, &body_data, &body_length);
+		assert(body_length == 3U && memcmp(body_data, "abc", 3U) == 0);
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+		wait_for_tls_http_chunk_crlf_fragment(&ingress);
+		{
+			const char *chunk_tail = strstr(request, "\\n0\\r\\nX-Test: value");
+			size_t chunk_tail_offset;
+			assert(chunk_tail != NULL);
+			chunk_tail_offset = (size_t)(chunk_tail - request);
+			assert(SSL_write(client_ssl, request + chunk_tail_offset,
+					(int)(request_length - chunk_tail_offset))
+					== (int)(request_length - chunk_tail_offset));
+		}
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE,
+				&parsed_request, &body_data, &body_length);
+		printf("CKARTA_IOCP_TLS_HTTP_CHUNK_CRLF_SPLIT_OK\n");
+		assert(ck_net_iocp_tls_http_ingress_next_request(&ingress) == 0);
+
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS,
+				&parsed_request, &body_data, &body_length);
+		assert(parsed_request->method.length == 3U);
+		assert(memcmp(parsed_request->method.data, "GET", 3U) == 0);
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE,
+				&parsed_request, &body_data, &body_length);
+		assert(ck_net_iocp_tls_http_ingress_next_request(&ingress) == 0);
+	}
+	if (expected_host_index == 1U)
+	{
+		request_length = (size_t)snprintf(request, sizeof(request),
+				"GET /wrong-host HTTP/1.1\r\nHost: %s:8443\r\n\r\n",
 				mismatched_authority);
+		assert(request_length > 0U && request_length < sizeof(request));
+		assert(SSL_write(client_ssl, request, (int)request_length)
+				== (int)request_length);
+		wait_for_tls_http_authority_rejection(&ingress, 421U);
+		printf("CKARTA_IOCP_TLS_HTTP_AUTHORITY_REJECT_BEFORE_EXPOSURE_OK\n");
+	}
+	else if (expected_host_index == 2U)
+	{
+		const ck_http_request_t *parsed_request = NULL;
+		const unsigned char *body_data = NULL;
+		size_t body_length = 0;
+		request_length = (size_t)snprintf(request, sizeof(request),
+				"POST /fragmented-body HTTP/1.1\r\nHost: %s\r\n"
+				"Content-Length: 4\r\n\r\nda",
+				origin_authority);
+		assert(request_length > 0U && request_length < sizeof(request));
+		assert(SSL_write(client_ssl, request, (int)request_length)
+				== (int)request_length);
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS,
+				&parsed_request, &body_data, &body_length);
+		wait_for_tls_http_event(&ingress, CK_NET_TLS_HTTP_EVENT_BODY,
+				&parsed_request, &body_data, &body_length);
+		assert(body_length == 2U && memcmp(body_data, "da", 2U) == 0);
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+		assert(SSL_write(client_ssl, "ta", 2) == 2);
+		wait_for_tls_http_event(&ingress, CK_NET_TLS_HTTP_EVENT_BODY,
+				&parsed_request, &body_data, &body_length);
+		assert(body_length == 2U && memcmp(body_data, "ta", 2U) == 0);
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE,
+				&parsed_request, &body_data, &body_length);
+		assert(ck_net_iocp_tls_http_ingress_next_request(&ingress) == 0);
+		printf("CKARTA_IOCP_TLS_HTTP_BODY_FRAGMENT_ACK_OK\n");
+		{
+			static const char partial_request[] =
+					"GET /incomplete HTTP/1.1\r\nHost:";
+			assert(SSL_write(client_ssl, partial_request,
+					(int)(sizeof(partial_request) - 1U))
+					== (int)(sizeof(partial_request) - 1U));
+		}
+	}
+	else
+	{
+		const ck_http_request_t *parsed_request = NULL;
+		const unsigned char *body_data = NULL;
+		size_t body_length = 0;
+		request_length = (size_t)snprintf(request, sizeof(request),
+				"POST /shutdown HTTP/1.1\r\nHost: %s\r\n"
+				"Content-Length: 4\r\n\r\ndata",
+				origin_authority);
+		assert(request_length > 0U && request_length < sizeof(request));
+		assert(SSL_write(client_ssl, request, (int)request_length)
+				== (int)request_length);
+		wait_for_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS,
+				&parsed_request, &body_data, &body_length);
+		wait_for_tls_http_event(&ingress, CK_NET_TLS_HTTP_EVENT_BODY,
+				&parsed_request, &body_data, &body_length);
+		assert(body_length == 4U && memcmp(body_data, "data", 4U) == 0);
+		assert(ck_net_iocp_tls_http_ingress_shutdown(&ingress)
+				== -ERROR_BUSY);
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+		assert(ck_net_iocp_tls_http_ingress_release_request_for_shutdown(
+				&ingress) == 0);
+		printf("CKARTA_IOCP_TLS_HTTP_BORROWED_SHUTDOWN_OK\n");
+	}
+	{
+		test_http_tls_authority_binding(&context_set,
+				&ingress.transport.session, origin_authority, origin_host,
+				absolute_target, mismatched_authority);
 	}
 	{
 		ck_tls_session_info_t session_info;
 
 		size_t selected_host_index = (size_t)-1;
 
-		assert(ck_tls_session_get_info(&transport.session, &session_info)
-				== CK_TLS_OK);
+		assert(ck_tls_session_get_info(&ingress.transport.session,
+				&session_info) == CK_TLS_OK);
 		assert(session_info.protocol_version == protocol_version);
-		assert(ck_tls_session_get_virtual_host_index(&transport.session,
-				&selected_host_index) == CK_TLS_OK);
+		assert(ck_tls_session_get_virtual_host_index(
+				&ingress.transport.session, &selected_host_index) == CK_TLS_OK);
 		assert(selected_host_index == expected_host_index);
 		assert(ck_tls_context_set_destroy(&context_set) == CK_TLS_BUSY);
 		if (ip_address != NULL)
@@ -560,30 +836,30 @@ static void run_tls_transport_loopback(int protocol_version,
 	assert(result == 0 || result == 1);
 	if (result == 0)
 	{
-		memset(plaintext, 0, sizeof(plaintext));
-		result = SSL_read(client_ssl, plaintext, (int)sizeof(plaintext));
+		memset(request, 0, sizeof(request));
+		result = SSL_read(client_ssl, request, (int)sizeof(request));
 		assert(result == 0);
 		assert(SSL_get_error(client_ssl, result) == SSL_ERROR_ZERO_RETURN);
 		assert(SSL_shutdown(client_ssl) == 1);
 	}
-	assert(WaitForSingleObject(
-			ck_net_iocp_tls_transport_event(&transport), 5000)
-			== WAIT_OBJECT_0);
-	assert(ck_net_iocp_tls_transport_state(&transport)
+	if (expected_host_index == 2U)
+	{
+		wait_for_tls_http_protocol_error(&ingress, 400U);
+		printf("CKARTA_IOCP_TLS_HTTP_CLOSE_NOTIFY_INCOMPLETE_400_OK\n");
+	}
+	else
+	{
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(&ingress), 5000)
+				== WAIT_OBJECT_0);
+	}
+	assert(ck_net_iocp_tls_transport_state(&ingress.transport)
 			== CK_NET_TLS_TRANSPORT_PEER_CLOSED);
 
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
-	wait_for_operations(&runtime, connection, &transport);
-	assert(ck_net_iocp_tls_transport_destroy(&transport) == 0);
-	{
-		ck_net_connection_t *retired_connection = NULL;
-		assert(ck_net_connection_registry_retire(&registry,
-				&test_context.handle, &retired_connection) == 0);
-		assert(retired_connection == connection);
-		assert(ck_net_connection_destroy(retired_connection) == 0);
-		free(retired_connection);
-	}
+	wait_for_operations(&runtime, connection, &ingress.transport);
+	assert(ck_net_iocp_tls_http_ingress_shutdown(&ingress) == 0);
 	SSL_free(client_ssl);
 	client_ssl = NULL;
 	SSL_CTX_free(client_context);
@@ -634,5 +910,6 @@ int main(void)
 	printf("CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");
+	printf("CKARTA_IOCP_TLS_HTTP_INGRESS_OWNER_OK\n");
 	return 0;
 }

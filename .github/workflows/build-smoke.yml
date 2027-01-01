@@ -57,3 +57,38 @@ jobs:
         run: bash scripts/build.sh release
       - name: Clean generated build
         run: bash scripts/build.sh clean
+
+  clang64-asan-ubsan:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up MSYS2 CLANG64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-compiler-rt
+            mingw-w64-clang-x86_64-lld
+            mingw-w64-clang-x86_64-openssl
+      - name: Set up Windows JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          architecture: x64
+      - name: Verify CLANG64 sanitizer toolchain
+        run: |
+          echo "MSYSTEM=$MSYSTEM"
+          echo "MINGW_PREFIX=$MINGW_PREFIX"
+          clang --version
+          clang -dumpmachine
+          pacman -Q mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-compiler-rt mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-openssl
+          javac -version
+          java -version
+      - name: Build and run ASan/UBSan native tests
+        run: bash scripts/build-clang64-sanitizers.sh

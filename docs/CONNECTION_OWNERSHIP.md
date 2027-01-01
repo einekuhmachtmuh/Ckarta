@@ -158,7 +158,7 @@ Before registry publication, the dispatcher copies that route index into the new
 
 Protocol owners that need listener-scoped TLS selection must call `ck_net_iocp_connection_consumer_take_next_for_listener()`. It moves the queued handle/lease and returns the connection's listener index before removing the queue item. The legacy `take_next()` remains as a compatibility wrapper for consumers that do not need this provenance; it discards the index and must not be used by a listener-aware TLS owner. Before calling the listener-aware TLS initializer, the protocol owner must range-check the returned index against the exact `ck_tls_context_set_t` listener count and ensure that the context set corresponds to the same configured listener ordering. A mismatch is a fail-closed setup error; do not substitute index zero or infer a route.
 
-The accept-dispatch setter is a component-level contract. It does not start production admission or connect the router to `main()`. The single-listener default-index behavior and explicit two-listener route propagation are covered by the accept-dispatch and shared-router tests; the lease-transfer test verifies that `take_next_for_listener()` returns the same value without creating a plain HTTP input slot or posting WSARecv.
+The accept-dispatch setter is a component-level contract. It does not start production admission or connect the router to `main()`. The explicit single-listener index and two-listener route propagation are covered by the accept-dispatch and shared-router tests; the lease-transfer test verifies that `take_next_for_listener()` returns the same value without creating a plain HTTP input slot or posting WSARecv.
 
 ## Required next owner: TLS-decrypted HTTP request ingress
 

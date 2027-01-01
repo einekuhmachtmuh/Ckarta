@@ -17,7 +17,7 @@ This is a prerequisite slice only. The combined TLS-decrypted HTTP request owner
 - Added `listener_index` to `ck_net_connection_t`. Each `ck_net_iocp_accept_dispatch_t` can set it only while READY; the value becomes immutable after `start()`. The accept path copies it onto the new connection before registry publication.
 - Added `ck_net_iocp_connection_consumer_take_next_for_listener()`, returning the queued handle, moved registry lease and exact AcceptEx route index as one handoff. The legacy `take_next()` is preserved as a compatibility wrapper but discards this metadata; listener-aware TLS owners must use the new API.
 - Extended the existing accept-dispatch test to check explicit index assignment and post-start mutation rejection; extended the shared router test to verify indices 0 and 1 survive two listener routes; added a consumer lease-handoff test verifying index 9 is returned with the active lease and that the handoff does not start the plain HTTP/WSARecv path.
-- No new source file, test executable or build command was added. Existing UCRT64 and CLANG64 build inventories already compile the modified sources and affected test executables.
+- No new source file, test executable or build command was added. The existing UCRT64 and CLANG64 build commands already compile the modified sources and affected test executables; `BUILD_SYSTEM.md` now describes the additional coverage in those existing targets.
 
 ## Contract and research decisions
 

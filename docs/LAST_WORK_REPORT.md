@@ -1,40 +1,36 @@
 # Last work report
 
-## Slice
+## Slice completed
 
-Implement the first bounded listener/virtual-host configuration representation and transactional validation tests on Windows x64 MSYS2 UCRT64. This slice does not initialize per-host TLS contexts or start production listeners.
+Prepared a transactional TLS context set for the bounded listener/virtual-host configuration. This slice does not implement SNI selection or production listener startup.
 
 ## Baseline and mandatory startup
 
-- Completed WORKING_RULES MANDATORY STARTUP in order: root rules, WORK_PROMPT.txt, DOCUMENT_MAP.md, WORK_STATE.md, live branch/HEAD/tree/branches/PR/CI, task-routed canonical owners, log/sanitizer.log, current source/test/build paths and applicable naming/Markdown/evidence rules.
-- Branch: UCRT64-dev. Pre-slice HEAD: 668ecf4d61287723f4be055a35b4f6256d2bc290. No open PRs. Exact-head pre-slice workflow #1442 / ID 53102154755 passed both CLANG64 sanitizer and UCRT64/OpenJDK 21 jobs. This verifies only the parent source/test baseline.
-- Read the checked-in manual log/sanitizer.log; it records the prior 24-executable CLANG64 sanitizer run and the intentional Java AssertionError failure-path stimulus followed by native cleanup markers. No local UCRT64 run is claimed. The GitHub connector exposes the committed remote tree, not the user's local working-tree status.
+- Completed WORKING_RULES MANDATORY STARTUP in order: root rules, WORK_PROMPT.txt, DOCUMENT_MAP.md, WORK_STATE.md, live branch/HEAD/tree/branches/PR/CI, task-routed canonical owners, log/sanitizer.log, current configuration/TLS/main/test/build source and applicable naming/Markdown/evidence rules.
+- Branch: UCRT64-dev. Pre-slice HEAD: e35fbace1765e8bc2a8395249e9d344f491e4488. No open PRs. The GitHub connector exposed committed remote files only; local working-tree status was unavailable.
+- Exact-head workflow #1446 / ID 53116109437 passed both Windows jobs. UCRT64/OpenJDK 21 passed environment/JDK verification, Debug build/test, Release build and clean. CLANG64 ASan/UBSan executed 24 standalone native C tests plus one JNI integration executable (tests=25), including tls-context-set. No local MSYS2 run is claimed.
 
 ## Source changes
 
-- c/config/ck_config.h and c/config/ck_config.c: added bounded listener and virtual-host records; explicit endpoint/name/TLS-policy setters; numeric IPv4/IPv6 parsing; normalized IDs and DNS names; duplicate endpoint/name and cross-field validation; bounded arrays; and clone/commit/destroy support in the existing configuration transaction.
-- c/core/main.c: registered the flat listener/vhost directives. The executable explicitly rejects the new mode after declaration validation and before TLS preparation/JVM startup because the per-host TLS context set and production listener owner are not implemented.
-- tests/config_load_test.c and tests/config/*.conf: added transactional IPv4/IPv6, duplicate-endpoint, malformed-address, default/name, duplicate-name, per-host mTLS cross-field, mixed-mode, capacity, wildcard/port/name-policy and failed-reload preservation cases.
+- c/config/ck_config.h and c/config/ck_config.c: exposed shared cross-field ck_config_validate() for the TLS preparation owner.
+- c/tls/ck_tls_engine.h and c/tls/ck_tls_engine.c: added bounded multi-DNS-ID local leaf preflight; every configured DNS name is checked independently against SAN dNSName, while the existing single-name API remains compatible.
+- c/tls/ck_tls_context_set.h/.c: added one SSL_CTX-backed server context per virtual host; each default host is checked against its listener endpoint's SAN iPAddress; per-host client-auth/CA/CRL/depth is prepared; partial initialization rolls back in reverse order; destroy returns busy and can be retried while a contained server has an active session.
+- c/core/main.c: listener/vhost -t/-T now prepare/destroy the context set. Normal production invocation still fails closed after preparation and before JVM/Winsock/socket/listener startup.
+- tests/tls/ck_tls_context_set_test.c, tests/config/*.conf, tests/config_load_test.c and scripts/build.sh: cover all-name SAN validation (the second name fails while the first matches), IPv4/IPv6 default IP SANs, per-host mTLS policy, reverse rollback, retryable destruction, -t/-T and key redaction, and production fail-closed behavior.
+- scripts/build-clang64-sanitizers.sh: added tls-context-set to the instrumented test suite; the CLANG64 workflow now reports 24 standalone native C tests plus one JNI integration executable (tests=25).
 
-## Configuration contract
+## Research and documentation
 
-The grammar is flat and ID-based; no block syntax was added. Initial bounds: 16 listeners, 64 virtual hosts, 16 server names per host and 1–65535 for both backlog and max_connections. Each listener needs one default host; named hosts need a DNS name; all hosts need certificate/key paths. Per-host client auth defaults to none; required needs a CA, while CRL/depth require required. Legacy global TLS directives cannot be mixed with the multi-host mode. Wildcards and trailing-dot names are rejected; accepted DNS names are lowercased A-label syntax only, with no IDNA conversion/Punycode validation in this parser.
+- Pinned OpenSSL 4.1.1 source tag to commit e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39. SSL_set_SSL_CTX() alone does not apply per-SSL verify mode/callback/depth; SSL_set_verify() with NULL does not clear an existing callback. The ClientHello callback runs before server-version selection and built-in SNI parsing. TLS 1.2 SNI is session-associated; TLS 1.3 uses handshake SNI.
+- Recorded the source trace and next SNI design in REFERENCE_SOURCES.md and STARTUP_CONFIGURATION_RESEARCH.md. Updated STARTUP_STATE_MACHINE.md, SECURITY_BASELINE.md, CORE_CONFIGURATION_CANDIDATES.md, BUILD_SYSTEM.md, WORK_STATE.md and WORK_LOG.md.
+- DOCUMENT_MAP.md remains unchanged because no canonical owner or task-routing responsibility changed.
 
-## Documentation changes
+## Remaining gates
 
-Updated STARTUP_CONFIGURATION_RESEARCH.md, STARTUP_STATE_MACHINE.md, SECURITY_BASELINE.md, CORE_CONFIGURATION_CANDIDATES.md, REFERENCE_SOURCES.md, BUILD_SYSTEM.md, WORK_STATE.md, WORK_LOG.md and this report. DOCUMENT_MAP.md was not changed because ownership/task routing did not change.
+1. Implement ClientHello SNI selection: strict bounded raw extension parsing, listener-scoped exact lookup, absent-SNI default, fatal unknown-SNI, and explicit per-SSL verify mode/callback/depth.
+2. Add set-level active-session/configuration lifetime pinning. The current per-server session reservation is insufficient once an SSL_CTX can be switched to a different host.
+3. Keep session resumption/tickets disabled until host-bound session policy is implemented; test TLS 1.2 and TLS 1.3.
+4. Test two hosts with different client-auth policies on immediate and asynchronous handshake paths.
+5. Only then implement production listener/process ownership, stage-aware partial-startup rollback, HTTP effective-authority binding and Servlet dispatch integration.
 
-## Verification and limits
-
-- The new exact-head Windows UCRT64 build/test result is PENDING at this handoff; do not infer success from the parent #1442 run.
-- No local MSYS2 UCRT64 execution is claimed.
-- The configuration tests do not prove certificate file existence, key pairing, DNS/IP SAN coverage, SNI selection, per-host handshake verification, HTTP authority matching or production listener readiness.
-- No production socket, Winsock startup, OpenSSL context, worker, JVM or Servlet container is started by the new configuration handlers.
-- Re-read all committed source/tests/docs and compare the final tree diff before handoff; update the verification status only from the exact-head workflow result.
-
-## Next gate
-
-1. Pass/fix the exact-head UCRT64 Debug test, Release build and clean.
-2. Implement TLS context preparation for every virtual host, including certificate/key validation and SAN identity coverage.
-3. Implement and test SNI/default/no-SNI/unknown-SNI selection and full per-host client-auth policy on synchronous and asynchronous handshake paths.
-4. Only then design the process/network owner and its reverse-order partial-startup rollback before production listener admission.
+The production executable is not a production Web server. No SNI selection, HTTP authority binding, listener admission, Servlet TCK, fuzz/TSan campaign or benchmark is claimed.

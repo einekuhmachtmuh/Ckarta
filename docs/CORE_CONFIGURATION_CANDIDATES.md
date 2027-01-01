@@ -94,7 +94,7 @@ Ckarta 應優先讓「硬上限」可驗證，而不是提供大量微調參數�
 候選：
 
 - default TLS listener (enabled by default; not a compile-time optional module)
-- ~~certificate/key material reference~~ — the initial single-server-context PEM path pair is implemented by `tls_certificate_chain` and `tls_private_key`. An optional single-name local-leaf DNS-ID preflight is implemented by `tls_server_dns_name` (SAN dNSName only, no CN fallback); complete configured-name coverage, IP-ID policy, chain trust/revocation policy, SNI/HTTP authority binding and multi-certificate policy remain future work.
+- ~~certificate/key material reference~~ — the initial single-server-context PEM path pair is implemented by `tls_certificate_chain` and `tls_private_key`. The bounded listener/vhost configuration now supplies per-host certificate/key and client-auth policy; ck_tls_context_set_init() prepares one SSL_CTX per host and validates every declared DNS SAN plus each default listener IP SAN. Client-auth CA/CRL/depth are loaded per context. SNI selection, set-level session lifetime, production listener binding and HTTP authority binding remain future work.
 - protocol version policy
 - cipher policy
 - client certificate policy
@@ -243,4 +243,4 @@ static file、proxy/upstream、observability。
 P3：
 platform-specific tuning。
 
-截至本文件版本，除本節所述單一 TLS server-context PEM certificate-chain/private-key path pair 外，以上仍為未實作候選。該 pair 僅完成設定引用、transactional ownership 與 SSL_CTX prepare，不代表 listener 或 peer authentication 已完成。
+截至本文件版本，單一 TLS server-context PEM pair、bounded listener/vhost 設定模型及每個 virtual host 的 SSL_CTX prepare 已實作。多 host prepare 已驗證 certificate/key、DNS/IP SAN 與 per-host client-auth/CA/CRL/depth；仍未實作 SNI context selection、set-level session/configuration lifetime pinning、production listener admission 或 HTTP authority binding。

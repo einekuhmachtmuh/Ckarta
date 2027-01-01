@@ -343,3 +343,12 @@ The report `../sr28Lucas_advice.md` is retained as historical review input, not 
 ### Scope and evidence boundary
 
 This assessment does not claim an exhaustive audit, fuzzing, sanitizer coverage, TSan coverage, Servlet 6.1 TCK compliance or production network-server security. No Java/JNI implementation was changed; OpenJDK/HotSpot source tracing therefore was not applicable to this slice. No Nginx implementation or advisory is treated as proof of equivalent Ckarta exposure. Canonical HTTP semantics live in `HTTP_FRAMING_POLICY.md` and `HTTP_RESPONSE_STATE.md`; current work status and remaining gates live in `WORK_STATE.md`; pinned normative/upstream references live in `REFERENCE_SOURCES.md`. The historical report itself is not edited and is not a second live issue tracker.
+
+
+## 18. Multi-host TLS context preparation and remaining SNI gates
+
+The listener/vhost path now prepares one independent SSL_CTX-backed server context per virtual host. Before any listener is bound, the prepare phase validates each host's certificate/key pair and server-certificate purpose, checks every declared DNS name against SAN dNSName, checks each default host against its listener IP as SAN iPAddress, and loads that host's client-auth CA/CRL/depth policy. -t and -T exercise preparation and cleanup; production mode still fails closed before JVM/Winsock/listener startup.
+
+This does not implement SNI selection or production per-host verification. OpenSSL 4.1.1 source shows that SSL_set_SSL_CTX() alone does not switch the SSL connection's verify mode, verify callback or depth; the ClientHello selection path must apply those explicitly. A NULL argument to SSL_set_verify() does not clear a prior callback. The selected context's trust store and acceptable-CA list must also be confirmed in the handshake tests. Unknown supplied SNI must be fatal; only absent SNI selects the explicit listener default. The initial release should keep session resumption/tickets disabled until host identity and policy are bound to the resumed session.
+
+The context set's current per-server active-session count is not a set-wide pin for a connection whose SSL_CTX is switched by SNI. Before installing a ClientHello callback, add set-level active-session ownership that pins the context set, immutable config snapshot and callback arguments through session destruction. Test two hosts with different mTLS policies on both immediate and asynchronous handshake paths. Do not enable production listeners until SNI selection, HTTP authority binding and startup rollback are complete.

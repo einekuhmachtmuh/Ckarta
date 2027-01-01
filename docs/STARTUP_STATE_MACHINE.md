@@ -125,6 +125,10 @@ ck_config_t now has bounded listener and virtual-host arrays. The flat directive
 
 This source/test slice does not yet have an exact-head Windows build/test result at the time of this document update. The tests are wired into the existing config-load executable and exercise the IPv4/IPv6 records, normalization, endpoint limits, cross-field policy and preservation of an already committed snapshot after failed subsequent loads. main() rejects the new mode before TLS initialization until a full TLS context set and network owner exist. No production listener or multi-host TLS readiness is implied.
 
+### TLS context preparation now implemented
+
+ck_tls_context_set_init() creates one OpenSSL server context per configured virtual host and rolls back all earlier contexts if any host fails. The test path verifies multi-name SAN coverage, IPv4/IPv6 default IP SAN coverage, per-host client-auth/CA/CRL/depth preparation, and retryable destruction while a contained server has an active session. main -t/-T now run this preparation; normal production invocation still fails closed before JVM/Winsock/listener startup. The context set is not yet connected to SNI-selected production sessions.
+
 ### Required ownership boundary
 
 A process-level owner must retain the immutable configuration snapshot, TLS virtual-host context set, Winsock runtime, registry, consumer, listener/dispatcher set, sealed completion router, worker pool, per-connection TLS transports, network shutdown coordinator and JNI/Java runtime for their full dependency lifetimes. The exact C type/API name is intentionally not fixed before its ownership and failure contract is reviewed.
@@ -134,7 +138,7 @@ The existing ck_net_iocp_network_shutdown_init() is a full-stack teardown coordi
 ### Startup order
 
 1. Parse arguments and load the complete configuration transaction. The configuration model validates endpoint bounds and uniqueness, explicit default-host relationships, DNS-name uniqueness, certificate/key declarations and client-auth cross-field policy. It does not yet inspect certificate contents or SAN coverage.
-2. Prepare the immutable per-host TLS contexts. Check key-pair matching, every declared DNS SAN and default-host IP SAN coverage before binding. Install the SNI policy: default host only for absent SNI, fatal rejection for unknown supplied SNI, and complete per-host client-auth policy before certificate verification.
+2. Prepare the immutable per-host TLS context set. This preparation is implemented and exercised by -t/-T: it checks each host's key pair, every DNS SAN, default-host IP SAN, and client-auth/CA/CRL/depth configuration. The ClientHello SNI callback is a separate pending stage: absent SNI selects the listener default; unknown supplied SNI is fatal; the complete selected client-auth policy must be applied before certificate verification.
 3. Create the JVM through the existing controlled JNI bootstrap. The current JNI runtime starts the Ckarta Java runtime bridge but does not initialize a Servlet container; define and implement a separate container init/start/readiness contract. Java container readiness must be positively reported before accepting application requests.
 4. Initialize the Winsock runtime, registry, bounded consumer, listener objects, accept dispatchers and completion router. Register every listener before sealing the router.
 5. Start the IOCP workers only after the route table is sealed. Start AcceptEx dispatchers last; network admission is the final commit that permits external requests. Publish NETWORK_READY/RUNNING only after every required listener and dispatcher is confirmed active.
@@ -158,8 +162,10 @@ On normal shutdown, stop new listener admission first; keep IOCP workers alive w
 ### Implementation order and acceptance
 
 1. Complete the exact-head UCRT64 verification and fix any configuration transaction regressions from the current listener/vhost source slice.
-2. Build the immutable TLS context set and prove DNS SAN/default-IP SAN coverage, unknown-SNI rejection, full per-host client-auth policy, synchronous-handshake verification and asynchronous IOCP handshake verification.
+2. Implement ClientHello SNI selection over the prepared context set, including strict raw-extension parsing, fatal unknown-SNI handling, no-SNI default selection, explicit per-connection verify mode/callback/depth, and set-level session/configuration lifetime pinning. Test both synchronous and asynchronous handshake continuations and keep resumption disabled until host-bound session policy is verified.
 3. Add the process/network owner with stage-aware partial startup rollback and retryable normal shutdown. Exercise every startup failure boundary and verify all counters, handles, callbacks, leases and TLS sessions retire exactly once.
 4. Only then enable production listener admission and integrate HTTP authority routing, request identity, BodySource and Servlet response/dispatch contracts.
 
 OCSP policy, CRL refresh/reload, key ACL/renewal, certificate-to-principal mapping, outbound client reference-identity policy, Servlet 6.1 routing/security and TCK remain separate gates. No production-readiness claim is authorized by the configuration slice alone.
+
+The current context-set teardown does not yet provide a shared lifetime pin for a connection whose SSL_CTX is changed by SNI. The future process owner must retain the immutable ck_config_t snapshot and context set until all TLS sessions, callbacks and selected-host references are retired.

@@ -694,7 +694,7 @@ static void run_tls_transport_loopback(int protocol_version,
 		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
 		wait_for_tls_http_chunk_crlf_fragment(&ingress);
 		{
-			const char *chunk_tail = strstr(request, "\\n0\\r\\nX-Test: value");
+			const char *chunk_tail = strstr(request, "\n0\r\nX-Test: value");
 			size_t chunk_tail_offset;
 			assert(chunk_tail != NULL);
 			chunk_tail_offset = (size_t)(chunk_tail - request);

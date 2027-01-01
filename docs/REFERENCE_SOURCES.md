@@ -841,3 +841,20 @@ Pinned implementation cross-checks (design evidence only; no upstream code was c
 - Apache Tomcat 11.0.25, commit cbe6e15ee81e2fc6232954292a80cca5d1e84009: Http11InputBuffer.parseRequestLine() parses the request line; Http11Processor.prepareRequest() recognizes absolute-form and compares target authority with Host, then performs host/port and SNI checks. That Host-equality behavior is not copied as Ckarta's absolute-form routing rule because RFC 9112 requires the origin server to use request-target authority and ignore Host for that selection. Sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11InputBuffer.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java
 
 These standards and source reviews support the contract documented in HTTP_FRAMING_POLICY.md and SECURITY_BASELINE.md; they do not prove production dispatch integration or establish an upstream vulnerability in Ckarta.
+
+### Timeout, slow-input and resource-budget review
+
+Pinned NGINX 1.30.4:
+- `src/http/ngx_http_request.c`: the SSL-handshake/request-wait path arms `client_header_timeout` while waiting for handshake/request data; the request-header reader also arms `client_header_timeout` when it must wait for more bytes. The keep-alive handler uses its own keep-alive timeout before closing an idle connection.
+- `src/http/ngx_http_request_body.c`: `ngx_http_do_read_client_request_body()` arms `client_body_timeout` when body progress must wait for another read, and removes the timer when body input completes. The same path preserves pipelined header bytes after the body filter finishes.
+- Fixed sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request_body.c
+
+Pinned Apache Tomcat 11.0.25:
+- `java/org/apache/coyote/AbstractProtocol.java`: documents `connectionTimeout` as the time to wait when client data is expected and `keepAliveTimeout` as the wait for a subsequent request.
+- `java/org/apache/coyote/http11/Http11Processor.java`: applies `connectionUploadTimeout` to the socket while processing request-body input when upload-timeout separation is enabled; keep-alive response metadata is derived from the connector's keep-alive timeout.
+- Fixed sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/AbstractProtocol.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java
+
+Applicability to Ckarta:
+- These timeout values are owned by the connection/event loop, not by the parser input buffer. The new component only exposes a transport event and NEED_INPUT; it has no timer callback, deadline clock or timeout state. The eventual UCRT64 IOCP protocol owner must arm/cancel handshake, header, body-progress/idle and keep-alive deadlines and route expiry through the existing cancellation/drain contract.
+- The 64 KiB staging cap and BODY acknowledgement backpressure only bound transient per-connection plaintext storage. They do not impose an aggregate request-body quota, a Content-Length maximum, a decoded chunked-body maximum at this adapter boundary, or total active-connection memory budget. Production admission must reject oversized declared lengths before streaming, count decoded bytes across BODY spans for chunked input, enforce per-request/global budgets, and stop acknowledging while downstream work is blocked.
+- Ckarta does not copy NGINX's event timers or Tomcat's Java socket wrapper. The eventual IOCP event owner will implement equivalent policy using Win32 waitable timers/timer queue or the project's existing timer abstraction, after an owned timer API is selected and documented. No timer implementation was added in this slice.

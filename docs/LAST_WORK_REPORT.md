@@ -33,7 +33,7 @@ This is a component-level owner only. It is not registered with the process-leve
 ## Verification
 
 - Source/static review and documentation cross-read completed before commit. The seven header declarations match their C definitions; source/header/test delimiters balance; authority validation precedes request exposure; body acknowledgement controls staging compaction; shutdown refuses outstanding borrows; and both build scripts reference the new source in the intended existing targets. These are static checks, not compilation or runtime-test results.
-- Exact-head UCRT64 and CLANG64 Windows workflows for this source/test/docs commit are pending; no passing result is claimed yet.
+- Exact-head workflow #1475 for commit `cafb38a2520dd33e910a404e08397a8ede27821b` started both CLANG64 ASan/UBSan and UCRT64 OpenJDK 21 jobs. The CLANG64 job built the new test target and reached the loopback, then failed at line 699 because the second chunk-tail `strstr()` C literal was double-escaped; this is a test assertion failure, not a sanitizer finding. The UCRT64 job was still running at report update time. The literal has been corrected in a follow-up blob/commit; exact-head rerun is pending. No pass is claimed yet.
 - No local UCRT64/CLANG64 build, fuzz campaign, TSan run, Servlet 6.1 TCK run or benchmark is claimed. Checked-in compile/sanitizer logs are prior manual artifacts, not evidence for this new slice.
 
 ## Next gates
@@ -42,3 +42,8 @@ This is a component-level owner only. It is not registered with the process-leve
 2. Define the production event/wakeup loop that serially drives each TLS/HTTP owner's event API and routes only authority-matched requests.
 3. Add production response/error mapping, request identity propagation, Servlet routing/security integration, and stage-aware listener/router/consumer startup with reverse partial-failure rollback. Keep production listener admission disabled until these exact-head tests pass.
 4. Complete fuzz/negative/resource-exhaustion testing, an appropriate Windows concurrency-diagnostic strategy, clean-machine deployment, Servlet 6.1 TCK and reproducible UCRT64 benchmarks.
+
+
+## Additional production policy gates
+
+The TLS/HTTP owner does not implement per-connection deadlines or aggregate request-body quotas. Production integration must own TLS handshake, request-header, body-progress/idle and keep-alive deadlines; enforce declared Content-Length and cumulative decoded chunked-body limits plus per-request/global resource budgets; stop BODY acknowledgements under downstream backpressure; and honor HTTP version and Connection: close/keep-alive policy before calling next_request(). The 64 KiB staging buffer only bounds transient plaintext staging. Pinned NGINX/Tomcat timeout paths are recorded in REFERENCE_SOURCES.md.

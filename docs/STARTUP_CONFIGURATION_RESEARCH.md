@@ -395,3 +395,29 @@ https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/j
 學術研究：
 https://www.usenix.org/conference/osdi16/technical-sessions/presentation/xu
 https://www.usenix.org/conference/osdi20/presentation/sun
+
+
+## 17. Production listener and TLS virtual-host configuration gate
+
+The current configuration language supports only single-line directives; it has no block or nested-scope syntax. `ck_config_t` currently owns one global server certificate/key pair, one optional local-leaf DNS-ID/IP-ID preflight, and one client-auth policy. There are no listener or virtual-host directives. Do not encode multi-listener or per-host configuration by silently overloading these global fields.
+
+The first production configuration slice must define and test a transactional, immutable model before opening any socket. It must cover:
+
+- one or more explicit IPv4/IPv6 listen endpoints, including address, port, backlog and a bounded connection/resource policy;
+- an explicit default virtual host for each listener;
+- each virtual host's declared DNS names, certificate chain/private key, client-auth mode, CA bundle, optional CRL and verification depth;
+- a deterministic relationship between each listener, its default host and its named hosts;
+- bounded capacities and duplicate/overlap rejection for listeners and normalized host names;
+- complete local certificate identity coverage, including IP SAN coverage for every listener address that can receive a ClientHello without SNI.
+
+Before adding syntax, decide whether the existing flat directive grammar will be extended with explicit identifiers or replaced by a deliberately small block grammar. Do not copy Nginx's or Tomcat's configuration language wholesale. Directive handlers must remain side-effect-free: parse and validate into a staging snapshot, prepare every certificate context, and commit only after the complete configuration succeeds. No listener, worker, JVM or other externally visible runtime state may be created by a parser callback.
+
+The following TLS/HTTP routing invariants are required design inputs, not a claim of implementation:
+
+- SNI selects one immutable virtual-host TLS policy before client-certificate verification. The selected policy includes certificate material and all client-authentication settings; selecting only a leaf certificate is insufficient.
+- No SNI selects the listener's explicit default host. Its certificate must cover the listener's configured IP address(es) with SAN iPAddress entries. An unrecognized supplied SNI must fail the handshake rather than silently fall back to the default host.
+- The selected TLS host identity must remain attached to the connection through handshake completion and subsequent HTTP parsing. The HTTP route must use the parser's form-dependent `effective_authority`, not blindly use Host for absolute-form or CONNECT. A request authority inconsistent with the TLS-selected host must fail closed; the precise HTTP outcome and normalization rules must be specified before implementation.
+- Host-name normalization, A-label/IDNA policy, trailing-dot handling, port comparison, IP literal handling, wildcard policy and the no-SNI HTTP authority rule remain explicit design questions. The first implementation should avoid wildcard matching unless a complete, tested precedence and identity policy is approved.
+- Client-certificate verification and any later certificate-to-principal mapping are separate contracts. A successful TLS handshake must not be reported as an authenticated application principal.
+
+**First code slice:** define the listener/virtual-host configuration representation, grammar and validation tests only. It must preserve the current all-or-nothing configuration transaction and have no socket/JVM side effects. The subsequent TLS-context-set slice must prove SNI/default/no-SNI behavior and per-host client-auth policy before production listener startup is attempted. See `STARTUP_STATE_MACHINE.md` §10 for the dependent process lifecycle plan and `SECURITY_BASELINE.md` §8 for security acceptance requirements.

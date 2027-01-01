@@ -186,6 +186,13 @@ NGINX's security-advisory index lists CVE-2026-132779 (excessive CPU use in TLS 
 
 Until the TLS transport is connected to production request dispatch and its negotiated identity is validated, the runtime must not claim a request is secure or fabricate Jakarta Servlet secure-transport attributes such as `jakarta.servlet.request.secure_protocol`, cipher suite, key size or SSL session id. Populate those attributes only from the actual negotiated TLS connection and its validated request context.
 
+### Production SNI, virtual-host and HTTP authority requirements
+
+Production multi-host TLS MUST select the complete virtual-host security policy before client-certificate verification, not merely replace the server certificate. The selected policy includes client-auth mode, trust anchors/acceptable CA names, verification depth and revocation settings. The policy must be correct for both a handshake completed in the first call and a handshake resumed across asynchronous IOCP completions. NGINX CVE-2026-120967 is a relevant regression-design warning: its stream TLS path could verify a client certificate using the default server configuration after a synchronous handshake even though SNI selected another virtual server. This is not evidence of a Ckarta vulnerability.
+
+A listener MUST have an explicit no-SNI default virtual host whose certificate covers every configured listener IP address with SAN iPAddress entries. A supplied but unknown SNI name MUST fail closed; it must not silently select a different tenant's default certificate or client-auth policy. The selected TLS-host identity must remain pinned through HTTP parsing and routing. Production HTTP routing MUST use `effective_authority` and `authority_source` from the HTTP parser and compare the request authority with the TLS-selected host under one documented normalization policy before dispatch. The current parser's borrowed authority span must not outlive its backing parser/input storage.
+
+These are acceptance requirements for future integration. The current single-context TLS engine has no SNI callback, `main()` starts no listener, and no production Host/SNI binding or application-principal mapping is implemented. Host normalization, wildcard handling, unknown-host HTTP outcome, no-SNI Host policy and certificate-to-principal mapping must be specified and tested before production dispatch.
 ## 9. HTTP security headers
 
 可由 C output filter（輸出過濾器）提供設定化安全標頭。

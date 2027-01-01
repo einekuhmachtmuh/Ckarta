@@ -113,3 +113,47 @@ https://docs.oracle.com/en/java/javase/21/docs/specs/jni/invocation.html
 ## 9. 配置載入閘門
 
 CONFIG_FILE_LOADED 表示已成功讀取主設定檔；NATIVE_CONFIG_VALIDATED 表示語法、指令參數與目前實作可證明的安全條件均通過。現行 gate 包含 `tls_certificate_chain`／`tls_private_key` 成對存在；`main()` 隨後在 JVM bootstrap 前以 `ck_tls_server_init()` prepare SSL_CTX，載入 PEM、檢查 key pair 與 local leaf validity，失敗即退出。`-t`／`-T` 也會準備並釋放該 context。這仍不建立 listener、完成 handshake 或進入 NETWORK_READY。只有到 NATIVE_CONFIG_READY 才能把設定快照交給 JVM／native runtime。任何設定錯誤都必須在建立不可逆 runtime state 前 fail closed.
+
+
+## 10. Production network integration plan
+
+This section is an implementation sequence, not a statement that the target states are implemented. Current `main()` prepares one `SSL_CTX`, starts the JNI smoke runtime, dispatches two synthetic requests and shuts down. It does not bind a listener, start network workers, accept a socket, route a production HTTP request or start a Servlet container. The existing listener/router/consumer/TLS transport/network-shutdown modules remain independently tested components.
+
+### Required ownership boundary
+
+A process-level owner must retain the immutable configuration snapshot, TLS virtual-host context set, Winsock runtime, registry, consumer, listener/dispatcher set, sealed completion router, worker pool, per-connection TLS transports, network shutdown coordinator and JNI/Java runtime for their full dependency lifetimes. The exact C type/API name is intentionally not fixed before its ownership and failure contract is reviewed.
+
+The existing `ck_net_iocp_network_shutdown_init()` is a full-stack teardown coordinator, not a partial-startup rollback primitive. It requires an initialized runtime, active workers, a sealed router, a nonempty complete route table, all registered listeners counted by the runtime, and every dispatcher already RUNNING. Therefore it cannot by itself clean up a failure that occurs while listeners, dispatchers, workers or routes are only partly initialized. The process owner must track each successfully initialized/started stage and provide a tested reverse-order partial rollback path; alternatively, a separately designed network-owner API may take responsibility for both partial startup and teardown. Do not call the current coordinator with a partially constructed stack or destroy borrowed components independently while callbacks may still reference them.
+
+### Startup order
+
+1. Parse arguments and load the complete configuration transaction. Validate listener uniqueness, endpoint bounds, virtual-host/default-host relationships, certificate/key pairs, certificate identity coverage and all cross-field TLS policy before creating externally visible runtime state.
+2. Prepare the immutable per-host TLS contexts and the SNI/default-host selection policy. Reject invalid or incomplete host identity coverage before binding.
+3. Start the JVM and Java container through the existing controlled bootstrap path. Java container readiness must be positively reported before accepting application requests.
+4. Initialize the Winsock runtime, registry, bounded consumer, listener objects, accept dispatchers and completion router. Register every listener before sealing the router.
+5. Start the IOCP workers only after the route table is sealed. Start AcceptEx dispatchers last; network admission is the final commit that permits external requests. Publish NETWORK_READY/RUNNING only after every required listener and dispatcher is confirmed active.
+
+Binding sockets before the Java container is ready may be considered only if they remain non-accepting and the rollback/ownership proof is explicit. No accepted connection may reach an absent or unready Java request dispatcher.
+
+### Runtime routing gates
+
+- The TLS transport must retain the selected virtual-host identity for the connection lifetime.
+- TLS SNI selection, no-SNI default selection, certificate coverage and per-host client-certificate verification must complete before HTTP application dispatch.
+- HTTP routing must use the parser's `effective_authority` and its `authority_source`. The parser span is borrowed from parser storage and cannot be retained after that storage is reset or recycled.
+- The selected TLS host and HTTP authority must be compared under one documented normalization policy before creating a request descriptor or dispatching to Java.
+- Request identity and owner pinning must then continue through the production HTTP-to-Servlet path; the existing JNI smoke tokens do not establish a production request registry or BodySource lifetime.
+
+### Failure and shutdown gates
+
+Every startup stage needs an injected-failure regression proving that only acquired resources are released, in reverse dependency order, and that no callback can outlive its owner. In particular, test failure after each listener bind, route registration, router seal, worker creation, dispatcher start, JVM bootstrap and Java container start. If an AcceptEx has been posted, its completion must be dequeued and retired while the workers and route/dispatcher/listener storage remain alive.
+
+On normal shutdown, stop new listener admission first; keep IOCP workers alive while ACCEPT/RECEIVE/SEND cancellation completions, registered TLS transports, connection leases, active HTTP body acknowledgements and operation/result counters drain. Join workers before destroying the router, dispatchers, listeners, consumer, registry or network runtime. Destroy each TLS context only after every session using it is retired. Then stop Java dispatch/executor admission, await executor termination, join/detach every JNI-attached native thread, and call `DestroyJavaVM()` only when the existing JNI shutdown contract permits it. Retain all borrowed configuration/class-path/runtime storage on any unconfirmed join or failed JVM destruction.
+
+### Implementation order and acceptance
+
+1. Freeze and test the listener/virtual-host configuration contract in `STARTUP_CONFIGURATION_RESEARCH.md`; no socket side effects in this slice.
+2. Add an immutable TLS context set with explicit SNI, no-SNI default and per-host client-auth policy. Test unknown SNI rejection, IP SAN default-certificate selection, correct per-host trust/CRL/depth behavior, and both immediately completed and asynchronous handshake paths.
+3. Add the process/network owner with stage-aware partial startup rollback and retryable normal shutdown. Exercise every startup failure boundary and verify all counters, handles, callbacks, leases and TLS sessions retire exactly once.
+4. Only then enable production listener admission and integrate HTTP authority routing, request identity, BodySource and Servlet response/dispatch contracts.
+
+OCSP policy, CRL refresh/reload, key ACL/renewal, certificate-to-principal mapping, outbound client reference-identity policy, Servlet 6.1 routing/security and TCK remain separate gates. No source implementation or production-readiness claim is authorized by this plan alone.

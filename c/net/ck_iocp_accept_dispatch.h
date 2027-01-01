@@ -98,7 +98,12 @@ int ck_net_iocp_accept_dispatch_completion(
 int ck_net_iocp_accept_dispatch_stop(
 		ck_net_iocp_accept_dispatch_t *dispatch);
 
-/* Waits until its AcceptEx operation and accept callback have retired. */
+/*
+ * Waits for the pending AcceptEx and all active ACCEPT/retry callbacks to
+ * retire, including a retry callback's next-AcceptEx submission attempt.
+ * A queued but not yet started timer callback is not covered; stop() is
+ * required to quiesce the timer before dispatch destruction.
+ */
 int ck_net_iocp_accept_dispatch_wait_idle(
 		ck_net_iocp_accept_dispatch_t *dispatch, DWORD timeout_ms);
 

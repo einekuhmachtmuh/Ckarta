@@ -65,7 +65,11 @@ int ck_net_iocp_connection_consumer_init(
 int ck_net_iocp_connection_consumer_publish(
 		void *context, const ck_net_connection_handle_t *handle);
 
-/* Wait for a queued connection: 1 signalled, 0 timed out, negative Win32 error. */
+/*
+ * Wait for queue availability only: 1 signalled, 0 timed out, negative error.
+ * This does not wait for the accept notifier to return or for the dispatcher
+ * to commit its pending-publication state transition.
+ */
 int ck_net_iocp_connection_consumer_wait_queued(
 		ck_net_iocp_connection_consumer_t *consumer, DWORD timeout_ms);
 

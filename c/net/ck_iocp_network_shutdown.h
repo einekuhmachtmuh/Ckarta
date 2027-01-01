@@ -2,7 +2,7 @@
 #define CKARTA_NET_IOCP_NETWORK_SHUTDOWN_H
 
 #include "ck_iocp_completion_router.h"
-#include "ck_iocp_tls_transport.h"
+#include "ck_iocp_tls_http_ingress.h"
 
 typedef struct ck_net_iocp_network_shutdown_route
 {
@@ -24,6 +24,12 @@ typedef struct ck_net_iocp_network_shutdown_tls_owner
 	int connection_destroyed;
 } ck_net_iocp_network_shutdown_tls_owner_t;
 
+typedef struct ck_net_iocp_network_shutdown_protocol_owner
+{
+	ck_net_iocp_tls_http_ingress_t *owner;
+	int shutdown_complete;
+} ck_net_iocp_network_shutdown_protocol_owner_t;
+
 typedef struct ck_net_iocp_network_shutdown
 {
 	ck_net_runtime_t *runtime;
@@ -33,15 +39,19 @@ typedef struct ck_net_iocp_network_shutdown
 	ck_net_connection_registry_t *registry;
 	ck_net_iocp_network_shutdown_route_t *routes;
 	ck_net_iocp_network_shutdown_tls_owner_t *tls_owners;
+	ck_net_iocp_network_shutdown_protocol_owner_t *protocol_owners;
 	DWORD route_count;
 	DWORD tls_owner_count;
 	DWORD tls_owner_capacity;
+	DWORD protocol_owner_count;
+	DWORD protocol_owner_capacity;
 	volatile LONG active_calls;
 	volatile LONG first_error;
 	int run_started;
 	int acceptors_stopped;
 	int admission_closed;
 	int acceptors_drained;
+	int protocol_owners_drained;
 	int tls_transports_drained;
 	int consumer_drained;
 	int workers_stopped;
@@ -86,6 +96,16 @@ int ck_net_iocp_network_shutdown_init(
 int ck_net_iocp_network_shutdown_register_tls_transport(
 		ck_net_iocp_network_shutdown_t *shutdown,
 		ck_net_iocp_tls_transport_t *transport);
+
+/*
+ * Transfer exclusive shutdown ownership of one TLS/HTTP ingress owner. Its
+ * shutdown callback is driven before generic TLS transports so HTTP request
+ * and BODY borrows are released before the embedded TLS transport/lease and
+ * registry connection are retired. Do not separately register its transport.
+ */
+int ck_net_iocp_network_shutdown_register_tls_http_ingress(
+		ck_net_iocp_network_shutdown_t *shutdown,
+		ck_net_iocp_tls_http_ingress_t *owner);
 
 /*
  * Advances the shutdown state machine. Returns 0 only after every listener,

@@ -24,7 +24,7 @@ Purpose: Detailed mandatory rules split from the former WORKING_RULES. This file
 
 Native buffer 若由 Java 透過 DirectByteBuffer 觀察，C MUST 保證 buffer 在所有 Java 觀察期間仍有效；Java 不得保存已銷毀 native storage 的 reference。
 
-request-scoped temporary data SHOULD 使用 C memory pool，但 pool lifetime 必須有明確 owner；大型資料不得因方便而無限制複製進 Java heap。
+request-scoped temporary data MAY 使用 C arena/pool，前提是所有配置均屬於同一個 bounded owner/lifetime，且 reset 前所有 callbacks、asynchronous completions 與 borrowed references 均已 quiesce。這是條件式配置策略，不是建立 process-wide independent pool 的要求。Production request owner/borrow boundary 尚未完成或未有 benchmark 證明收益前，維持明確 owner、bounded allocation 與 UCRT/CRT allocator。任何 pool 必須定義 capacity、overflow-safe size/alignment、OOM 行為、cleanup、thread-confinement 與 reset/destroy precondition；pending IOCP OVERLAPPED/operation buffer、connection-owned storage 或 Java-borrowed DirectByteBuffer 不得放入會提早 reset 的 request pool。大型資料不得因方便而無限制複製進 Java heap。
 
 zero-copy 是條件式最佳化，不是 correctness guarantee。TLS、compression、Java-generated content 或其他資料轉換可能需要額外 CPU processing／copy。
 

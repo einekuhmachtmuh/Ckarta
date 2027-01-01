@@ -1597,3 +1597,11 @@ Limits retained:
 - Exact-head workflow #1461 / ID 53134784170 failed in both UCRT64 and CLANG64 when the new loopback test called `X509_check_host()`; OpenSSL 4.1 marks the API deprecated and the build uses `-Werror`.
 - Replaced the helper with a temporary leaf-only `X509_STORE`/`X509_STORE_CTX`, configured `X509_VERIFY_PARAM_set1_host()` with the project's strict host flags, enabled `X509_V_FLAG_PARTIAL_CHAIN`, and called `X509_verify_cert()`. This mirrors the already established TLS engine preflight technique and deliberately does not assert issuer-chain trust.
 - Test commit: `619d316b48ac651277de5636ff505293fc7be76c`. Exact-head workflow #1463 / ID 53135052567 is pending. No warning suppression or deprecation exemption was added.
+
+
+## 2027-01-01 — Verify listener-scoped IOCP TLS transport slice
+
+- Exact-head workflow #1463 / ID 53135052567 passed for source/test commit `619d316b48ac651277de5636ff505293fc7be76c`.
+- UCRT64/OpenJDK 21 passed environment verification, Debug build/test, Release build, generated-build cleanup and post-job cleanup. The Debug log contains `CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK`, `CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK`, `CKARTA_TLS_ENGINE_TEST_OK`, `CKARTA_TLS_CONTEXT_SET_TEST_OK`, `CKARTA_BUILD_OK mode=debug` and the Release `CKARTA_BUILD_OK mode=release`.
+- CLANG64 passed toolchain verification and the ASan/UBSan native test suite. The log contains the vhost/loopback markers and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. The loopback cases run within the existing transport test executable; the sanitizer executable count remains 25 (24 standalone C plus one JNI integration).
+- This is GitHub Actions evidence, not a local MSYS2 execution. The manually checked-in sanitizer log was not used as evidence. Fuzz, TSan, Servlet TCK, startup integration, HTTP authority binding and benchmarks remain unverified/pending.

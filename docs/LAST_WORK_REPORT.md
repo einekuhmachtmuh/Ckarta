@@ -15,7 +15,7 @@ Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS co
 
 - `c/tls/ck_tls_engine.h/.c`: added `ck_tls_session_get_virtual_host_index()`. It locks the session and rejects reads before successful handshake, for failed sessions, or for sessions not owned by a context set.
 - `c/net/ck_iocp_tls_transport.h/.c`: retained the legacy single-`ck_tls_server_t` API and added listener-aware registry-handle and transferred-lease initializers. The new path calls `ck_tls_session_init_for_listener(context_set, listener_index, session)`; its session owner pin keeps the listener/vhost snapshot, callback arguments and all host contexts alive until SSL/BIO retirement. The caller must pass the listener index belonging to the AcceptEx dispatcher; the transport does not infer listener identity from the SOCKET.
-- `tests/net/ck_iocp_tls_transport_test.c`: the real shared-router Winsock/IOCP loopback uses a three-host context set. It tests TLS 1.2 `localhost` SNI → index 1, TLS 1.3 absent SNI → default index 0 over IPv4 and IPv6, and TLS 1.3 `www.example.com` SNI → index 2. The client checks the actual presented leaf against DNS/IP SANs through leaf-only verification parameters, not a deprecated OpenSSL hostname helper. The test proves context-set destroy returns busy while the transport session pin exists and succeeds after teardown.
+- `tests/net/ck_iocp_tls_transport_test.c`: the real shared-router Winsock/IOCP loopback uses a three-host context set. It tests TLS 1.2 `localhost` SNI → index 1, TLS 1.3 absent SNI → default index 0 over IPv4 and IPv6, and TLS 1.3 `www.example.com` SNI → index 2. It validates the presented DNS/IP SANs through the supported verification-parameter API using a temporary leaf-only store; this is not issuer-chain trust verification. It also proves context-set destroy returns busy while the transport session pin exists and succeeds after teardown.
 - UCRT64 and CLANG64 scripts link context-set/config sources into both `iocp-tls-transport` and `iocp-network-shutdown` targets because both compile the TLS transport source. The executable count does not increase.
 
 ## Research and contract decisions
@@ -27,16 +27,14 @@ Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS co
 
 ## Verification
 
-- #1455 / ID 53133981309: compile failure in both toolchains from reversed session initializer arguments.
-- #1457 / ID 53134250824: link failure in both toolchains; the shutdown test target lacked context-set/config implementations for the shared TLS transport source.
-- #1459 / ID 53134554919: source-list continuation had two backslashes, causing CLANG64 missing-source and UCRT64 linker-file errors.
-- #1461 / ID 53134784170: both toolchains rejected deprecated `X509_check_host()` under `-Werror`.
-- Test commit `619d316b48ac651277de5636ff505293fc7be76c` replaces that helper with `X509_VERIFY_PARAM_set1_host()` and `X509_verify_cert()` using a temporary leaf-only store. Exact-head workflow #1463 / ID 53135052567 is pending.
-- Earlier documentation-only runs do not verify the latest source/test change. The checked-in `log/sanitizer.log` predates this slice. No local UCRT64/CLANG64 run, fuzz, TSan, Servlet 6.1 TCK or benchmark is claimed.
+- Source/test commit: `619d316b48ac651277de5636ff505293fc7be76c`.
+- Exact-head workflow [#1463 / 53135052567](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53135052567) passed both jobs. UCRT64/OpenJDK 21 passed Debug build/test, Release build and generated-build clean. CLANG64 ASan/UBSan passed all 25 existing native/JNI test executables. The loopback vhost-binding marker appeared in both jobs.
+- The initial failed attempts are documented in `WORK_LOG.md`; they exposed and led to corrections for call argument order, test link dependencies, shell continuation escaping and OpenSSL 4.1 API deprecation.
+- This is remote CI evidence only. No local UCRT64/CLANG64 execution, fuzz, TSan, Servlet 6.1 TCK or benchmark is claimed. The tracked `log/sanitizer.log` predates this slice and was not used to infer success.
 
 ## Next gates
 
 1. Define and implement HTTP effective-authority-to-selected-TLS-host comparison, including authority-source-specific rules, DNS/IP normalization and port semantics, before HTTP dispatch or Servlet security. Keep the parser's borrowed authority span within its input lifetime.
 2. Integrate listeners, router, consumer, TLS transports and network shutdown under a process owner with explicit startup stages and reverse rollback. Production admission remains fail-closed until identity binding and rollback tests pass.
 3. Keep resumption/tickets disabled until selected-host identity and verification policy are bound to resumed sessions.
-4. Complete production request/Servlet identity and response dispatch, certificate-to-principal mapping, OCSP/CRL refresh and operational key policy; then complete fuzz/resource-exhaustion, Windows concurrency diagnostics, isolated-PATH/clean-machine deployment, Servlet 6.1 TCK and representative UCRT64 benchmarks.
+4. Complete production request/Servlet identity and response dispatch, certificate-to-principal mapping, OCSP/CRL refresh and operational key policy; then complete fuzz/negative/resource-exhaustion testing, Windows concurrency diagnostics, isolated-PATH/clean-machine deployment, Servlet 6.1 TCK and representative UCRT64 benchmarks.

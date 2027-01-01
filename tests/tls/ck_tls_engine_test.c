@@ -1,4 +1,5 @@
 #include "../../c/tls/ck_tls_engine.h"
+#include "../../c/tls/ck_tls_context_set.h"
 
 #include <openssl/err.h>
 #include <openssl/pem.h>
@@ -187,6 +188,70 @@ static int test_complete_handshake(test_peer_t *peer,
 		int client_result = test_peer_handshake_step(peer);
 		ck_tls_result_t server_result;
 		(void)test_transfer_client_to_server(peer, server);
+		server_result = test_server_handshake(server);
+		(void)test_transfer_server_to_client(server, peer);
+		if (server_result == CK_TLS_ERROR)
+		{
+			(void)test_peer_handshake_step(peer);
+			return -1;
+		}
+		assert(server_result == CK_TLS_COMPLETE ||
+				server_result == CK_TLS_WANT_READ ||
+				server_result == CK_TLS_WANT_WRITE);
+		if (client_result == 1 && server_result == CK_TLS_COMPLETE)
+		{
+			return 0;
+		}
+		assert(client_result >= 0);
+	}
+	return -1;
+}
+
+
+static size_t test_transfer_client_to_server_limited(test_peer_t *peer,
+		ck_tls_session_t *server, size_t byte_limit)
+{
+	unsigned char buffer[TEST_TRANSFER_SIZE];
+	size_t total = 0;
+
+	assert(byte_limit != 0);
+	while (BIO_ctrl_pending(peer->write_bio) != 0)
+	{
+		long pending = BIO_ctrl_pending(peer->write_bio);
+		int amount = pending > (long)sizeof(buffer) ?
+				(int)sizeof(buffer) : (int)pending;
+		size_t accepted = 0;
+		ck_tls_result_t result;
+
+		if ((size_t)amount > byte_limit)
+		{
+			amount = (int)byte_limit;
+		}
+		{
+			int read_count = BIO_read(peer->write_bio, buffer, amount);
+			assert(read_count > 0);
+			result = ck_tls_session_feed_ciphertext(server, buffer,
+					(size_t)read_count, &accepted);
+			assert(result == CK_TLS_OK && accepted == (size_t)read_count);
+			total += accepted;
+		}
+		break;
+	}
+	return total;
+}
+
+static int test_complete_handshake_fragmented(test_peer_t *peer,
+		ck_tls_session_t *server, size_t fragment_size)
+{
+	unsigned int attempt;
+
+	for (attempt = 0; attempt < 20000U; attempt++)
+	{
+		int client_result = test_peer_handshake_step(peer);
+		ck_tls_result_t server_result;
+
+		(void)test_transfer_client_to_server_limited(peer, server,
+				fragment_size);
 		server_result = test_server_handshake(server);
 		(void)test_transfer_server_to_client(server, peer);
 		if (server_result == CK_TLS_ERROR)
@@ -1179,6 +1244,176 @@ static void test_unexpected_transport_eof_rejected(void)
 	printf("CKARTA_TLS_UNEXPECTED_TRANSPORT_EOF_REJECTED_OK\n");
 }
 
+
+static void test_tls_sni_context_selection(void)
+{
+	ck_config_t config;
+	ck_tls_context_set_t set;
+	ck_tls_session_t session;
+	test_peer_t peer;
+	unsigned char alpn[] = { 8, 'h', 't', 't', 'p', '/', '1', '.', '1' };
+	char error[256];
+	X509 *peer_certificate;
+	SSL *server_ssl;
+	SSL_CTX *selected_context;
+
+	memset(&set, 0, sizeof(set));
+	memset(&session, 0, sizeof(session));
+	assert(ck_config_init(&config) == 0);
+	assert(ck_config_add_listener(&config, "public4", "127.0.0.1",
+			"8443", "128", "4096", error, sizeof(error)) == 0);
+	assert(ck_config_add_virtual_host(&config, "public4", "default4",
+			"default", error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_certificate_chain(&config,
+			"default4", TEST_IP_SERVER_CERTIFICATE,
+			error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_private_key(&config, "default4",
+			TEST_PRIVATE_KEY, error, sizeof(error)) == 0);
+	assert(ck_config_add_virtual_host(&config, "public4", "app4",
+			"named", error, sizeof(error)) == 0);
+	assert(ck_config_add_virtual_host_server_name(&config, "app4",
+			"www.example.com", error, sizeof(error)) == 0);
+	assert(ck_config_add_virtual_host_server_name(&config, "app4",
+			"api.example.com", error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_certificate_chain(&config,
+			"app4", TEST_WILDCARD_SERVER_CERTIFICATE,
+			error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_private_key(&config, "app4",
+			TEST_PRIVATE_KEY, error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_client_auth(&config, "app4",
+			"required", error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_client_ca(&config, "app4",
+			TEST_CLIENT_CRL_CA, error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_client_crl(&config, "app4",
+			TEST_CLIENT_CRL, error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_client_verify_depth(&config, "app4",
+			"1", error, sizeof(error)) == 0);
+
+	assert(ck_config_add_listener(&config, "public6", "::1",
+			"9443", "64", "2048", error, sizeof(error)) == 0);
+	assert(ck_config_add_virtual_host(&config, "public6", "default6",
+			"default", error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_certificate_chain(&config,
+			"default6", TEST_IP_SERVER_CERTIFICATE,
+			error, sizeof(error)) == 0);
+	assert(ck_config_set_virtual_host_tls_private_key(&config, "default6",
+			TEST_PRIVATE_KEY, error, sizeof(error)) == 0);
+	assert(ck_config_validate(&config, error, sizeof(error)) == 0);
+	assert(ck_tls_context_set_init(&set, &config, 0) == CK_TLS_OK);
+	assert(set.server_count == 3U);
+	assert(set.listener_count == 2U);
+	ck_config_destroy(&config);
+
+	/* SNI absent means the explicit listener default, not an arbitrary host. */
+	assert(ck_tls_session_init_for_listener(&set, 0, &session) == CK_TLS_OK);
+	test_peer_init_with_server_name(&peer, TLS1_2_VERSION, TLS1_2_VERSION,
+			alpn, sizeof(alpn), NULL, NULL, NULL);
+	assert(test_complete_handshake(&peer, &session) == 0);
+	assert(session.selected_virtual_host_index == 0U);
+	assert(session.server == &set.servers[0]);
+	peer_certificate = SSL_get1_peer_certificate(peer.ssl);
+	assert(peer_certificate != NULL);
+	assert(X509_cmp(peer_certificate,
+			SSL_CTX_get0_certificate((SSL_CTX *)set.servers[0].native_context)) == 0);
+	X509_free(peer_certificate);
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+
+	/* Case-insensitive exact lookup selects app4 and its mandatory mTLS policy. */
+	memset(&session, 0, sizeof(session));
+	assert(ck_tls_session_init_for_listener(&set, 0, &session) == CK_TLS_OK);
+	test_peer_init_with_server_name(&peer, TLS1_2_VERSION, TLS1_2_VERSION,
+			alpn, sizeof(alpn), "WWW.EXAMPLE.COM", NULL, NULL);
+	assert(test_complete_handshake(&peer, &session) == -1);
+	assert(session.selected_virtual_host_index == 1U);
+	assert(session.server == &set.servers[1]);
+	server_ssl = (SSL *)session.native_ssl;
+	assert((SSL_get_verify_mode(server_ssl) &
+			SSL_VERIFY_FAIL_IF_NO_PEER_CERT) != 0);
+	assert(SSL_get_verify_depth(server_ssl) == 1);
+	assert(SSL_get_verify_callback(server_ssl) != NULL);
+	assert(SSL_get_client_CA_list(server_ssl) != NULL);
+	selected_context = SSL_get_SSL_CTX(server_ssl);
+	assert(selected_context == (SSL_CTX *)set.servers[1].native_context);
+	assert(SSL_CTX_get_session_cache_mode(selected_context) ==
+			SSL_SESS_CACHE_OFF);
+	assert(SSL_CTX_get_num_tickets(selected_context) == 0U);
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+
+	/* TLS 1.2 mTLS uses the selected host's trust and CRL stores. */
+	memset(&session, 0, sizeof(session));
+	assert(ck_tls_session_init_for_listener(&set, 0, &session) == CK_TLS_OK);
+	test_peer_init_with_server_name(&peer, TLS1_2_VERSION, TLS1_2_VERSION,
+			alpn, sizeof(alpn), "www.example.com",
+			TEST_CLIENT_CRL_VALID_CERT, TEST_CLIENT_CRL_VALID_KEY);
+	assert(test_complete_handshake(&peer, &session) == 0);
+	assert(session.selected_virtual_host_index == 1U);
+	assert(SSL_get_verify_result((SSL *)session.native_ssl) == X509_V_OK);
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+
+	/* TLS 1.3 and one-byte ciphertext delivery exercise WANT_READ resumption. */
+	memset(&session, 0, sizeof(session));
+	assert(ck_tls_session_init_for_listener(&set, 0, &session) == CK_TLS_OK);
+	test_peer_init_with_server_name(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn), "api.example.com",
+			TEST_CLIENT_CRL_VALID_CERT, TEST_CLIENT_CRL_VALID_KEY);
+	assert(test_complete_handshake_fragmented(&peer, &session, 1U) == 0);
+	assert(session.selected_virtual_host_index == 1U);
+	assert(SSL_get_verify_result((SSL *)session.native_ssl) == X509_V_OK);
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+
+	/* A revoked client certificate is rejected using app4's CRL. */
+	memset(&session, 0, sizeof(session));
+	assert(ck_tls_session_init_for_listener(&set, 0, &session) == CK_TLS_OK);
+	test_peer_init_with_server_name(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn), "www.example.com",
+			TEST_CLIENT_CRL_REVOKED_CERT, TEST_CLIENT_CRL_REVOKED_KEY);
+	assert(test_complete_handshake(&peer, &session) == -1);
+	assert(session.selected_virtual_host_index == 1U);
+	assert(SSL_get_verify_result((SSL *)session.native_ssl) ==
+			X509_V_ERR_CERT_REVOKED);
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+
+	/* Unknown SNI is fatal and cannot fall back to the listener default. */
+	memset(&session, 0, sizeof(session));
+	assert(ck_tls_session_init_for_listener(&set, 0, &session) == CK_TLS_OK);
+	test_peer_init_with_server_name(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn), "unknown.example.net", NULL, NULL);
+	assert(test_complete_handshake(&peer, &session) == -1);
+	assert(session.selected_virtual_host_index == 0U);
+	assert(session.server == &set.servers[0]);
+	assert(SSL_get_SSL_CTX((SSL *)session.native_ssl) ==
+			(SSL_CTX *)set.servers[0].native_context);
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+
+	/* Names known to another listener are not known on public6. */
+	memset(&session, 0, sizeof(session));
+	assert(ck_tls_session_init_for_listener(&set, 1, &session) == CK_TLS_OK);
+	test_peer_init_with_server_name(&peer, TLS1_3_VERSION, TLS1_3_VERSION,
+			alpn, sizeof(alpn), "www.example.com", NULL, NULL);
+	assert(test_complete_handshake(&peer, &session) == -1);
+	assert(session.selected_virtual_host_index == 2U);
+	assert(session.server == &set.servers[2]);
+	assert(SSL_get_SSL_CTX((SSL *)session.native_ssl) ==
+			(SSL_CTX *)set.servers[2].native_context);
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	test_peer_destroy(&peer);
+
+	/* The context set remains pinned until the last admitted session retires. */
+	memset(&session, 0, sizeof(session));
+	assert(ck_tls_session_init_for_listener(&set, 0, &session) == CK_TLS_OK);
+	assert(ck_tls_context_set_destroy(&set) == CK_TLS_BUSY);
+	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);
+	assert(ck_tls_context_set_destroy(&set) == CK_TLS_OK);
+	printf("CKARTA_TLS_SNI_SELECTION_POLICY_OK\n");
+}
+
+
 int main(void)
 {
 	test_reject_client_only_certificate_as_server();
@@ -1191,6 +1426,7 @@ int main(void)
 	test_tls_client_certificate_chain_depth();
 	test_tls_client_certificate_crl_policy();
 	test_tls_early_data_policy_disabled();
+	test_tls_sni_context_selection();
 	test_tls_round_trip(TLS1_2_VERSION, "localhost", 1);
 	test_tls_round_trip(TLS1_3_VERSION, "localhost", 0);
 	test_minimum_protocol_version();

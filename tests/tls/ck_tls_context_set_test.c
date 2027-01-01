@@ -78,7 +78,9 @@ static void test_context_set_prepare_and_retryable_destroy(void)
 	assert(set.servers[2].initialized == 1);
 	assert(set.servers[2].require_client_certificate == 0);
 
-	assert(ck_tls_session_init(&session, &set.servers[0]) == CK_TLS_OK);
+	assert(ck_tls_session_init(&session, &set.servers[0]) == CK_TLS_INVALID);
+	assert(ck_tls_server_destroy(&set.servers[0]) == CK_TLS_INVALID);
+	assert(ck_tls_session_init_for_listener(&set, 0, &session) == CK_TLS_OK);
 	assert(ck_tls_context_set_destroy(&set) == CK_TLS_BUSY);
 	assert(set.servers != NULL);
 	assert(ck_tls_session_destroy(&session) == CK_TLS_OK);

@@ -36,6 +36,8 @@ typedef struct ck_tls_server
 	int closing;
 	int lock_initialized;
 	int initialized;
+	void *context_set_owner;
+	int context_set_owned;
 	char error[256];
 } ck_tls_server_t;
 
@@ -55,9 +57,16 @@ typedef struct ck_tls_server_options
 	int client_verify_depth_configured;
 } ck_tls_server_options_t;
 
+
+typedef void (*ck_tls_session_owner_release_pt)(void *owner);
+
 typedef struct ck_tls_session
 {
 	ck_tls_server_t *server;
+	ck_tls_server_t *reservation_server;
+	void *context_set_owner;
+	ck_tls_session_owner_release_pt context_set_release;
+	size_t selected_virtual_host_index;
 	void *native_ssl;
 	void *transport_bio;
 	CRITICAL_SECTION lock;
@@ -137,6 +146,8 @@ int ck_tls_server_init(ck_tls_server_t *server,
  * final successful destroy.
  */
 int ck_tls_server_destroy(ck_tls_server_t *server);
+/* Only the exact context-set owner may destroy a set-owned server. */
+int ck_tls_server_destroy_owned(ck_tls_server_t *server, void *owner);
 const char *ck_tls_server_error(const ck_tls_server_t *server);
 
 /*
@@ -146,6 +157,13 @@ const char *ck_tls_server_error(const ck_tls_server_t *server);
  * outlive the session. Storage must be zero-initialized.
  */
 int ck_tls_session_init(ck_tls_session_t *session, ck_tls_server_t *server);
+/* Context-set-only session constructor; owner_release runs after SSL retirement. */
+int ck_tls_session_init_with_owner(ck_tls_session_t *session,
+		ck_tls_server_t *server, void *owner,
+		ck_tls_session_owner_release_pt owner_release);
+/* ClientHello-only selection for a session created with the matching owner. */
+int ck_tls_session_select_server_for_ssl(void *native_ssl,
+		ck_tls_server_t *server, size_t virtual_host_index);
 
 /* Advance the nonblocking TLS handshake. Always drain pending ciphertext
  * with pull_ciphertext() before waiting for another socket receive. */

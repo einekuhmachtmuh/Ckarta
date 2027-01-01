@@ -235,7 +235,8 @@ compile_test http-request-body tests/http/ck_http_request_body_test.c \
   c/http/ck_http_request_body.c
 compile_test http-response tests/output/ck_http_response_test.c \
   c/output/ck_http_response.c
-compile_test tls-engine tests/tls/ck_tls_engine_test.c c/tls/ck_tls_engine.c
+compile_test tls-engine tests/tls/ck_tls_engine_test.c c/tls/ck_tls_engine.c \
+  c/tls/ck_tls_context_set.c c/config/ck_config.c
 compile_test tls-context-set tests/tls/ck_tls_context_set_test.c \
   c/tls/ck_tls_context_set.c c/tls/ck_tls_engine.c c/config/ck_config.c
 

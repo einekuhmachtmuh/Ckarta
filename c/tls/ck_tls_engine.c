@@ -12,6 +12,13 @@
 #define CK_TLS_HTTP11_ALPN "http/1.1"
 #define CK_TLS_HTTP11_ALPN_SIZE (sizeof(CK_TLS_HTTP11_ALPN) - 1U)
 
+static int ck_tls_verify_client_certificate(int preverify_ok,
+		X509_STORE_CTX *store_context)
+{
+	(void)store_context;
+	return preverify_ok;
+}
+
 static int ck_tls_reject_private_key_password(char *buffer, int size,
 		int writing, void *data)
 {
@@ -555,11 +562,13 @@ int ck_tls_server_init_with_options(ck_tls_server_t *server,
 		SSL_CTX_set_client_CA_list(context, client_ca_names);
 		client_ca_names = NULL;
 		SSL_CTX_set_verify(context,
-				SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, NULL);
+				SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+				ck_tls_verify_client_certificate);
 	}
 	else
 	{
-		SSL_CTX_set_verify(context, SSL_VERIFY_NONE, NULL);
+		SSL_CTX_set_verify(context, SSL_VERIFY_NONE,
+				ck_tls_verify_client_certificate);
 	}
 	if (client_verify_depth_configured)
 	{
@@ -666,12 +675,15 @@ int ck_tls_server_init(ck_tls_server_t *server,
 	return ck_tls_server_init_with_options(server, &options);
 }
 
-int ck_tls_server_destroy(ck_tls_server_t *server)
+static int ck_tls_server_destroy_internal(ck_tls_server_t *server,
+		void *owner)
 {
 	SSL_CTX *context;
 
 	if (server == NULL || !server->initialized ||
-			!server->lock_initialized || server->native_context == NULL)
+			!server->lock_initialized || server->native_context == NULL ||
+			(server->context_set_owned ?
+			owner != server->context_set_owner : owner != NULL))
 	{
 		return CK_TLS_INVALID;
 	}
@@ -693,12 +705,28 @@ int ck_tls_server_destroy(ck_tls_server_t *server)
 	return CK_TLS_OK;
 }
 
+int ck_tls_server_destroy(ck_tls_server_t *server)
+{
+	return ck_tls_server_destroy_internal(server, NULL);
+}
+
+int ck_tls_server_destroy_owned(ck_tls_server_t *server, void *owner)
+{
+	if (owner == NULL)
+	{
+		return CK_TLS_INVALID;
+	}
+	return ck_tls_server_destroy_internal(server, owner);
+}
+
 const char *ck_tls_server_error(const ck_tls_server_t *server)
 {
 	return server == NULL ? "invalid TLS server" : server->error;
 }
 
-int ck_tls_session_init(ck_tls_session_t *session, ck_tls_server_t *server)
+static int ck_tls_session_init_internal(ck_tls_session_t *session,
+		ck_tls_server_t *server, void *owner,
+		ck_tls_session_owner_release_pt owner_release)
 {
 	SSL *ssl = NULL;
 	BIO *internal_bio = NULL;
@@ -707,7 +735,10 @@ int ck_tls_session_init(ck_tls_session_t *session, ck_tls_server_t *server)
 	DWORD win_error;
 
 	if (session == NULL || server == NULL || !server->initialized ||
-			!server->lock_initialized || session->initialized)
+			!server->lock_initialized || session->initialized ||
+			(server->context_set_owned ?
+			(owner != server->context_set_owner || owner_release == NULL) :
+			(owner != NULL || owner_release != NULL)))
 	{
 		return CK_TLS_INVALID;
 	}
@@ -744,6 +775,12 @@ int ck_tls_session_init(ck_tls_session_t *session, ck_tls_server_t *server)
 	SSL_set_bio(ssl, internal_bio, internal_bio);
 	internal_bio = NULL;
 	SSL_set_accept_state(ssl);
+	if (SSL_set_app_data(ssl, session) != 1)
+	{
+		ck_tls_format_openssl_error(session->error, sizeof(session->error),
+				"SSL_set_app_data", SSL_ERROR_SSL);
+		goto failed;
+	}
 
 	if (!InitializeCriticalSectionEx(&session->lock, 0, 0))
 	{
@@ -755,6 +792,10 @@ int ck_tls_session_init(ck_tls_session_t *session, ck_tls_server_t *server)
 	}
 
 	session->server = server;
+	session->reservation_server = server;
+	session->context_set_owner = owner;
+	session->context_set_release = owner_release;
+	session->selected_virtual_host_index = (size_t)-1;
 	session->native_ssl = ssl;
 	session->transport_bio = transport_bio;
 	session->lock_initialized = 1;
@@ -776,6 +817,64 @@ failed:
 	}
 	ck_tls_release_session_reservation(server);
 	return CK_TLS_ERROR;
+}
+
+int ck_tls_session_init(ck_tls_session_t *session, ck_tls_server_t *server)
+{
+	return ck_tls_session_init_internal(session, server, NULL, NULL);
+}
+
+int ck_tls_session_init_with_owner(ck_tls_session_t *session,
+		ck_tls_server_t *server, void *owner,
+		ck_tls_session_owner_release_pt owner_release)
+{
+	return ck_tls_session_init_internal(session, server, owner, owner_release);
+}
+
+
+int ck_tls_session_select_server_for_ssl(void *native_ssl,
+		ck_tls_server_t *server, size_t virtual_host_index)
+{
+	SSL *ssl = (SSL *)native_ssl;
+	SSL_CTX *context;
+	X509_VERIFY_PARAM *verify_parameters;
+	ck_tls_session_t *session;
+
+	if (ssl == NULL || server == NULL || !server->initialized ||
+			!server->context_set_owned || server->native_context == NULL)
+	{
+		return -1;
+	}
+	session = (ck_tls_session_t *)SSL_get_app_data(ssl);
+	if (session == NULL || !session->initialized ||
+			session->native_ssl != ssl || session->context_set_owner == NULL ||
+			session->context_set_owner != server->context_set_owner ||
+			session->reservation_server == NULL)
+	{
+		return -1;
+	}
+
+	context = (SSL_CTX *)server->native_context;
+	verify_parameters = SSL_CTX_get0_param(context);
+	if (verify_parameters == NULL ||
+			SSL_set_SSL_CTX(ssl, context) == NULL)
+	{
+		return -1;
+	}
+	if (SSL_set1_param(ssl, verify_parameters) != 1)
+	{
+		return -1;
+	}
+	SSL_set_verify(ssl, SSL_CTX_get_verify_mode(context),
+			ck_tls_verify_client_certificate);
+	SSL_set_verify_depth(ssl, SSL_CTX_get_verify_depth(context));
+	SSL_clear_options(ssl,
+			SSL_get_options(ssl) & ~SSL_CTX_get_options(context));
+	SSL_set_options(ssl, SSL_CTX_get_options(context));
+
+	session->server = server;
+	session->selected_virtual_host_index = virtual_host_index;
+	return 0;
 }
 
 ck_tls_result_t ck_tls_session_handshake(ck_tls_session_t *session)
@@ -1184,22 +1283,31 @@ const char *ck_tls_session_error(const ck_tls_session_t *session)
 
 int ck_tls_session_destroy(ck_tls_session_t *session)
 {
-	ck_tls_server_t *server;
+	ck_tls_server_t *reservation_server;
+	void *context_set_owner;
+	ck_tls_session_owner_release_pt context_set_release;
 	SSL *ssl;
 	BIO *transport_bio;
 
 	if (session == NULL || !session->initialized ||
-			!session->lock_initialized || session->server == NULL)
+			!session->lock_initialized || session->server == NULL ||
+			session->reservation_server == NULL)
 	{
 		return CK_TLS_INVALID;
 	}
-	server = session->server;
+	reservation_server = session->reservation_server;
+	context_set_owner = session->context_set_owner;
+	context_set_release = session->context_set_release;
 	ssl = (SSL *)session->native_ssl;
 	transport_bio = (BIO *)session->transport_bio;
 	DeleteCriticalSection(&session->lock);
 	SSL_free(ssl);
 	BIO_free(transport_bio);
 	memset(session, 0, sizeof(*session));
-	ck_tls_release_session_reservation(server);
+	ck_tls_release_session_reservation(reservation_server);
+	if (context_set_release != NULL)
+	{
+		context_set_release(context_set_owner);
+	}
 	return CK_TLS_OK;
 }

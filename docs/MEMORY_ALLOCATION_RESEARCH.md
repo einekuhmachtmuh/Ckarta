@@ -2,7 +2,7 @@
 
 Status: research assessment only. This document does not change the normative allocator contract or authorize a blanket allocator migration.
 
-Baseline: `UCRT64-dev` at `0f1dbc2764b325db6af9de04615df7ec905b07e0` (2027-01-01), Windows x64 / MSYS2 UCRT64 / MinGW-w64 GCC + UCRT, C11, Windows OpenJDK 21, OpenSSL 4.1. Source and API references are catalogued in [`REFERENCE_SOURCES.md`](REFERENCE_SOURCES.md#-windows-native-memory-allocation-and-secure-memory-apis).
+Baseline: `UCRT64-dev` at `0f1dbc2764b325db6af9de04615df7ec905b07e0` (2027-01-01), Windows x64 / MSYS2 UCRT64 / MinGW-w64 GCC + UCRT, C11, Windows OpenJDK 21, OpenSSL 4.1. Source and API references are catalogued in [`REFERENCE_SOURCES.md`](REFERENCE_SOURCES.md#windows-native-memory-allocation-and-secure-memory-apis).
 
 ## 1. Conclusion
 

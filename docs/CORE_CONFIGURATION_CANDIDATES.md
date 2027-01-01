@@ -32,11 +32,11 @@ P3 = 可選功能；沒有明確 workload 證據前不加入核心。
 
 候選：
 
-- listen address
-- listen port
-- backlog
-- socket reuse policy
-- connection limit
+- listen address — initial numeric IPv4/IPv6-only model implemented; concrete addresses only, no wildcard or DNS resolution
+- listen port — initial configuration model supports 1–65535
+- backlog — initial configuration model supports 1–65535
+- per-listener max_connections — initial configuration model supports 1–65535
+- socket reuse policy — not part of the initial configuration model
 - keep-alive timeout
 - maximum requests per connection
 - header timeout

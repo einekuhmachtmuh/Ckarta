@@ -397,27 +397,51 @@ https://www.usenix.org/conference/osdi16/technical-sessions/presentation/xu
 https://www.usenix.org/conference/osdi20/presentation/sun
 
 
-## 17. Production listener and TLS virtual-host configuration gate
+## 17. Production listener and TLS virtual-host configuration
 
-The current configuration language supports only single-line directives; it has no block or nested-scope syntax. `ck_config_t` currently owns one global server certificate/key pair, one optional local-leaf DNS-ID/IP-ID preflight, and one client-auth policy. There are no listener or virtual-host directives. Do not encode multi-listener or per-host configuration by silently overloading these global fields.
+The first listener/virtual-host configuration slice uses the existing flat directive grammar with explicit identifiers. It does not introduce block syntax. The legacy single-context TLS directives remain supported as a separate mode; they cannot be mixed with listener/virtual-host directives.
 
-The first production configuration slice must define and test a transactional, immutable model before opening any socket. It must cover:
+### Grammar
 
-- one or more explicit IPv4/IPv6 listen endpoints, including address, port, backlog and a bounded connection/resource policy;
-- an explicit default virtual host for each listener;
-- each virtual host's declared DNS names, certificate chain/private key, client-auth mode, CA bundle, optional CRL and verification depth;
-- a deterministic relationship between each listener, its default host and its named hosts;
-- bounded capacities and duplicate/overlap rejection for listeners and normalized host names;
-- complete local certificate identity coverage: every declared DNS name must match a SAN dNSName, and the default certificate must contain SAN iPAddress entries for every concrete listener IP that can receive a ClientHello without SNI. A wildcard bind address does not identify its concrete reachable IPs; either enumerate/validate the intended local addresses or exclude wildcard binding from the first supported configuration.
+~~~text
+listen "listener-id" "IPv4-or-IPv6-address" "port" "backlog" "max-connections";
+virtual_host "listener-id" "host-id" default|named;
+server_name "host-id" "DNS-A-label";
+virtual_host_tls_certificate_chain "host-id" "path";
+virtual_host_tls_private_key "host-id" "path";
+virtual_host_tls_client_auth "host-id" none|required;
+virtual_host_tls_client_ca "host-id" "path";
+virtual_host_tls_client_crl "host-id" "path";
+virtual_host_tls_client_verify_depth "host-id" "0..100";
+~~~
 
-Before adding syntax, decide whether the existing flat directive grammar will be extended with explicit identifiers or replaced by a deliberately small block grammar. Do not copy Nginx's or Tomcat's configuration language wholesale. Directive handlers must remain side-effect-free: parse and validate into a staging snapshot. A separate prepare phase then creates and validates every TLS context; the process owner may activate the complete configuration only after all preparation succeeds. No listener, worker, JVM or other externally visible runtime state may be created by a parser callback.
+listen takes five arguments. A listener must be declared before its virtual hosts; each virtual host must be declared before its server_name and TLS directives. Listener and host IDs are case-insensitive ASCII identifiers matching [A-Za-z0-9][A-Za-z0-9_-]{0,31}; they are stored in lowercase. Virtual-host IDs are unique across the configuration. Directive names are case-sensitive, consistent with the existing parser.
 
-The following TLS/HTTP routing invariants are required design inputs, not a claim of implementation:
+### First-version bounds and normalization
 
-- SNI selects one immutable virtual-host TLS policy before client-certificate verification. The selected policy includes certificate material and all client-authentication settings; selecting only a leaf certificate is insufficient.
-- No SNI selects the listener's explicit default host. Its certificate must cover the listener's configured IP address(es) with SAN iPAddress entries. An unrecognized supplied SNI must fail the handshake rather than silently fall back to the default host.
-- The selected TLS host identity must remain attached to the connection through handshake completion and subsequent HTTP parsing. Routing must use the parser's form-dependent `effective_authority` and `authority_source`: origin-form and asterisk-form use Host; absolute-form uses the request-target authority and an origin server ignores Host for routing; CONNECT authority-form uses the request-target authority. HTTP/1.1 Host validation still applies, including the required Host field and rejection of missing, duplicate or invalid Host fields. A request authority inconsistent with the TLS-selected host must fail closed; the precise HTTP outcome and normalization rules must be specified before implementation. See RFC 9112 §§3.2–3.3.
-- Host-name normalization, A-label/IDNA policy, trailing-dot handling, port comparison, IP literal handling, wildcard policy and the no-SNI HTTP authority rule remain explicit design questions. The first implementation should avoid wildcard matching unless a complete, tested precedence and identity policy is approved.
-- Client-certificate verification and any later certificate-to-principal mapping are separate contracts. A successful TLS handshake must not be reported as an authenticated application principal.
+- At most 16 listeners, 64 virtual hosts and 16 DNS names per virtual host.
+- Each listener has an explicit concrete IPv4/IPv6 address, port 1–65535, backlog 1–65535 and max_connections 1–65535. Unspecified/wildcard addresses are excluded. IPv4 zero-network and class-D/E addresses are rejected; IPv6 unspecified, multicast, link-local and zone-qualified addresses are rejected. The parser accepts numeric literals only; it performs no DNS resolution.
+- Duplicate listener IDs and duplicate endpoints are rejected. Endpoint comparison uses parsed address bytes plus port, so equivalent IPv6 spellings collide.
+- Each listener has exactly one explicit default virtual host. A named virtual host needs at least one server_name; the default host may also declare names.
+- DNS names are ASCII DNS syntax in deployment-supplied A-label form, lowercased before storage. Wildcards, trailing dots and dotted-quad IP literals are rejected. This parser does not perform IDNA conversion or validate Punycode semantics. A name may occur only once per listener, regardless of case; the same name on different listeners is allowed.
+- Every virtual host requires one certificate-chain path and one private-key path. Client auth defaults to none. required needs a CA path; optional CRL and verification depth are allowed only with required; depth is 0–100. The path values are bounded, non-empty strings and contain no control characters. File existence, PEM parsing and key-pair matching belong to the separate TLS prepare phase.
 
-**First code slice:** define the listener/virtual-host configuration representation, grammar and validation tests only. It must preserve the current all-or-nothing configuration transaction and have no socket/JVM side effects. The subsequent TLS-context-set slice must prove SNI/default/no-SNI behavior and per-host client-auth policy before production listener startup is attempted. See `STARTUP_STATE_MACHINE.md` §10 for the dependent process lifecycle plan and `SECURITY_BASELINE.md` §8 for security acceptance requirements.
+The parser stores endpoints as both their input text and parsed address bytes. The latter are used for duplicate detection and subsequent deterministic listener preparation. Address parsing is local computation only; it does not call Winsock, open sockets or resolve names.
+
+### Transaction and ownership
+
+The listener and virtual-host arrays are owned by ck_config_t. ck_config_load_file() clones these arrays into the staging configuration alongside the existing owning strings. All directive handlers mutate only that staging object. The arrays are transferred on successful commit and released with the staging object on any syntax, directive, allocation, file-close or cross-field validation failure. The arrays are bounded and contain fixed-size fields, avoiding nested per-host string ownership and simplifying rollback.
+
+The C structure remains technically mutable; the intended post-load contract is that the committed snapshot is treated as read-only by its runtime owner. A future process owner should retain it through a const ck_config_t view and must not mutate configuration after resource preparation.
+
+main() recognizes the new directives but deliberately refuses listener/virtual-host mode after configuration validation and before TLS initialization/JVM bootstrap. Consequently -t and -T do not claim that a multi-host configuration has passed TLS resource preparation. This guard remains until the immutable TLS context set and production listener owner are implemented. No configuration callback starts Winsock, creates a socket, reads certificate material, creates an OpenSSL context, starts a worker or creates the JVM.
+
+### Deferred TLS and HTTP validation
+
+This configuration slice validates declaration relationships only. It does not prove that the referenced files exist, that a key matches its chain, or that the certificate SANs cover the configured names and listener addresses. The next TLS-context prepare slice must validate every declared DNS name against SAN dNSName and every default certificate against SAN iPAddress for its listener endpoint(s), then construct one complete immutable TLS policy per host.
+
+The required selection policy remains: no SNI selects that listener's explicit default host; an unknown supplied SNI fails the handshake; SNI selects the complete host policy (certificate, client-auth mode, trust anchors/acceptable CA names, depth and revocation configuration) before peer-certificate verification. Per-host verification must be correct whether the handshake completes immediately or across asynchronous IOCP completions. No fallback to the default is permitted for an unrecognized supplied SNI.
+
+HTTP authority matching is a later connection/request integration contract. It must use effective_authority and authority_source from the parser, preserve RFC 9112 request-target semantics, compare against the pinned TLS-host identity under one documented normalization policy, and reject mismatches before application dispatch. The parser span is borrowed and must not outlive its input storage. IDNA/Host normalization, port handling and exact HTTP failure status remain pending; do not infer them from this configuration parser.
+
+The pinned NGINX/Tomcat parser, listener, server_name, endpoint and SSL-host behavior reviewed for this decision is recorded in REFERENCE_SOURCES.md §12, “Production listener, virtual-host selection and lifecycle review”. See STARTUP_STATE_MACHINE.md §10 for the dependent process-owner sequence and SECURITY_BASELINE.md for the security acceptance requirements.

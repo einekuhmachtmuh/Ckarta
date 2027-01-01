@@ -194,6 +194,125 @@ static int apply_tls_client_auth(void *data, size_t argc,
 			ck_config_set_tls_client_auth, "tls_client_auth");
 }
 
+
+static int apply_listener(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	(void)line;
+	if (argc != 5)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"listen requires id, address, port, backlog and max_connections");
+		}
+		return -1;
+	}
+	return ck_config_add_listener(data, argv[0], argv[1], argv[2],
+			argv[3], argv[4], error, error_size);
+}
+
+static int apply_virtual_host(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	(void)line;
+	if (argc != 3)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"virtual_host requires listener id, host id and role");
+		}
+		return -1;
+	}
+	return ck_config_add_virtual_host(data, argv[0], argv[1], argv[2],
+			error, error_size);
+}
+
+static int apply_server_name(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	(void)line;
+	if (argc != 2)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"server_name requires host id and DNS name");
+		}
+		return -1;
+	}
+	return ck_config_add_virtual_host_server_name(data, argv[0], argv[1],
+			error, error_size);
+}
+
+static int apply_virtual_host_path(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size,
+		int (*setter)(ck_config_t *, const char *, const char *, char *, size_t),
+		const char *name)
+{
+	(void)line;
+	if (argc != 2)
+	{
+		if (error != NULL && error_size > 0)
+		{
+			(void)snprintf(error, error_size,
+					"%s requires host id and value", name);
+		}
+		return -1;
+	}
+	return setter(data, argv[0], argv[1], error, error_size);
+}
+
+static int apply_virtual_host_tls_certificate_chain(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_virtual_host_path(data, argc, argv, line, error, error_size,
+			ck_config_set_virtual_host_tls_certificate_chain,
+			"virtual_host_tls_certificate_chain");
+}
+
+static int apply_virtual_host_tls_private_key(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_virtual_host_path(data, argc, argv, line, error, error_size,
+			ck_config_set_virtual_host_tls_private_key,
+			"virtual_host_tls_private_key");
+}
+
+static int apply_virtual_host_tls_client_auth(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_virtual_host_path(data, argc, argv, line, error, error_size,
+			ck_config_set_virtual_host_tls_client_auth,
+			"virtual_host_tls_client_auth");
+}
+
+static int apply_virtual_host_tls_client_ca(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_virtual_host_path(data, argc, argv, line, error, error_size,
+			ck_config_set_virtual_host_tls_client_ca,
+			"virtual_host_tls_client_ca");
+}
+
+static int apply_virtual_host_tls_client_crl(void *data, size_t argc,
+		const char *const *argv, size_t line, char *error, size_t error_size)
+{
+	return apply_virtual_host_path(data, argc, argv, line, error, error_size,
+			ck_config_set_virtual_host_tls_client_crl,
+			"virtual_host_tls_client_crl");
+}
+
+static int apply_virtual_host_tls_client_verify_depth(void *data,
+		size_t argc, const char *const *argv, size_t line,
+		char *error, size_t error_size)
+{
+	return apply_virtual_host_path(data, argc, argv, line, error, error_size,
+			ck_config_set_virtual_host_tls_client_verify_depth,
+			"virtual_host_tls_client_verify_depth");
+}
+
 int main(int argc, char **argv)
 {
 	static const char request_one[] =
@@ -244,7 +363,16 @@ int main(int argc, char **argv)
 			{ "tls_client_auth", apply_tls_client_auth },
 			{ "tls_client_verify_depth", apply_tls_client_verify_depth },
 			{ "tls_server_dns_name", apply_tls_server_dns_name },
-			{ "tls_server_ip_address", apply_tls_server_ip_address }
+			{ "tls_server_ip_address", apply_tls_server_ip_address },
+			{ "listen", apply_listener },
+			{ "virtual_host", apply_virtual_host },
+			{ "server_name", apply_server_name },
+			{ "virtual_host_tls_certificate_chain", apply_virtual_host_tls_certificate_chain },
+			{ "virtual_host_tls_private_key", apply_virtual_host_tls_private_key },
+			{ "virtual_host_tls_client_auth", apply_virtual_host_tls_client_auth },
+			{ "virtual_host_tls_client_ca", apply_virtual_host_tls_client_ca },
+			{ "virtual_host_tls_client_crl", apply_virtual_host_tls_client_crl },
+			{ "virtual_host_tls_client_verify_depth", apply_virtual_host_tls_client_verify_depth }
 		};
 		result = ck_config_load_file(&config, config_path, directives,
 				sizeof(directives) / sizeof(directives[0]),
@@ -253,6 +381,13 @@ int main(int argc, char **argv)
 	if (result != 0)
 	{
 		fprintf(stderr, "CKARTA_CONFIG_ERROR=%s\n", config_error);
+		ck_config_destroy(&config);
+		return EXIT_FAILURE;
+	}
+	if (config.listener_count > 0)
+	{
+		fprintf(stderr,
+				"CKARTA_CONFIG_ERROR=listener/virtual-host configuration was validated, but TLS context preparation and production listener startup are not implemented\n");
 		ck_config_destroy(&config);
 		return EXIT_FAILURE;
 	}

@@ -1569,3 +1569,10 @@ Limits retained:
 - No production `main()`, listener admission, HTTP authority comparison, request routing, or startup rollback was changed. Production remains fail-closed. HTTP binding must still define normalization/port semantics for origin/asterisk, absolute-form and CONNECT; the request parser's authority span remains borrowed. Session resumption/tickets remain disabled.
 - Source/test commit `ae6a80ad1fa89e97218781348049b1a93f71e891` was pushed. Exact-head workflow run 53133981309 was pending when this entry was written; do not claim its UCRT64 or CLANG64 jobs passed yet. No local UCRT64/CLANG64 test, fuzz, TSan, Servlet TCK or benchmark is claimed.
 - Updated `CONNECTION_OWNERSHIP.md`, `BUILD_SYSTEM.md`, `WORK_STATE.md`, this log and `LAST_WORK_REPORT.md`. `DOCUMENT_MAP.md` remains unchanged because the canonical ownership and task routing did not change. Code/test/docs are in the same source/test commit; final verification details will be added only after exact-head CI.
+
+
+## 2027-01-01 — Correct TLS session initializer argument order
+
+- Exact-head workflow #1455 / ID 53133981309 failed in both UCRT64 and CLANG64 before tests. The compiler reported incompatible argument types at the wrapper call to `ck_tls_session_init_for_listener()`: the implementation passed `session, context_set, listener_index`, while the declared API is `context_set, listener_index, session`.
+- Corrected the call to the declared argument order in `c/net/ck_iocp_tls_transport.c`. Also aligned the continuation indentation in the CLANG64 test source list; this was formatting only and not the failure cause.
+- Corrected source commit: `06ef81a511ab1f7e4846675629069101354483bb`. Exact-head workflow for this commit is pending. The later docs-only run #1456 still targets the previous source commit and cannot verify this fix.

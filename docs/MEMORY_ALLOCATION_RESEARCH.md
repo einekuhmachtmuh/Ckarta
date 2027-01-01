@@ -2,7 +2,7 @@
 
 Status: research assessment only. This document does not change the normative allocator contract or authorize a blanket allocator migration.
 
-Baseline: `UCRT64-dev` at `0f1dbc2764b325db6af9de04615df7ec905b07e0` (2027-01-01), Windows x64 / MSYS2 UCRT64 / MinGW-w64 GCC + UCRT, C11, Windows OpenJDK 21, OpenSSL 4.1. Source and API references are catalogued in [`REFERENCE_SOURCES.md`](REFERENCE_SOURCES.md#windows-native-memory-allocation-and-secure-memory-apis).
+Research baseline: `UCRT64-dev` at `253ee219cdb93dac6c32e9fa310e30f410a2a5f0` (2027-01-01), Windows x64 / MSYS2 UCRT64 / MinGW-w64 GCC + UCRT, C11, Windows OpenJDK 21, OpenSSL 4.1. The direct allocation inventory was performed at `0f1dbc2764b325db6af9de04615df7ec905b07e0`; comparison confirms that the three intervening commits changed documentation only, so the inspected C source set is unchanged at this baseline. Exact-head UCRT64 workflow #1415 passed before this documentation slice. Source and API references are catalogued in [`REFERENCE_SOURCES.md`](REFERENCE_SOURCES.md#windows-native-memory-allocation-and-secure-memory-apis).
 
 ## 1. Conclusion
 
@@ -64,7 +64,7 @@ For defect detection, Windows Application Verifier Full Page Heap, UMDH and ETW 
 
 1. **Keep ordinary Ckarta-owned allocations on UCRT/CRT `malloc` / `calloc` / `free` for now.** There is no source-level or measured security/performance evidence requiring a blanket switch.
 2. **Prioritize lifetime and capacity invariants.** Preserve the existing rule that an IOCP operation record and its buffers remain valid until completion is dequeued, retired and all result references are released. Retain checked arithmetic, request/connection bounds, fixed-capacity registries and queues, and explicit OOM rollback.
-3. **Use pools by lifetime, not by operating-system branding.** A request-scope pool may simplify short-lived parser/request scratch data once the request owner and every borrowed reference have quiesced. Do not put pending IOCP `OVERLAPPED` records or buffers into a resettable pool whose lifetime can end before I/O completion. NGINX's pinned implementation demonstrates object-bound pools while its general heap wrapper still uses the system C allocator; this is evidence for lifetime-based grouping, not a requirement to copy NGINX's allocator.
+3. **Use pools by lifetime, not by operating-system branding.** A request-scope arena may simplify short-lived scratch data only when the request owner and every borrower have quiesced before reset. This is a conditional option, not a requirement to create a process-wide pool. Do not put pending IOCP `OVERLAPPED` records, operation buffers or Java-borrowed DirectByteBuffer storage into a resettable arena. NGINX's pinned implementation demonstrates object-bound pools while its general heap wrapper still uses the system C allocator; it is evidence for lifetime-based grouping, not a requirement to copy NGINX's allocator.
 4. **Reserve `HeapCreate` for a measured subsystem boundary.** Define one owner, capacity accounting, OOM behavior and a teardown point after every worker, completion and borrower has retired. Do not use executable heap memory for ordinary data. Do not assume a fixed-size private heap supports Ckarta's 1 MiB SEND limit.
 5. **Reserve `VirtualAlloc` for a specific page-level requirement**, such as a large arena or guard-page experiment; do not replace every object allocation with it.
 6. **Keep OpenSSL and JVM memory under their respective owners.** Evaluate OpenSSL secure heap only if a documented secret-memory threat requires it; do not replace OpenSSL's allocator hooks or JVM allocation strategy merely to make the repository appear uniformly Win32-native.
@@ -87,3 +87,79 @@ A future, narrowly scoped migration should not begin until it has a specific sec
 This report is research only. Existing normative contracts remain in [`RUNTIME_ENGINEERING.md`](rules/RUNTIME_ENGINEERING.md), [`PROJECT_CONTRACTS.md`](rules/PROJECT_CONTRACTS.md), [`SECURITY_BASELINE.md`](SECURITY_BASELINE.md), [`JNI_ABI.md`](JNI_ABI.md), [`CONNECTION_OWNERSHIP.md`](CONNECTION_OWNERSHIP.md), [`THREAD_MODEL.md`](THREAD_MODEL.md) and [`BUILD_SYSTEM.md`](BUILD_SYSTEM.md). External API and pinned upstream source metadata are owned by [`REFERENCE_SOURCES.md`](REFERENCE_SOURCES.md).
 
 No allocator, ABI, ownership, build profile or runtime behavior was changed by this research slice.
+
+
+## 8. Root-cause patterns in mature servers
+
+The security-relevant distinction is not simply "heap versus pool". The recurring failure classes are spatial bounds, temporal lifetime, ownership/reclamation, initialization, cross-request reuse, and attacker-controlled resource growth. A pool can reduce allocation churn, but it cannot repair a broken lifetime counter or an invalid retirement transition.
+
+### NGINX: request-pool lifetime is coupled to asynchronous request accounting
+
+Pinned NGINX 1.30.4 (017cf98dcce217946572a896f0992370475e189f) uses request pools as lifetime-scoped allocators. Small allocations advance through pool blocks; large allocations are tracked separately; cleanup handlers are registered with the pool. ngx_reset_pool() frees tracked large allocations and rewinds pool blocks, while ngx_destroy_pool() runs cleanup handlers and releases pool storage. Small allocations are not individually reclaimed. This makes request teardown efficient only when every asynchronous operation and subrequest has stopped referencing the request and its pool.
+
+Later NGINX advisories illustrate why lifetime accounting remains security-critical even when the allocator is a pool:
+
+- **CVE-2026-97205:** the pending asynchronous-operation count r->main->blocked was an 8-bit field and increments were unchecked. At 256 pending operations it wrapped to zero, allowing request memory/pool reclamation while asynchronous operations still referenced it. This is a lifetime-reference overflow, not an allocator-family defect.
+- **CVE-2026-137663:** a subrequest created while the request body was being discarded inherited the discard state. Finalizing the subrequest discarded the body again and decremented the main request reference count twice, freeing the request while it was still in use. This is duplicate terminal cleanup / reference-accounting failure.
+- Other advisories on buffer overflow and uninitialized-memory disclosure show separate spatial and initialization failures; they must not be collapsed into the UAF category.
+
+Ckarta-specific review prompts are therefore: check every pending-operation/reference counter for width and overflow; make terminal body-discard/cancel/finalize transitions exactly once; ensure a request pool cannot be reset while any IOCP completion, callback, subrequest-equivalent or Java borrower remains; and test duplicate, late and reordered completion paths. The advisories are not evidence that Ckarta has these defects or implements the affected NGINX features.
+
+### Tomcat: object recycling, direct buffers, class-loader reachability and JNI native resources
+
+Tomcat demonstrates several distinct memory-lifetime domains:
+
+- **Request/response reuse:** CVE-2024-52317 concerned incorrect recycling of HTTP/2 request/response objects, allowing cross-user request/response mix-up. The inspected fix separates Stream.replace() from Stream.recycle(), makes request/response recycling at-most-once, and confines recycling to the StreamProcessor after stream processing has ended. This is a reuse/ownership boundary failure; it is not evidence of a native heap overflow. The affected releases were older than the project's pinned Tomcat 11.0.25 reference.
+- **Socket/direct-buffer lifecycle:** SocketBufferHandler can allocate heap or direct read/write buffers. NioEndpoint maintains a bounded channel cache and releases socket buffers during connection/endpoint teardown. Direct-buffer memory is outside the ordinary Java heap and must be included in process memory budgeting; cache bounds and teardown timing matter as much as the Java object count.
+- **Class-loader retention:** long-lived threads or runtime singletons initialized while a web-application class loader is the thread context class loader can retain that loader after undeploy/reload. JreMemoryLeakPreventionListener initializes selected runtime singletons while the server/common loader is the context loader. This is a reachability/retention leak, not the same defect class as native use-after-free; the listener is targeted prevention, not a universal leak detector.
+- **JNI/OpenSSL native resources:** Tomcat's pinned OpenSSLContext owns an APR pool and native OpenSSL context handles through an OpenSSLState registered with a Java Cleaner. Its source deliberately keeps the context reachable while active connections use it, and synchronizes Cleaner cleanup against APR library termination. OpenSSLEngine separately owns an SSL object, network BIO and direct encrypted-data buffer; explicit engine destruction cleans these resources. The Java wrapper, Cleaner state, APR pool, OpenSSL handles, and direct buffer are distinct objects with coordinated but non-identical lifetimes.
+
+The reusable principle is that a Java wrapper becoming unreachable is not itself proof that native users have quiesced. Native teardown must be tied to connection/engine retirement, and global runtime shutdown must not race a Cleaner or an in-flight native callback.
+
+### OpenJDK/JNI: a direct-buffer view is not a native-memory owner
+
+The Java SE 21 JNI contract for NewDirectByteBuffer requires the supplied address to identify a valid accessible region and restricts capacity to a nonnegative value no greater than Integer.MAX_VALUE. It creates a Java view over the supplied address; it does not copy the C allocation into the Java heap.
+
+The fixed OpenJDK 21.0.8 HotSpot source follows the JNI entry through jni_NewDirectByteBuffer() to the DirectByteBuffer(long,long) constructor. That JNI-only constructor sets the address and capacity but has no Cleaner and no attachment object. Consequently, GC of the Java view does not free the caller's C allocation and does not establish a lifetime pin on the C owner. Ckarta must retain the backing storage until every Java task/view that may access it has completed or been cancelled and retired.
+
+HotSpot Native Memory Tracking (NMT) tracks HotSpot/JVM allocations, not arbitrary JNI-library allocations or third-party native allocations. A process containing Ckarta, HotSpot and OpenSSL therefore needs separate accounting/evidence for each domain; an NMT report alone cannot establish that Ckarta or OpenSSL has no native leak.
+
+## 9. Ckarta-specific allocation and lifetime map
+
+The current source inventory and implementation review identify these materially different allocation patterns:
+
+- **Startup configuration:** seven owned strings are cloned/destroyed transactionally using the CRT family. This is low-frequency startup/reload-style work, not a demonstrated hot-path allocation problem.
+- **Request metadata:** ck_request_t embeds a fixed 8,320-byte metadata storage area. The descriptor points into this request-owned storage; metadata construction is bounded and its exported length is checked against INT32_MAX.
+- **JNI request views:** ck_call_dispatch_async() creates direct-buffer views over metadata and the optional body pointer. Java's executor task captures those ByteBuffer objects and NativeRequest stores read-only views; it does not copy the payload. The current JNI smoke path uses bodyless GET requests and static-duration request storage. It does not prove production Java request-body streaming or the production request-owner/AsyncContext borrow interval. The native 64 KiB SPSC body FIFO and transactional acknowledgement are separate staging primitives, not yet the Java Servlet body owner.
+- **IOCP operations:** each receive/send submission currently allocates an operation record and a separate buffer. A receive buffer has a fixed capacity; a send copies submitted bytes into operation-owned storage. The OVERLAPPED, WSABUF and buffer address must remain stable through completion dequeue, retirement and result release. This is the clearest potential allocation-churn candidate, but reuse is safe only after the existing completion/result lifetime ends.
+- **Bounded long-lived structures:** the connection registry, consumer queue/entries and other fixed-capacity arrays are allocated at component initialization and reused within their explicit owner lifetime. They already avoid per-request/per-completion allocation for those structures.
+- **External domains:** OpenSSL objects use OpenSSL create/free APIs; HotSpot owns Java heap and JVM-native allocations; JNI-created views do not own C memory. Do not cross-release or account these as CRT allocations.
+
+The source inventory remains a bounded direct-call review, not a runtime heap census, full dependency audit, or proof of every failure interleaving. Current production listener/HTTP-to-Servlet integration is incomplete, so no production request-body lifetime or end-to-end memory profile is claimed.
+
+## 10. Pool and optimization decision
+
+**No independent process-wide memory pool or private heap is justified by the current evidence.** It would add a second allocator domain and a global teardown dependency across listeners, IOCP operations, TLS, JNI and Java borrowers without creating a process isolation boundary or fixing the demonstrated root-cause classes. Retain UCRT/CRT malloc/calloc/free for ordinary Ckarta-owned allocations.
+
+This does not rule out narrow, owner-scoped reuse:
+
+1. A bounded receive-operation cache or fixed-size slab may be evaluated if measurement shows per-receive allocation cost is material and the connection/worker topology gives one unambiguous cache owner. A slot may return to the cache only after completion retirement and result release; shutdown must prove the cache is empty or intentionally retain it until process exit.
+2. Variable-size SEND reuse would require measured size classes, a strict retained-byte cap, a defined oversize path and backpressure. Do not retain attacker-sized buffers indefinitely merely to avoid calling free.
+3. A request-scope scratch arena is a later candidate only after production request ownership, asynchronous borrows, cancellation and Servlet recycle have one defined retirement point. It must not contain pending IOCP records, connection-owned buffers, TLS state or Java-borrowed storage unless the arena lifetime explicitly extends through every such user.
+4. Existing fixed-capacity registry/consumer/body structures should remain bounded and owner-scoped; do not add a second pool merely to wrap already bounded storage.
+
+Any optimization must preserve checked size arithmetic, hard memory budgets, OOM rollback, per-owner accounting, zeroization for actual secret buffers owned by Ckarta, and exactly-once reclamation. No throughput, latency, fragmentation or memory-footprint benefit is claimed without a reproducible Windows UCRT64 workload benchmark.
+
+## 11. Diagnostics and verification plan
+
+- Use HotSpot NMT for HotSpot-owned memory only; pair it with native allocation tracking and OS-level evidence for Ckarta/OpenSSL/other DLL allocations.
+- Evaluate Windows Application Verifier / Full Page Heap for heap misuse, UMDH or ETW heap tracing for allocation growth, and a separately verified Clang/LLVM ASan/UBSan profile. The current MinGW-w64 GCC profile does not claim sanitizer support.
+- Add deterministic allocation-failure tests at each owner initialization/partial-construction/rollback path; test allocation-size overflow, queue/resource exhaustion, duplicate completion, cancellation, timeout, disconnect, failed join and shutdown.
+- For any pool/cache experiment, record outstanding and peak bytes, allocation/free counts, size histogram, retained free bytes, high-water mark, contention, OOM/backpressure behavior and teardown state. Compare against the unchanged CRT baseline with the same Windows build, UCRT64 compiler, JDK, workload and concurrency.
+- Include request reuse and asynchronous completion schedules; verify that a recycled slot cannot be reached through an old generation/token, callback, Java ByteBuffer or stale completion.
+
+## 12. Conclusion
+
+The mature-server evidence points to **lifetime accounting, bounded arithmetic, state transitions and cross-runtime ownership** as the primary memory-security controls. Pools can make scoped allocation efficient, but pool reset/destroy is itself a reclamation event and is safe only after every asynchronous user has quiesced.
+
+For current Ckarta, retain the CRT allocator and do not introduce an independent global memory pool. The next useful optimization experiment, if profiling justifies it, is a narrowly bounded IOCP operation/buffer reuse design; a request arena remains contingent on completion of production request/Servlet ownership. The evidence does not justify a blanket allocator migration or a security claim based on allocator branding.

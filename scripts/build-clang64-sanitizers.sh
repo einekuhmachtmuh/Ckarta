@@ -81,6 +81,7 @@ COMMON_FLAGS=(
   -O1 -g3
   -fno-omit-frame-pointer
   -fno-optimize-sibling-calls
+  -fno-inline-functions
   -fsanitize=address,undefined
   -fno-sanitize-recover=undefined
   -I"$JAVA_HOME_UNIX/include"

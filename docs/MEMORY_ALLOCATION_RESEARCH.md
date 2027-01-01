@@ -124,6 +124,8 @@ The fixed OpenJDK 21.0.8 and 21.0.11 HotSpot tags have the same relevant Direct-
 
 HotSpot Native Memory Tracking (NMT) tracks HotSpot/JVM allocations, not arbitrary JNI-library allocations or third-party native allocations. A process containing Ckarta, HotSpot and OpenSSL therefore needs separate accounting/evidence for each domain; an NMT report alone cannot establish that Ckarta or OpenSSL has no native leak.
 
+Peer-reviewed cross-check: the existing project bibliography includes Llorente-Vazquez, Santos-Grueiro and Garcia Bringas, "When Memory Corruption Met Concurrency: Vulnerabilities in Concurrent Programs," IEEE Access 11 (2023), 44725–44740, DOI 10.1109/ACCESS.2023.3272833, and Lu, Park, Seo and Zhou, "Learning from Mistakes — A Comprehensive Study on Real World Concurrency Bug Characteristics," ASPLOS 2008. These works support treating concurrency ordering and memory reclamation as coupled review dimensions; they do not establish a Ckarta vulnerability, a product-specific prevalence rate, or a direct causal explanation for every cited server advisory. Bibliographic records and URLs are in REFERENCE_SOURCES.md, "Threaded-server concurrency and request-lifetime evidence."
+
 ## 9. Ckarta-specific allocation and lifetime map
 
 The current source inventory and implementation review identify these materially different allocation patterns:

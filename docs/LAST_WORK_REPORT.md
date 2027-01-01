@@ -26,12 +26,12 @@ Added a standalone HTTP authority-to-TLS-selected-virtual-host validator and int
 
 ## Verification
 
-- The new source/test/docs tree has been submitted for exact-head UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan verification; workflow results were pending at report creation.
+- Exact source/test HEAD 81a537e8648de58b97fd4de171673ab4104ca354 passed exact-head workflow #1468 / ID 53140515276. UCRT64/OpenJDK 21 passed environment verification, Debug build/test, Release build and clean; the log contains CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK, CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK and Debug/Release CKARTA_BUILD_OK. CLANG64 passed ASan/UBSan native tests and emitted the HTTP authority/TLS vhost markers plus CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25. This is hosted Windows CI evidence, not a local MSYS2 build.
 - No local UCRT64/CLANG64 execution, fuzz campaign, TSan, Servlet 6.1 TCK or benchmark is claimed. The checked-in manual sanitizer log is not treated as evidence for this slice.
 
 ## Next gates
 
-1. Invoke ck_http_tls_authority_validate() from the per-connection request consumer before routing/Servlet dispatch; retain the TLS transport/session/context-set owner through the decision and map 400/421/501/internal-fail-closed outcomes in the real response owner.
+1. Implement the missing TLS-aware HTTP request owner described in docs/CONNECTION_OWNERSHIP.md. The existing plain ck_net_iocp_connection_consumer_entry owns raw WSARecv/ck_net_http_input_t and no TLS session; ck_net_iocp_tls_transport independently owns the lease, completion handler, session and decrypted-plaintext ring. Take the lease via ck_net_iocp_connection_consumer_take_next(), move it into the listener-aware TLS transport, and bridge copied plaintext through a bounded staging/FIFO into ck_http_input_t. Preserve body-span acknowledgements and pipelined bytes, invoke ck_http_tls_authority_validate() before routing while the TLS session/context-set is pinned, and extend shutdown ownership to wait for HTTP/parser borrowers before destroying the transport. Do not install a second WSARecv or completion handler. Then map 400/421/501/internal-fail-closed outcomes through the production response owner.
 2. Assemble listener, router, consumer, TLS owners and network shutdown under one stage-aware process owner with reverse partial-startup rollback. Keep production listener admission blocked until the real request path and rollback have exact-head tests.
 3. Keep session resumption/tickets disabled until selected-host identity and verification policy are bound to resumed sessions.
 4. Complete production HTTP/Servlet request identity and response dispatch, certificate-to-principal mapping, OCSP/CRL refresh and operational key policy; then complete fuzz/negative/resource-exhaustion testing, Windows concurrency diagnostics, isolated-PATH/clean-machine deployment, Servlet 6.1 TCK and representative UCRT64 benchmarks.

@@ -120,6 +120,7 @@ Dated audit snapshots are historical evidence only, not current authority. Retai
 | Source comparison/upstream implementation | REFERENCE_SOURCES, FUNCTION_TRACE, HOT_PATH_REVIEW, relevant upstream source pinned to its actual commit |
 | JNI/thread performance | JNI_COST_MODEL, OPENJDK_21U_SOURCE_AUDIT, THREAD_BENCHMARK_PLAN |
 | HTTP request authority / TLS SNI-to-authority binding | HTTP_FRAMING_POLICY, SECURITY_BASELINE, ERROR_STATE_MATRIX, CONNECTION_OWNERSHIP, BUILD_SYSTEM, REFERENCE_SOURCES and affected TLS/HTTP tests |
+| TLS-decrypted HTTP request owner / plaintext-to-parser lifetime integration | CONNECTION_OWNERSHIP, HTTP_FRAMING_POLICY, SECURITY_BASELINE, ERROR_STATE_MATRIX, BUILD_SYSTEM and affected TLS/HTTP/IOCP tests |
 | Security change | SECURITY_BASELINE, PROJECT_CONTRACTS for C/CRT semantics, THREAD_MODEL for synchronization invariants, REFERENCE_SOURCES and EVIDENCE_AND_VERIFICATION for evidence, HTTP_FRAMING_POLICY where relevant, and affected security tests |
 | TLS product contract / data-plane architecture | PROJECT_CONTRACTS, ARCHITECTURE, DESIGN_DECISIONS, SECURITY_BASELINE |
 | OpenSSL linking, DLL staging, PE dependency closure, and packaging | BUILD_SYSTEM, PROJECT_CONTRACTS, REFERENCE_SOURCES |

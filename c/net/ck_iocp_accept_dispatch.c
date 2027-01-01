@@ -3,6 +3,70 @@
 #include <stdlib.h>
 #include <string.h>
 
+static int ck_net_accept_dispatch_retry_publish(
+		ck_net_iocp_accept_dispatch_t *dispatch);
+
+static VOID CALLBACK ck_net_accept_dispatch_retry_timer_callback(
+		PTP_CALLBACK_INSTANCE instance, PVOID context, PTP_TIMER timer);
+
+static void ck_net_accept_dispatch_cancel_retry_locked(
+		ck_net_iocp_accept_dispatch_t *dispatch)
+{
+	if (dispatch->retry_timer != NULL)
+	{
+		SetThreadpoolTimer(dispatch->retry_timer, NULL, 0, 0);
+	}
+	dispatch->retry_delay_ms = 0;
+}
+
+static void ck_net_accept_dispatch_schedule_retry_locked(
+		ck_net_iocp_accept_dispatch_t *dispatch)
+{
+	ULARGE_INTEGER relative_due;
+	FILETIME due_time;
+
+	if (dispatch->state != CK_NET_ACCEPT_DISPATCH_RUNNING
+			|| !dispatch->pending_publish || dispatch->retry_timer == NULL)
+	{
+		return;
+	}
+	if (dispatch->retry_delay_ms == 0)
+	{
+		dispatch->retry_delay_ms =
+				CK_NET_ACCEPT_DISPATCH_RETRY_INITIAL_DELAY_MS;
+	}
+	else if (dispatch->retry_delay_ms
+			< CK_NET_ACCEPT_DISPATCH_RETRY_MAX_DELAY_MS)
+	{
+		if (dispatch->retry_delay_ms
+				> CK_NET_ACCEPT_DISPATCH_RETRY_MAX_DELAY_MS / 2U)
+		{
+			dispatch->retry_delay_ms =
+					CK_NET_ACCEPT_DISPATCH_RETRY_MAX_DELAY_MS;
+		}
+		else
+		{
+			dispatch->retry_delay_ms *= 2U;
+		}
+	}
+
+	/* A negative FILETIME is a relative due time in 100-ns units. */
+	relative_due.QuadPart = (ULONGLONG)(-((LONGLONG)
+			dispatch->retry_delay_ms * 10000LL));
+	due_time.dwLowDateTime = relative_due.LowPart;
+	due_time.dwHighDateTime = relative_due.HighPart;
+	SetThreadpoolTimer(dispatch->retry_timer, &due_time, 0, 0);
+}
+
+static VOID CALLBACK ck_net_accept_dispatch_retry_timer_callback(
+		PTP_CALLBACK_INSTANCE instance, PVOID context, PTP_TIMER timer)
+{
+	(void)instance;
+	(void)timer;
+	(void)ck_net_accept_dispatch_retry_publish(
+			(ck_net_iocp_accept_dispatch_t *)context);
+}
+
 static void ck_net_accept_dispatch_record_error(
 		ck_net_iocp_accept_dispatch_t *dispatch, DWORD error)
 {
@@ -241,6 +305,16 @@ int ck_net_iocp_accept_dispatch_init(
 		memset(dispatch, 0, sizeof(*dispatch));
 		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
+	dispatch->retry_timer = CreateThreadpoolTimer(
+			ck_net_accept_dispatch_retry_timer_callback, dispatch, NULL);
+	if (dispatch->retry_timer == NULL)
+	{
+		DWORD error = GetLastError();
+		(void)CloseHandle(dispatch->idle_event);
+		DeleteCriticalSection(&dispatch->lock);
+		memset(dispatch, 0, sizeof(*dispatch));
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
 	dispatch->runtime = listener->runtime;
 	dispatch->listener = listener;
 	dispatch->registry = registry;
@@ -365,6 +439,7 @@ static int ck_net_accept_dispatch_publish_socket(
 		{
 			dispatch->pending_publish_handle = handle;
 			dispatch->pending_publish = 1;
+			ck_net_accept_dispatch_schedule_retry_locked(dispatch);
 			deferred = 1;
 		}
 		LeaveCriticalSection(&dispatch->lock);
@@ -382,7 +457,7 @@ static int ck_net_accept_dispatch_publish_socket(
 	return 0;
 }
 
-int ck_net_iocp_accept_dispatch_retry_publish(
+static int ck_net_accept_dispatch_retry_publish(
 		ck_net_iocp_accept_dispatch_t *dispatch)
 {
 	ck_net_connection_handle_t handle;
@@ -409,6 +484,7 @@ int ck_net_iocp_accept_dispatch_retry_publish(
 			|| InterlockedCompareExchange(
 					&dispatch->active_accept_callbacks, 0, 0) != 0)
 	{
+		ck_net_accept_dispatch_schedule_retry_locked(dispatch);
 		LeaveCriticalSection(&dispatch->lock);
 		return -ERROR_BUSY;
 	}
@@ -440,10 +516,14 @@ int ck_net_iocp_accept_dispatch_retry_publish(
 		dispatch->pending_publish = 0;
 		memset(&dispatch->pending_publish_handle, 0,
 				sizeof(dispatch->pending_publish_handle));
+		ck_net_accept_dispatch_cancel_retry_locked(dispatch);
 		post_next = dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING;
 	}
-	else if (result != -ERROR_BUSY
-			&& dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING
+	else if (result == -ERROR_BUSY)
+	{
+		ck_net_accept_dispatch_schedule_retry_locked(dispatch);
+	}
+	else if (dispatch->state == CK_NET_ACCEPT_DISPATCH_RUNNING
 			&& dispatch->cleanup_kind == CK_NET_ACCEPT_CLEANUP_NONE)
 	{
 		dispatch->cleanup_kind = CK_NET_ACCEPT_CLEANUP_HANDLE;
@@ -452,6 +532,7 @@ int ck_net_iocp_accept_dispatch_retry_publish(
 		memset(&dispatch->pending_publish_handle, 0,
 				sizeof(dispatch->pending_publish_handle));
 		dispatch->state = CK_NET_ACCEPT_DISPATCH_FAILED;
+		ck_net_accept_dispatch_cancel_retry_locked(dispatch);
 		ck_net_accept_dispatch_record_error(dispatch, (DWORD)(-result));
 	}
 	dispatch->publish_retry_in_progress = 0;
@@ -650,7 +731,18 @@ int ck_net_iocp_accept_dispatch_stop(
 	}
 	EnterCriticalSection(&dispatch->lock);
 	dispatch->state = CK_NET_ACCEPT_DISPATCH_STOPPING;
+	ck_net_accept_dispatch_cancel_retry_locked(dispatch);
 	LeaveCriticalSection(&dispatch->lock);
+
+	/*
+	 * Disarming alone does not retire an already queued timer callback.
+	 * Wait outside dispatch->lock so a callback that has started can observe
+	 * STOPPING and return without rearming or posting another AcceptEx.
+	 */
+	if (dispatch->retry_timer != NULL)
+	{
+		WaitForThreadpoolTimerCallbacks(dispatch->retry_timer, TRUE);
+	}
 
 	result = ck_net_listener_close(dispatch->listener);
 	if (result != 0)
@@ -819,10 +911,22 @@ int ck_net_iocp_accept_dispatch_destroy(
 	{
 		return -ERROR_BUSY;
 	}
+	EnterCriticalSection(&dispatch->lock);
+	ck_net_accept_dispatch_cancel_retry_locked(dispatch);
+	LeaveCriticalSection(&dispatch->lock);
+	if (dispatch->retry_timer != NULL)
+	{
+		WaitForThreadpoolTimerCallbacks(dispatch->retry_timer, TRUE);
+	}
 	if (!CloseHandle(dispatch->idle_event))
 	{
 		DWORD error = GetLastError();
 		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
+	if (dispatch->retry_timer != NULL)
+	{
+		CloseThreadpoolTimer(dispatch->retry_timer);
+		dispatch->retry_timer = NULL;
 	}
 	DeleteCriticalSection(&dispatch->lock);
 	memset(dispatch, 0, sizeof(*dispatch));

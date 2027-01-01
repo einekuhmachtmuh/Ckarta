@@ -23,6 +23,9 @@ typedef enum ck_net_accept_cleanup_kind
 	CK_NET_ACCEPT_CLEANUP_HANDLE = 3
 } ck_net_accept_cleanup_kind_t;
 
+#define CK_NET_ACCEPT_DISPATCH_RETRY_INITIAL_DELAY_MS 1U
+#define CK_NET_ACCEPT_DISPATCH_RETRY_MAX_DELAY_MS 64U
+
 typedef struct ck_net_iocp_accept_dispatch
 {
 	ck_net_runtime_t *runtime;
@@ -34,6 +37,8 @@ typedef struct ck_net_iocp_accept_dispatch
 	void *fallback_context;
 	CRITICAL_SECTION lock;
 	HANDLE idle_event;
+	PTP_TIMER retry_timer;
+	DWORD retry_delay_ms;
 	volatile LONG active_accept_callbacks;
 	volatile LONG first_error;
 	ck_net_accept_cleanup_kind_t cleanup_kind;
@@ -57,8 +62,11 @@ typedef struct ck_net_iocp_accept_dispatch
  * inside runtime admission, so begin_shutdown waits for it to return. It must
  * be a bounded nonblocking enqueue; it must not call JNI or Servlet code.
  * Return -ERROR_BUSY only for transient try-lock contention. The dispatcher
- * retains one deferred handle per listener and pauses new AcceptEx until
- * retry_publish succeeds or shutdown hands that handle to retry_cleanup().
+ * retains one deferred handle per listener and pauses new AcceptEx while a
+ * per-dispatcher one-shot timer retries publication with bounded backoff.
+ * stop() disarms the timer and waits for every queued/running timer callback
+ * before closing the listener. Shutdown cleanup retires any untransferred
+ * handle after the dispatcher has stopped and runtime admission is closed.
  */
 int ck_net_iocp_accept_dispatch_init(
 		ck_net_iocp_accept_dispatch_t *dispatch,
@@ -78,15 +86,6 @@ int ck_net_iocp_accept_dispatch_start(
  * must provide a router fallback for correct owner dispatch. */
 int ck_net_iocp_accept_dispatch_completion(
 		void *context, const ck_net_iocp_completion_t *completion);
-
-/*
- * Retry one deferred notifier publication. A zero result means that no handle
- * was pending or that ownership transferred to the notifier. -ERROR_BUSY
- * leaves the handle pending for a later retry. Call outside notifier locks;
- * each attempt obtains and releases its own runtime submission reservation.
- */
-int ck_net_iocp_accept_dispatch_retry_publish(
-		ck_net_iocp_accept_dispatch_t *dispatch);
 
 /*
  * Stop admission before ck_net_runtime_begin_shutdown(): sets STOPPING and closes
@@ -112,8 +111,9 @@ DWORD ck_net_iocp_accept_dispatch_error(
 		const ck_net_iocp_accept_dispatch_t *dispatch);
 
 /*
- * Requires stop, wait_idle, successful cleanup, and external quiescence:
- * every worker capable of invoking completion() must have been joined.
+ * Requires stop (which quiesces timer callbacks), wait_idle, successful
+ * cleanup, and external quiescence: every worker capable of invoking
+ * completion() must have been joined.
  */
 int ck_net_iocp_accept_dispatch_destroy(
 		ck_net_iocp_accept_dispatch_t *dispatch);

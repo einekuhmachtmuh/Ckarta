@@ -512,7 +512,30 @@ static void ck_net_consumer_wait_pending_publish(
 	assert(0);
 }
 
-static void ck_net_consumer_deferred_publish_retry(void)
+static void ck_net_consumer_wait_retry_backoff(
+		ck_net_iocp_accept_dispatch_t *dispatch)
+{
+	DWORD elapsed;
+
+	for (elapsed = 0; elapsed < 5000U; elapsed++)
+	{
+		int backoff_reached;
+
+		EnterCriticalSection(&dispatch->lock);
+		backoff_reached = dispatch->pending_publish
+				&& dispatch->retry_delay_ms
+						== CK_NET_ACCEPT_DISPATCH_RETRY_MAX_DELAY_MS;
+		LeaveCriticalSection(&dispatch->lock);
+		if (backoff_reached)
+		{
+			return;
+		}
+		Sleep(1);
+	}
+	assert(0);
+}
+
+static void ck_net_consumer_deferred_publish_auto_retry(void)
 {
 	ck_net_runtime_t runtime;
 	ck_net_connection_registry_t registry;
@@ -523,6 +546,7 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	ck_net_consumer_lock_gate_t gate;
 	ck_net_connection_handle_t handle;
 	ck_net_connection_handle_t second_handle;
+	ck_net_connection_handle_t deferred_handle;
 	SOCKADDR_IN local_address;
 	SOCKET client = INVALID_SOCKET;
 	SOCKET second_client = INVALID_SOCKET;
@@ -541,6 +565,7 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	memset(&gate, 0, sizeof(gate));
 	memset(&handle, 0, sizeof(handle));
 	memset(&second_handle, 0, sizeof(second_handle));
+	memset(&deferred_handle, 0, sizeof(deferred_handle));
 	memset(&local_address, 0, sizeof(local_address));
 
 	ck_net_consumer_start_runtime(&runtime, &registry, &listener,
@@ -564,35 +589,30 @@ static void ck_net_consumer_deferred_publish_retry(void)
 
 	client = ck_net_consumer_connect(&local_address);
 	ck_net_consumer_wait_pending_publish(&dispatch);
+	ck_net_consumer_wait_retry_backoff(&dispatch);
 	EnterCriticalSection(&dispatch.lock);
 	assert(dispatch.state == CK_NET_ACCEPT_DISPATCH_RUNNING);
 	assert(!dispatch.accept_pending);
 	assert(dispatch.pending_publish);
+	assert(dispatch.retry_delay_ms
+			== CK_NET_ACCEPT_DISPATCH_RETRY_MAX_DELAY_MS);
 	assert(dispatch.pending_publish_handle.generation != 0);
 	assert(InterlockedCompareExchange(&dispatch.first_error, 0, 0) == 0);
+	deferred_handle = dispatch.pending_publish_handle;
 	LeaveCriticalSection(&dispatch.lock);
 
-	/* A retry while consumer-lock contention remains must preserve the handle. */
-	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch)
-			== -ERROR_BUSY);
-	EnterCriticalSection(&dispatch.lock);
-	assert(dispatch.pending_publish);
-	assert(!dispatch.accept_pending);
-	assert(!dispatch.publish_retry_in_progress);
-	LeaveCriticalSection(&dispatch.lock);
-
+	/* Automatic retries must preserve the exact handle while the queue is locked. */
 	assert(SetEvent(gate.release_event));
 	assert(WaitForSingleObject(lock_thread, 5000) == WAIT_OBJECT_0);
 	assert(CloseHandle(lock_thread));
-	EnterCriticalSection(&consumer.lock);
-	assert(consumer.count == 0);
-	LeaveCriticalSection(&consumer.lock);
-	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch) == 0);
 	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
 	assert(ck_net_iocp_connection_consumer_accept_next(&consumer, &handle) == 1);
+	assert(handle.slot_index == deferred_handle.slot_index);
+	assert(handle.generation == deferred_handle.generation);
 	assert(handle.generation != 0);
 	EnterCriticalSection(&dispatch.lock);
 	assert(!dispatch.pending_publish);
+	assert(dispatch.retry_delay_ms == 0);
 	assert(dispatch.accept_pending);
 	LeaveCriticalSection(&dispatch.lock);
 	assert(CloseHandle(gate.entered_event));
@@ -600,8 +620,8 @@ static void ck_net_consumer_deferred_publish_retry(void)
 
 	/*
 	 * Pause inside the admitted registry try-acquire after registry_publish
-	 * has completed. Only then let another thread acquire registry->lock, so
-	 * the try-lock itself (not the earlier publish()) deterministically fails.
+	 * has completed. The retry timer must keep the exact handle pending while
+	 * the registry lock is held, then transfer it automatically after release.
 	 */
 	registry_try_acquire_entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 	registry_try_acquire_resume_event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -626,17 +646,13 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(WaitForSingleObject(gate.entered_event, 5000) == WAIT_OBJECT_0);
 	assert(SetEvent(registry_try_acquire_resume_event));
 	ck_net_consumer_wait_pending_publish(&dispatch);
+	ck_net_consumer_wait_retry_backoff(&dispatch);
 	EnterCriticalSection(&dispatch.lock);
 	assert(dispatch.pending_publish);
 	assert(!dispatch.accept_pending);
 	assert(dispatch.pending_publish_handle.generation != 0);
 	assert(InterlockedCompareExchange(&dispatch.first_error, 0, 0) == 0);
-	LeaveCriticalSection(&dispatch.lock);
-	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch)
-			== -ERROR_BUSY);
-	EnterCriticalSection(&dispatch.lock);
-	assert(dispatch.pending_publish);
-	assert(!dispatch.accept_pending);
+	deferred_handle = dispatch.pending_publish_handle;
 	LeaveCriticalSection(&dispatch.lock);
 
 	assert(SetEvent(gate.release_event));
@@ -644,13 +660,15 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(CloseHandle(second_lock_thread));
 	assert(CloseHandle(gate.entered_event));
 	assert(CloseHandle(gate.release_event));
-	assert(ck_net_iocp_accept_dispatch_retry_publish(&dispatch) == 0);
 	assert(ck_net_iocp_connection_consumer_wait_queued(&consumer, 5000) == 1);
 	assert(ck_net_iocp_connection_consumer_accept_next(
 			&consumer, &second_handle) == 1);
+	assert(second_handle.slot_index == deferred_handle.slot_index);
+	assert(second_handle.generation == deferred_handle.generation);
 	assert(second_handle.generation != 0);
 	EnterCriticalSection(&dispatch.lock);
 	assert(!dispatch.pending_publish);
+	assert(dispatch.retry_delay_ms == 0);
 	assert(dispatch.accept_pending);
 	LeaveCriticalSection(&dispatch.lock);
 
@@ -673,7 +691,7 @@ static void ck_net_consumer_deferred_publish_retry(void)
 	assert(ck_net_iocp_connection_consumer_destroy(&consumer) == 0);
 	assert(ck_net_connection_registry_destroy(&registry) == 0);
 	assert(ck_net_runtime_destroy(&runtime) == 0);
-	puts("CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_RETRY_OK");
+	puts("CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_AUTO_RETRY_OK");
 }
 
 static void ck_net_consumer_deferred_publish_shutdown_cleanup(void)
@@ -720,14 +738,26 @@ static void ck_net_consumer_deferred_publish_shutdown_cleanup(void)
 
 	client = ck_net_consumer_connect(&local_address);
 	ck_net_consumer_wait_pending_publish(&dispatch);
+	ck_net_consumer_wait_retry_backoff(&dispatch);
+
+	/* STOPPING must cancel and quiesce scheduled retries while the queue is locked. */
+	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
 	assert(SetEvent(gate.release_event));
 	assert(WaitForSingleObject(lock_thread, 5000) == WAIT_OBJECT_0);
 	assert(CloseHandle(lock_thread));
 	assert(CloseHandle(gate.entered_event));
 	assert(CloseHandle(gate.release_event));
+	Sleep(CK_NET_ACCEPT_DISPATCH_RETRY_MAX_DELAY_MS * 2U);
+	EnterCriticalSection(&dispatch.lock);
+	assert(dispatch.state == CK_NET_ACCEPT_DISPATCH_STOPPING);
+	assert(dispatch.pending_publish);
+	assert(!dispatch.accept_pending);
+	assert(dispatch.retry_delay_ms == 0);
+	LeaveCriticalSection(&dispatch.lock);
+	EnterCriticalSection(&consumer.lock);
+	assert(consumer.count == 0);
+	LeaveCriticalSection(&consumer.lock);
 
-	/* STOPPING transfers the retained handle to retryable cleanup. */
-	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
 	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
 	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
@@ -748,7 +778,7 @@ int main(void)
 	ck_net_consumer_http_ingress_and_cancel();
 	ck_net_consumer_drain_waits_for_body_ack();
 	ck_net_consumer_admitted_lease_survives_shutdown();
-	ck_net_consumer_deferred_publish_retry();
+	ck_net_consumer_deferred_publish_auto_retry();
 	ck_net_consumer_deferred_publish_shutdown_cleanup();
 	return 0;
 }

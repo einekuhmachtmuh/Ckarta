@@ -88,7 +88,8 @@ jobs:
           clang --version
           clang -dumpmachine
           pacman -Q mingw-w64-clang-x86_64-clang mingw-w64-clang-x86_64-compiler-rt mingw-w64-clang-x86_64-lld mingw-w64-clang-x86_64-openssl
-          javac -version
-          java -version
+          JAVA_HOME_UNIX="$(cygpath -au "$JAVA_HOME")"
+          "$JAVA_HOME_UNIX/bin/javac.exe" -version
+          "$JAVA_HOME_UNIX/bin/java.exe" -version
       - name: Build and run ASan/UBSan native tests
         run: bash scripts/build-clang64-sanitizers.sh

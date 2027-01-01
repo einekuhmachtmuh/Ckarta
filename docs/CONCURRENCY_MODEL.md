@@ -21,7 +21,7 @@ Every mutable object has one explicit owner or a documented synchronization boun
 
 The software queue, network operation lifetime, connection registry, callback dispatch pin and request lifetime are separate references. Releasing one is not permission to reclaim another. Accepted asynchronous work must have one retirement path; synchronous submission failure must roll back any reservation locally.
 
-For IOCP ACCEPT publication, `-ERROR_BUSY` from the bounded consumer notifier is transient lock contention. The accept dispatcher retains at most one not-yet-published generation handle per listener and pauses that listener's next AcceptEx until an explicit retry succeeds or shutdown cleanup retires the handle. Retry attempts hold only their own short runtime submission reservation and never wait for consumer/registry locks. See `THREAD_MODEL.md` and `EVENT_BACKEND.md` for the owner and teardown contract.
+For IOCP ACCEPT publication, `-ERROR_BUSY` from the bounded consumer notifier is transient lock contention. The accept dispatcher retains at most one not-yet-published generation handle per listener and pauses that listener's next AcceptEx while a per-dispatcher one-shot Windows Thread Pool Timer retries at 1 ms, then exponentially backs off to a 64 ms cap. Each callback uses a fresh short runtime submission reservation and never waits for consumer/registry locks. `stop()` disarms the timer and waits for queued/running callbacks before listener close; STOPPING prevents a callback from rearming or posting another ACCEPT. See `THREAD_MODEL.md` and `EVENT_BACKEND.md` for the owner and teardown contract.
 
 ## Current verification boundary
 

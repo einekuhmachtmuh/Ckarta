@@ -2,55 +2,51 @@
 
 ## Slice
 
-Bounded deferral and retry for transient IOCP accept-notifier lock contention on UCRT64-dev.
+Automatically retry deferred IOCP ACCEPT publication after transient notifier lock contention.
 
 ## Baseline and mandatory startup
 
-- Followed the complete startup order in root WORKING_RULES: WORK_PROMPT.txt, DOCUMENT_MAP.md, WORK_STATE.md, live branch/HEAD/tree/branches/PRs/CI, then task-specific canonical owners.
-- Branch: UCRT64-dev. Parent baseline HEAD: 184987c244f887ab312b5178432284429e61229d.
-- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow #1399 / ID 53013458031 passed on the parent baseline (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53013458031). It predates this source/test slice and is not its verification.
-- No open PR was found for the branch. The live repository tree, branch list, source callers and relevant CI history were checked.
+- Followed the complete startup order in root `WORKING_RULES`: `WORK_PROMPT.txt`, `DOCUMENT_MAP.md`, `WORK_STATE.md`, live branch/HEAD/tree/branches/PRs/CI, then the IOCP, thread/concurrency, error, security, build and reference owners.
+- Branch: `UCRT64-dev`. Pre-slice HEAD: `92efdd0d1e82860291ba9ecc5cb0d53e5bdf69e7`.
+- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1407 / ID 53061341263](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53061341263) passed on the pre-slice HEAD. It predates this source/test commit and is not its verification.
+- The branch had no open PR. Current source callers, test registration, build flags, and Windows CI were checked. The UCRT64 build uses `_WIN32_WINNT=0x0602`.
 
 ## Finding and implementation
 
-The consumer notifier is deliberately nonblocking. It can return -ERROR_BUSY from either the consumer queue TryEnterCriticalSection() or the registry's admitted try-acquire. The accept dispatcher previously treated this transient lock contention like a permanent publication failure, retiring the accepted handle and closing the connection.
+The previous deferral contract retained one accepted registry handle per listener but depended on an external caller to invoke a public retry API. This left a component-level availability gap: lock contention could clear while the accepted socket remained unpublished indefinitely when no control-plane retry driver ran.
 
-The dispatcher now retains the accepted registry handle as its sole owner when the notifier returns -ERROR_BUSY. The state is bounded to one deferred handle per listener. While pending, no further AcceptEx is posted for that listener. The consumer does not own a lease until a later successful notifier call acquires the registry lease and enqueues {handle, lease}.
+Each `ck_net_iocp_accept_dispatch_t` now owns one Windows Thread Pool Timer. A notifier `-ERROR_BUSY` retains the same generation handle and schedules one-shot retries beginning at 1 ms with exponential backoff capped at 64 ms. The retry callback takes a fresh, short runtime submission reservation for the nonblocking notifier; it never blocks on consumer or registry locks. On success, the notifier atomically transfers the registry lease and handle to the bounded consumer queue, and only then may the listener post another AcceptEx. A repeated busy result keeps the same handle and schedules the next delay. Capacity exhaustion and other nontransient errors are not reclassified as lock contention. The former public manual retry API was removed.
 
-Added ck_net_iocp_accept_dispatch_retry_publish(). It only runs for a RUNNING dispatcher with no other ACCEPT/retry callback active, uses its own short runtime submission reservation around the notifier, and never waits while holding runtime admission. Repeated -ERROR_BUSY keeps the exact handle pending. On success, ownership transfers to the consumer and the next AcceptEx may be posted. Nontransient errors retain the existing cleanup path.
-
-After STOPPING and callback quiescence, ck_net_iocp_accept_dispatch_retry_cleanup() can retire a deferred handle that was never transferred. wait_idle() is only a callback/operation-quiescence signal; it does not mean there is no deferred handle.
+STOPPING is set under the dispatcher lock and disarms the timer. The code then calls `WaitForThreadpoolTimerCallbacks(timer, TRUE)` outside that lock, before closing the listener. Thus a callback already running must observe STOPPING and finish, while callbacks queued but not yet started are cancelled. No callback may rearm or post another AcceptEx after STOPPING. `wait_idle()` by itself is not a timer-quiescence guarantee. Destruction performs a defensive final disarm/wait before closing the timer and reclaiming its callback context. The dispatcher object address must remain stable from init until destroy; the injected notifier must not call `stop()` on its own dispatcher because that call waits for timer callbacks.
 
 ## Regression coverage
 
-Added tests in tests/net/ck_iocp_connection_consumer_test.c:
+The `iocp-connection-consumer` regression no longer invokes manual retries.
 
-- A helper thread holds the consumer lock; the initial notifier and an explicit retry both return busy without losing the pending handle or posting another AcceptEx. Releasing the lock allows exactly one successful queue transfer.
-- A second schedule holds the registry lock while the consumer lock is available, forcing the admitted registry try-acquire to return busy; it verifies the same deferred/retry/one-time-transfer behavior.
-- A shutdown schedule stops the dispatcher with a deferred handle, closes runtime admission, waits for idle, then verifies retryable cleanup retires the untransferred registry connection.
-
-Markers are CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_RETRY_OK and CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK.
+- Consumer-lock contention: the timer repeatedly encounters the held queue lock, saturates at 64 ms, then transfers the exact retained generation handle once after release.
+- Registry-lock contention: a test-only gate pauses after registry publication and immediately before the admitted registry try-lock. A helper acquires the registry lock; the timer preserves the handle while contended and automatically transfers that exact handle after release.
+- STOPPING: the consumer lock remains held while the dispatcher disarms and quiesces the timer. Releasing the lock afterwards must not publish the retained handle; `retry_cleanup()` must retire its registry entry.
+- Markers: `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_AUTO_RETRY_OK` and `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`.
 
 ## Source and contract review
 
-- Microsoft Learn TryEnterCriticalSection: immediate nonblocking behavior; a contended critical section is reported without waiting. https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-tryentercriticalsection
-- Nginx 1.30.4, pinned commit 017cf98dcce217946572a896f0992370475e189f, src/event/ngx_event_acceptex.c: listener ownership/provenance is retained across AcceptEx; its repost-before-handler order is not copied. https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/event/ngx_event_acceptex.c
-- Apache Tomcat 11.0.25, pinned commit cbe6e15ee81e2fc6232954292a80cca5d1e84009, Acceptor.run(): stop/pause after accept destroys the accepted socket rather than handing it onward. This is an endpoint-owned blocking accept comparison, not the same IOCP design. https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/tomcat/util/net/Acceptor.java
-- No Nginx/Tomcat code was copied. There were no Java/JNI changes, so OpenJDK/HotSpot tracing was not applicable.
+- Microsoft Learn: [CreateThreadpoolTimer](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-createthreadpooltimer), [SetThreadpoolTimer](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-setthreadpooltimer), [WaitForThreadpoolTimerCallbacks](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-waitforthreadpooltimercallbacks), and [CloseThreadpoolTimer](https://learn.microsoft.com/en-us/windows/win32/api/threadpoolapiset/nf-threadpoolapiset-closethreadpooltimer). The documented callback-quiescence sequence is disarm, wait/cancel pending callbacks, then close; disarming alone is insufficient.
+- Nginx 1.30.4, pinned commit `017cf98dcce217946572a896f0992370475e189f`: event-cycle timer handling and AcceptEx listener provenance/repost order were reviewed. Ckarta does not copy its event loop or repost-before-handler behavior.
+- Apache Tomcat 11.0.25, pinned commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`: `Acceptor.handleExceptionWithDelay()` provides a blocking acceptor retry/backoff comparison; its blocking sleep and endpoint ownership are not adopted.
+- The Nginx advisory index was checked on 2027-01-01. CVE entries are recorded as general regression prompts only, not evidence of equivalent Ckarta exposure. No Java/JNI code changed, so no OpenJDK/HotSpot source trace was applicable.
 
 ## Documentation
 
-Updated canonical owners: THREAD_MODEL.md, CONCURRENCY_MODEL.md, EVENT_BACKEND.md, ERROR_STATE_MATRIX.md, BUILD_SYSTEM.md, and REFERENCE_SOURCES.md. Updated WORK_STATE.md, appended WORK_LOG.md, and replaced this report. DOCUMENT_MAP.md remains unchanged because no document ownership, structure or task routing changed. CANCELLATION_MODEL.md remains unchanged because this slice does not alter I/O cancellation semantics.
+Updated canonical owners: `EVENT_BACKEND.md`, `THREAD_MODEL.md`, `CONCURRENCY_MODEL.md`, `ERROR_STATE_MATRIX.md`, `SECURITY_BASELINE.md`, `REFERENCE_SOURCES.md`, and `BUILD_SYSTEM.md`. Updated `WORK_STATE.md`, appended `WORK_LOG.md`, and replaced this report. `DOCUMENT_MAP.md` remains unchanged because canonical ownership and task routing did not move. `CANCELLATION_MODEL.md` remains unchanged because socket I/O cancellation semantics did not change.
 
 ## Verification and limitations
 
-- Corrected source/test commit: `00975a5bd66ef28b1ac71e27784bbaa1aa08199c`.
-- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1404 / ID 53015825761](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53015825761) completed successfully. Environment/JDK verification, Debug build/test, Release build and clean succeeded.
-- The workflow log contains both exact regression markers: `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_RETRY_OK` and `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`. It also contains one Debug and one Release `CKARTA_BUILD_OK`.
-- The first registry-lock test schedule failed #1402, and its docs-only replay failed #1403, because the test held `registry.lock` before `registry_publish()`; this blocked the earlier publish operation rather than the consumer try-lock. The test was corrected with a `CKARTA_TEST_BUILD`-only event gate immediately before the registry try-lock and after `registry_publish()`. The corrected exact-head run #1404 passed. The product build omits this test gate.
-- No local MSYS2 UCRT64 checkout/toolchain was available. No local product build/test, sanitizer run, fuzz campaign, TSan run, Servlet TCK or benchmark is claimed.
-- The retry API is explicit, not self-scheduling. Production process/control-plane integration must still trigger retries when the consumer/registry becomes available. `main()` still does not start the network stack, so this is a component-level availability fix, not production network readiness.
+- Source/test commit: `9d14c9ae6844b12b149296739d7f0ebfe6fc2b19`.
+- Exact-head Windows x64 MSYS2 UCRT64 + OpenJDK 21 workflow [#1408 / ID 53069761745](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53069761745) completed successfully. Environment/JDK verification, Debug build/test, Release build, clean and post-job cleanup all passed. The decoded job log contains exactly one each of `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_AUTO_RETRY_OK` and `CKARTA_IOCP_ACCEPT_DEFERRED_PUBLISH_SHUTDOWN_CLEANUP_OK`, and exactly two `CKARTA_BUILD_OK` markers (Debug and Release).
+- No local MSYS2 UCRT64 checkout/toolchain was available in this session; no local product build/test is claimed. The successful pre-slice #1407 result is not evidence for this source/test change.
+- No sanitizer, fuzz, TSan, Servlet 6.1 TCK, clean-machine deployment or benchmark is claimed.
+- Production `main()` still does not start the listener/router/consumer/TLS stack. The timer makes the standalone dispatcher self-scheduling; it does not complete production listener startup, HTTP/Servlet dispatch, or Java/JNI/JVM shutdown coordination.
 
 ## Next gate
 
-Integrate a bounded retry driver into the eventual process/network owner. The driver must retry each dispatcher's deferred publication without holding consumer/registry locks, stop scheduling after STOPPING, and preserve the existing stop → runtime admission close → wait-idle → retry-cleanup → consumer/worker/registry teardown order. Queue-capacity exhaustion remains a separate capacity policy. Production listener startup, TLS ownership integration, HTTP request dispatch, connection reuse/close policy, Servlet routing and TCK remain separate gates.
+Integrate the listener/router/consumer/TLS owners into one production process owner with partial-start rollback and coordinated network/JVM shutdown. Keep production HTTP request/Servlet identity binding and request dispatch as separate gates.

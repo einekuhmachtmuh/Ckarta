@@ -56,11 +56,13 @@ typedef struct ck_net_iocp_accept_dispatch
 
 /*
  * Borrows listener/registry/runtime, all of which must already be initialized
- * for the same runtime and outlive this object. Storage must be zeroed first.
+ * for the same runtime and outlive this object. Storage must be zeroed first
+ * and its address must remain stable from init through destroy.
  * The notifier receives a value-only handle: return zero only after accepting
  * it into a bounded queue; on error, do not retain it. The callback runs
  * inside runtime admission, so begin_shutdown waits for it to return. It must
- * be a bounded nonblocking enqueue; it must not call JNI or Servlet code.
+ * be a bounded nonblocking enqueue; it must not call JNI or Servlet code,
+ * or call stop() on this dispatcher (stop waits for timer-callback quiescence).
  * Return -ERROR_BUSY only for transient try-lock contention. The dispatcher
  * retains one deferred handle per listener and pauses new AcceptEx while a
  * per-dispatcher one-shot timer retries publication with bounded backoff.

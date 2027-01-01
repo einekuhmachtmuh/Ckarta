@@ -129,7 +129,7 @@ The existing `ck_net_iocp_network_shutdown_init()` is a full-stack teardown coor
 
 1. Parse arguments and load the complete configuration transaction. Validate listener uniqueness, endpoint bounds, virtual-host/default-host relationships, certificate/key pairs, certificate identity coverage and all cross-field TLS policy before creating externally visible runtime state.
 2. Prepare the immutable per-host TLS contexts and the SNI/default-host selection policy. Reject invalid or incomplete host identity coverage before binding.
-3. Start the JVM and Java container through the existing controlled bootstrap path. Java container readiness must be positively reported before accepting application requests.
+3. Create the JVM through the existing controlled JNI bootstrap. The current JNI runtime starts the Ckarta Java runtime bridge but does not initialize a Servlet container; define and implement a separate container init/start/readiness contract. Java container readiness must be positively reported before accepting application requests.
 4. Initialize the Winsock runtime, registry, bounded consumer, listener objects, accept dispatchers and completion router. Register every listener before sealing the router.
 5. Start the IOCP workers only after the route table is sealed. Start AcceptEx dispatchers last; network admission is the final commit that permits external requests. Publish NETWORK_READY/RUNNING only after every required listener and dispatcher is confirmed active.
 

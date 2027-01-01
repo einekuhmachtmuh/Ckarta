@@ -20,8 +20,8 @@ Research and record the next production listener/TLS virtual-host integration sl
 
 ## Documentation changes
 
-- Added the listener/virtual-host configuration gate and first code-slice boundary to `STARTUP_CONFIGURATION_RESEARCH.md`.
-- Added the process owner, partial-startup rollback, startup order, HTTP authority binding and shutdown sequence to `STARTUP_STATE_MACHINE.md`.
+- Added the listener/virtual-host configuration gate and first code-slice boundary to `STARTUP_CONFIGURATION_RESEARCH.md`; clarified side-effect-free parsing, separate TLS preparation, wildcard-bind identity coverage and RFC 9112 authority semantics.
+- Added the process owner, partial-startup rollback, startup order, HTTP authority binding and shutdown sequence to `STARTUP_STATE_MACHINE.md`; explicitly recorded that Servlet container initialization/readiness is not implemented by the current JNI smoke runtime.
 - Added SNI/default-host/client-auth/HTTP authority security acceptance requirements to `SECURITY_BASELINE.md`.
 - Recorded exact pinned upstream/API sources and applicability limits in `REFERENCE_SOURCES.md`.
 - Updated `BUILD_SYSTEM.md`, `WORK_STATE.md` and `WORK_LOG.md`.

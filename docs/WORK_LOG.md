@@ -1576,3 +1576,10 @@ Limits retained:
 - Exact-head workflow #1455 / ID 53133981309 failed in both UCRT64 and CLANG64 before tests. The compiler reported incompatible argument types at the wrapper call to `ck_tls_session_init_for_listener()`: the implementation passed `session, context_set, listener_index`, while the declared API is `context_set, listener_index, session`.
 - Corrected the call to the declared argument order in `c/net/ck_iocp_tls_transport.c`. Also aligned the continuation indentation in the CLANG64 test source list; this was formatting only and not the failure cause.
 - Corrected source commit: `06ef81a511ab1f7e4846675629069101354483bb`. Exact-head workflow for this commit is pending. The later docs-only run #1456 still targets the previous source commit and cannot verify this fix.
+
+
+## 2027-01-01 — Link context-set dependencies in all IOCP TLS test targets
+
+- Exact-head workflow #1457 / ID 53134250824 reached link stage in both UCRT64 and CLANG64, then failed with undefined symbol `ck_tls_session_init_for_listener`. Source inspection showed the `iocp-network-shutdown` test target also compiles `c/net/ck_iocp_tls_transport.c`, but its source list omitted `c/tls/ck_tls_context_set.c` and `c/config/ck_config.c`; the dedicated `iocp-tls-transport` target already included them, and the product source list already contained them.
+- Added both dependencies to the `iocp-network-shutdown` test target in `scripts/build.sh` and `scripts/build-clang64-sanitizers.sh`. No product source or runtime behavior changed in this correction.
+- Build-source commit: `8f1bc16731f527a9cf5622935206cb3e3a64ad19`. Exact-head workflow #1459 / ID 53134554919 is pending. Earlier failures remain recorded: #1455 was the argument-order compile failure; #1457 was the missing link dependency. Docs-only #1456/#1458 ran against older failing source commits.

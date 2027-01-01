@@ -8,15 +8,15 @@ Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS co
 
 - Executed the applicable MANDATORY STARTUP sequence on `UCRT64-dev`: root rules, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, live branch/HEAD/tree/branches/open PRs/CI, task-routed canonical owners, sanitizer/compile logs, and relevant source/test/build/style/evidence rules.
 - Pre-change HEAD: `0107d5a598137d13106ee7d0bb89032b9f0ac8a4`; no open PRs. The recursive Git tree was available and not truncated.
-- Pre-change HEAD passed exact-head workflow run [53133201314](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53133201314); this is baseline evidence only.
-- The GitHub connector exposes committed repository files, not this chat's local working-tree state. No local MSYS2 UCRT64/CLANG64 execution is claimed.
+- Pre-change HEAD passed exact-head workflow #1454 / ID 53133201314; this is baseline evidence only.
+- GitHub connector access exposed committed repository files, not a local working tree. No local MSYS2 UCRT64/CLANG64 execution is claimed.
 
 ## Source and test changes
 
 - `c/tls/ck_tls_engine.h/.c`: added `ck_tls_session_get_virtual_host_index()`. It locks the session and rejects reads before successful handshake, for failed sessions, or for sessions not owned by a context set.
 - `c/net/ck_iocp_tls_transport.h/.c`: retained the legacy single-`ck_tls_server_t` API and added listener-aware registry-handle and transferred-lease initializers. The new path calls `ck_tls_session_init_for_listener(context_set, listener_index, session)`; its session owner pin keeps the listener/vhost snapshot, callback arguments and all host contexts alive until SSL/BIO retirement. The caller must pass the listener index belonging to the AcceptEx dispatcher; the transport does not infer listener identity from the SOCKET.
 - `tests/net/ck_iocp_tls_transport_test.c`: the real shared-router Winsock/IOCP loopback now uses a three-host context set. It tests TLS 1.2 `localhost` SNI → index 1, TLS 1.3 absent SNI → default index 0 over IPv4 and IPv6, and TLS 1.3 `www.example.com` SNI → index 2. The client checks the actual presented leaf against each DNS/IP SAN. The test also proves context-set destroy returns busy while the transport session pin exists and succeeds after transport teardown.
-- Both build profiles link `ck_tls_context_set.c` and `ck_config.c` into the existing `iocp-tls-transport` executable. The executable count does not increase.
+- UCRT64 and CLANG64 scripts link context-set/config sources into both the `iocp-tls-transport` and `iocp-network-shutdown` targets because both compile the TLS transport source. The executable count does not increase.
 
 ## Research and contract decisions
 
@@ -27,8 +27,9 @@ Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS co
 
 ## Verification
 
-- Initial source/test commit `ae6a80ad1fa89e97218781348049b1a93f71e891` failed exact-head workflow #1455 / ID 53133981309 in both UCRT64 and CLANG64 at compile time. The wrapper passed `ck_tls_session_init_for_listener()` arguments in the wrong order; neither job reached the tests.
-- Corrected source commit: `06ef81a511ab1f7e4846675629069101354483bb`. Its exact-head workflow is pending. Docs-only workflow #1456 targets the preceding failing source commit and is not evidence for the fix.
+- Initial source/test commit `ae6a80ad1fa89e97218781348049b1a93f71e891` failed exact-head #1455 / ID 53133981309 in both toolchains due to wrong listener-session initializer argument order.
+- Argument-order correction `06ef81a511ab1f7e4846675629069101354483bb` then failed exact-head #1457 / ID 53134250824 at link time: `iocp-network-shutdown` compiled the shared TLS transport source without its context-set/config implementations.
+- Build-source correction `8f1bc16731f527a9cf5622935206cb3e3a64ad19` adds those dependencies to both UCRT64 and CLANG64 network-shutdown test targets. Exact-head workflow #1459 / ID 53134554919 is pending; no pass is claimed yet.
 - The manually checked-in `log/sanitizer.log` predates this slice and is not evidence for it. No local UCRT64/CLANG64 run, fuzz, TSan, Servlet 6.1 TCK or benchmark is claimed.
 
 ## Next gates

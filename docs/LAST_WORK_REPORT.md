@@ -2,40 +2,38 @@
 
 ## Slice
 
-Implemented standalone listener-scoped TLS ClientHello SNI selection over the prepared multi-host context set, including set-level session/configuration lifetime pinning and per-host verification-policy transfer. Production listener startup remains disabled.
+Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS context sets. An accepted connection can now create a TLS session pinned to its listener context set, and the selected virtual-host index is available only after a successful handshake. Production listener admission remains disabled.
 
 ## Baseline and startup
 
-- Executed WORKING_RULES MANDATORY STARTUP in order: root rules, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, live branch/HEAD/tree/branches/PR/CI, task-routed canonical owners, sanitizer/compile logs, and relevant source/tests/build/style/evidence rules.
-- Branch: `UCRT64-dev`; pre-change HEAD: `36dc0eceb403b383fa5cdf7de0b90c5b3396beab`. Recursive Git tree was read successfully (`truncated=false`); no open PRs.
-- The supplied `log/git.log` records the local branch/status/tree and whitespace diff. It records `core.filemode=false`; the 185-file working-tree diff collapses to only `log/git.log` under `--ignore-space-at-eol`, indicating the reported tracked-file modifications are line-ending/trailing-whitespace effects rather than substantive content changes. The user confirms the local clone matches the remote. No local files were overwritten.
-- Pre-slice HEAD passed workflow #1451 / ID 53127485369; this is baseline evidence only.
+- Executed the applicable MANDATORY STARTUP sequence on `UCRT64-dev`: root rules, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, live branch/HEAD/tree/branches/open PRs/CI, task-routed canonical owners, sanitizer/compile logs, and relevant source/test/build/style/evidence rules.
+- Pre-change HEAD: `0107d5a598137d13106ee7d0bb89032b9f0ac8a4`; no open PRs. The recursive Git tree was available and not truncated.
+- Pre-change HEAD passed exact-head workflow run [53133201314](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53133201314); this is baseline evidence, not verification of this slice.
+- The GitHub connector exposes committed repository files, not this chat's local working-tree state. No local MSYS2 UCRT64/CLANG64 execution is claimed.
 
 ## Source and test changes
 
-- `c/tls/ck_tls_engine.h/.c`: added owner-aware session construction, retained the original server reservation separately from the selected host, released the set owner only after SSL/BIO retirement, and added explicit selected-host context switching. After SSL_CTX selection the connection receives the selected verification parameters, verify mode, stable non-NULL verify callback, depth and SSL options.
-- `c/tls/ck_tls_context_set.h/.c`: copied fixed-size listener/vhost routing records into set-owned storage; allocated stable per-listener ClientHello callback arguments; installed the early callback on every host SSL_CTX; added exact listener-scoped SNI lookup and absent-SNI default selection; malformed/unknown supplied SNI is fatal. Set-level admission/retirement pins all contexts, route records and callback arguments; direct destroy/session construction through a set-owned server is rejected.
-- `tests/tls/ck_tls_engine_test.c`: extended the existing TLS engine executable with no-SNI TLS 1.2 default, case-insensitive exact SNI lookup, per-host mTLS CA/CRL/depth, valid TLS 1.2/1.3 client certificates, one-byte fragmented TLS 1.3 input, revoked-certificate rejection, unknown-SNI fatal rejection, listener-scope isolation and set-pin/destroy tests.
-- `tests/tls/ck_tls_context_set_test.c`: asserts set-owned contexts cannot be directly destroyed or used to create a low-level session; the listener-scoped constructor is required.
-- `scripts/build.sh` and `scripts/build-clang64-sanitizers.sh`: link `ck_tls_context_set.c` and `ck_config.c` into the existing tls-engine test executable. The executable count remains 24 native C plus one JNI integration.
+- `c/tls/ck_tls_engine.h/.c`: added `ck_tls_session_get_virtual_host_index()`. It locks the session and rejects reads before successful handshake, for failed sessions, or for sessions not owned by a context set.
+- `c/net/ck_iocp_tls_transport.h/.c`: retained the legacy single-`ck_tls_server_t` API and added listener-aware registry-handle and transferred-lease initializers. The new path calls `ck_tls_session_init_for_listener()`; its session owner pin keeps the listener/vhost snapshot, callback arguments and all host contexts alive until SSL/BIO retirement. The caller must pass the listener index belonging to the AcceptEx dispatcher; the transport does not infer listener identity from the SOCKET.
+- `tests/net/ck_iocp_tls_transport_test.c`: the real shared-router Winsock/IOCP loopback now uses a three-host context set. It tests TLS 1.2 `localhost` SNI → index 1, TLS 1.3 absent SNI → default index 0 over IPv4 and IPv6, and TLS 1.3 `www.example.com` SNI → index 2. The client checks the actual presented leaf against each DNS/IP SAN. The test also proves context-set destroy returns busy while the transport session pin exists and succeeds after transport teardown.
+- Both build profiles link `ck_tls_context_set.c` and `ck_config.c` into the existing `iocp-tls-transport` executable. The executable count does not increase.
 
-## Research and documents
+## Research and contract decisions
 
-- Implemented RFC 6066 §3 SNI wire constraints and hostname representation. Ckarta explicitly rejects supplied unknown SNI with a fatal alert; only an absent extension selects the listener default.
-- Applied OpenSSL 4.1 selected SSL_CTX verification-parameter, callback, depth, options, trust-store and acceptable-CA-list behavior. The parser uses the existing ASCII DNS validator; it does not perform or fully validate IDNA/Punycode conversion.
-- Bounded reference review: NGINX 1.30.4's stream SNI selector explicitly transfers verify/callback/depth/options; Tomcat 11.0.25 lowercases SSL host names and separates endpoint bind/start/stop/destroy with bind cleanup. Evidence and source paths are recorded in `REFERENCE_SOURCES.md`.
-- Updated STARTUP_CONFIGURATION_RESEARCH.md, SECURITY_BASELINE.md, REFERENCE_SOURCES.md, BUILD_SYSTEM.md, WORK_STATE.md and WORK_LOG.md. DOCUMENT_MAP.md remains unchanged because canonical owners and task routing did not change.
+- Bounded source review is recorded in `REFERENCE_SOURCES.md`: pinned NGINX 1.30.4 request-line/HTTP processing and SNI selected-policy handling, pinned Tomcat 11.0.25 endpoint lifecycle and `Http11Processor.prepareRequest()`, RFC 9112 §§3.2–3.3, and relevant NGINX advisory/fix history. These references inform regression design; they do not establish that Ckarta shares an upstream vulnerability.
+- The authority contract remains RFC 9112 based: Host is required and validated for HTTP/1.1; absolute-form routing uses request-target authority and ignores Host for routing; CONNECT uses authority-form. Tomcat's separate request-target/Host comparison behavior is not treated as Ckarta's authority rule.
+- The registry lease pins the accepted connection, while the TLS context-set owner pin independently pins the multi-host context/configuration through session destruction. The selected index is connection-level TLS routing metadata, not an authenticated application identity.
+- No production `main()`, listener startup, HTTP authority comparison, request routing or stage-aware startup rollback was changed. Keep production listener admission blocked. Host/authority normalization and port semantics, request-lifetime pinning, process startup rollback, and host-bound session resumption remain pending.
 
 ## Verification
 
-- Exact-head source/test commit `69e51360405532a0f83b55a979caec81c830e7e3` passed workflow #1452 / ID 53128778803.
-- UCRT64/OpenJDK 21 job passed environment verification, Debug build/test, Release build, clean and post-job cleanup. Its log includes `CKARTA_TLS_SNI_SELECTION_POLICY_OK`, `CKARTA_TLS_ENGINE_TEST_OK`, `CKARTA_TLS_CONTEXT_SET_TEST_OK` and two `CKARTA_BUILD_OK` markers.
-- CLANG64 job passed environment/toolchain verification, ASan/UBSan and post-job cleanup. It executed 24 standalone native C tests plus one JNI integration executable (tests=25), including the new SNI test; its log includes `CKARTA_CLANG64_ASAN_UBSAN_OK`.
-- The checked-in manual `log/sanitizer.log` remains an older local CLANG64 run (23 native C plus one JNI executable), not evidence for this new slice. No local MSYS2 UCRT64/CLANG64 run, fuzz campaign, TSan, Servlet 6.1 TCK or benchmark is claimed.
+- Source/test commit: `ae6a80ad1fa89e97218781348049b1a93f71e891`.
+- Exact-head workflow run [53133981309](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53133981309) was pending when this report was written. UCRT64 Debug/Release/clean and CLANG64 ASan/UBSan must not be described as passed until the run reports success.
+- The manually checked-in `log/sanitizer.log` predates this slice and is not evidence for it. No local UCRT64/CLANG64 run, fuzz, TSan, Servlet 6.1 TCK or benchmark is claimed.
 
-## Remaining gates
+## Next gates
 
-1. Create TLS sessions for accepted listener connections and bind the selected TLS host identity to HTTP `effective_authority`/`authority_source` before request routing and Servlet security.
-2. Complete stage-aware production listener/process startup and reverse rollback; keep production listener admission blocked until the TLS-host/HTTP-authority binding is tested.
-3. Keep session resumption/tickets disabled until a host-bound resumed-session identity/policy is designed and tested.
-4. Complete OCSP/CRL refresh policy, certificate-to-principal mapping, key-file ACL/renewal, production HTTP dispatch, Servlet 6.1 TCK, fuzz/resource-exhaustion, Windows concurrency diagnostics, isolated-PATH/clean-machine deployment and reproducible UCRT64 benchmarks.
+1. Define and implement HTTP effective-authority-to-selected-TLS-host comparison, including authority-source-specific rules, DNS/IP normalization and port semantics, before HTTP dispatch or Servlet security. Keep the parser's borrowed authority span within its input lifetime.
+2. Integrate listeners, router, consumer, TLS transports and network shutdown under a process owner with explicit startup stages and reverse rollback. Production admission remains fail-closed until identity binding and rollback tests pass.
+3. Keep resumption/tickets disabled until selected-host identity and verification policy are bound to resumed sessions.
+4. Complete production request/Servlet identity and response dispatch, certificate-to-principal mapping, OCSP/CRL refresh and operational key policy; then complete fuzz/resource-exhaustion, Windows concurrency diagnostics, isolated-PATH/clean-machine deployment, Servlet 6.1 TCK and representative UCRT64 benchmarks.

@@ -236,6 +236,8 @@ compile_test http-request-body tests/http/ck_http_request_body_test.c \
 compile_test http-response tests/output/ck_http_response_test.c \
   c/output/ck_http_response.c
 compile_test tls-engine tests/tls/ck_tls_engine_test.c c/tls/ck_tls_engine.c
+compile_test tls-context-set tests/tls/ck_tls_context_set_test.c \
+  c/tls/ck_tls_context_set.c c/tls/ck_tls_engine.c c/config/ck_config.c
 
 run_test() {
   local name="$1"
@@ -268,8 +270,9 @@ run_test http-input
 run_test http-request-body
 run_test http-response
 run_test tls-engine
+run_test tls-context-set
 run_test jni-rejection-integration "$JAVA_TEST_DIR_WIN"
 
-printf 'CKARTA_CLANG64_ASAN_UBSAN_OK target=%s tests=24\n' "$CLANG_TARGET"
+printf 'CKARTA_CLANG64_ASAN_UBSAN_OK target=%s tests=25\n' "$CLANG_TARGET"
 printf '%s\n' \
-  'CKARTA_SANITIZER_SCOPE=23 instrumented standalone native C tests plus one instrumented native JNI integration executable using Windows JDK 21; Java bytecode and HotSpot/JVM, OpenSSL and Windows system DLLs are not instrumented; no product build or full Java unit suite; leak detection disabled; TSan not run'
+  'CKARTA_SANITIZER_SCOPE=24 instrumented standalone native C tests plus one instrumented native JNI integration executable using Windows JDK 21; Java bytecode and HotSpot/JVM, OpenSSL and Windows system DLLs are not instrumented; no product build or full Java unit suite; leak detection disabled; TSan not run'

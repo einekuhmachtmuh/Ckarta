@@ -18,7 +18,7 @@ Product target: Windows x64 / MSYS2 UCRT64 only. The live Git tree is authoritat
 - `jni/`: request descriptor, JNI ABI and JVM runtime.
 - `completion/`: bounded software-completion ring and its dedicated IOCP notification.
 - `net/`: standalone Winsock listener/connection owner, generation-protected registry, IOCP worker pool, AcceptEx dispatcher, downstream consumer, shared multi-listener router, HTTP ingress/egress adapters, per-connection TLS ingress adapter and retryable network-shutdown coordinator. These are not started by production `main()`.
-- `http/`: transport-independent HTTP/1.1 parser, chunked decoder, input and request-body FIFO.
+- `http/`: transport-independent HTTP/1.1 parser, chunked decoder, input and request-body FIFO, plus the standalone TLS-selected-host authority validator.
 - `output/`: transport-independent response transaction and header serialization.
 - `tls/`: OpenSSL bounded-BIO server-session engine. It owns no SOCKET; `main()` now prepares its SSL_CTX from the required config paths but does not start a production listener. Peer authentication and listener integration remain pending.
 

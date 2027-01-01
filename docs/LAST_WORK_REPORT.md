@@ -2,39 +2,36 @@
 
 ## Slice
 
-Connected the standalone IOCP TLS transport to listener-scoped multi-host TLS context sets. An accepted connection can create a TLS session pinned to its listener context set, and the selected virtual-host index is available only after a successful handshake. Production listener admission remains disabled.
+Added a standalone HTTP authority-to-TLS-selected-virtual-host validator and integrated it into the existing Winsock/IOCP/TLS loopback regression. The parser's authority source is checked against the successful TLS handshake's selected context-set host and listener. Production listener admission remains disabled, and production dispatch does not yet call the validator.
 
 ## Baseline and startup
 
-- Executed the applicable MANDATORY STARTUP sequence on `UCRT64-dev`: root rules, WORK_PROMPT, DOCUMENT_MAP, WORK_STATE, live branch/HEAD/tree/branches/open PRs/CI, task-routed canonical owners, sanitizer/compile logs, and relevant source/test/build/style/evidence rules.
-- Pre-change HEAD: `0107d5a598137d13106ee7d0bb89032b9f0ac8a4`; no open PRs. The recursive Git tree was available and not truncated.
-- Pre-change HEAD passed exact-head workflow #1454 / ID 53133201314; this is baseline evidence only.
-- GitHub connector access exposed committed repository files, not a local working tree. No local MSYS2 UCRT64/CLANG64 execution is claimed.
+- Executed the applicable MANDATORY STARTUP sequence on UCRT64-dev: root WORKING_RULES, WORK_PROMPT.txt, DOCUMENT_MAP.md, WORK_STATE.md, live branch/HEAD/tree/branches/open PRs/CI, task-routed canonical owners, compile/sanitizer logs, and relevant source/test/build/evidence/style rules.
+- Pre-change HEAD: 3d1bbfceefa1b88d0ce5450d8826eb805c34c191; recursive Git tree was complete; no open PRs. Pre-slice exact-head workflow #1466 / ID 53137778885 passed UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan. The source/test baseline was 619d316b48ac651277de5636ff505293fc7be76c / #1463.
+- GitHub connector access exposed committed repository files and Git operations, not a local working tree or MSYS2 installation. No local UCRT64/CLANG64 run is claimed.
 
 ## Source and test changes
 
-- `c/tls/ck_tls_engine.h/.c`: added `ck_tls_session_get_virtual_host_index()`. It locks the session and rejects reads before successful handshake, for failed sessions, or for sessions not owned by a context set.
-- `c/net/ck_iocp_tls_transport.h/.c`: retained the legacy single-`ck_tls_server_t` API and added listener-aware registry-handle and transferred-lease initializers. The new path calls `ck_tls_session_init_for_listener(context_set, listener_index, session)`; its session owner pin keeps the listener/vhost snapshot, callback arguments and all host contexts alive until SSL/BIO retirement. The caller must pass the listener index belonging to the AcceptEx dispatcher; the transport does not infer listener identity from the SOCKET.
-- `tests/net/ck_iocp_tls_transport_test.c`: the real shared-router Winsock/IOCP loopback uses a three-host context set. It tests TLS 1.2 `localhost` SNI → index 1, TLS 1.3 absent SNI → default index 0 over IPv4 and IPv6, and TLS 1.3 `www.example.com` SNI → index 2. It validates the presented DNS/IP SANs through the supported verification-parameter API using a temporary leaf-only store; this is not issuer-chain trust verification. It also proves context-set destroy returns busy while the transport session pin exists and succeeds after teardown.
-- UCRT64 and CLANG64 scripts link context-set/config sources into both `iocp-tls-transport` and `iocp-network-shutdown` targets because both compile the TLS transport source. The executable count does not increase.
+- Added c/http/ck_http_tls_authority.h/.c. The API verifies context-set ownership and successful handshake selection, reads ck_tls_session_get_virtual_host_index(), selects that host's listener and validates effective_authority synchronously. It does not retain any pointer into HTTP parser/input storage.
+- Origin-form and asterisk-form use Host; absolute-form uses request-target authority and requires https on this TLS path; CONNECT returns 501 because Ckarta has no tunnel/proxy implementation. DNS values use the existing ASCII A-label policy, lowercasing and decoding only percent-encoded unreserved bytes. IPv4/IPv6 literals are parsed with InetPtonA and compared as binary address values. An omitted/empty port normalizes to 443; explicit decimal ports are range-checked to 0–65535 and must equal the listener's configured port; port zero cannot match a configured listener.
+- Result mapping: malformed authority → 400; TLS scheme/selected-host/listener-port mismatch → 421; CONNECT/IPvFuture → 501; invalid session/context-set state → internal fail-closed; MATCH alone permits routing.
+- Extended tests/net/ck_iocp_tls_transport_test.c without adding an executable. The loopback parses and validates the actual decrypted HTTP request before its plaintext buffer expires, then checks origin-form and OPTIONS asterisk-form Host selection, absolute-form Host precedence, DNS case and percent normalization, IPv4/IPv6 equivalence, mismatched authority/port, omitted/empty/leading-zero/zero ports, out-of-range port, non-HTTPS absolute scheme, CONNECT, valid-but-unsupported IPvFuture and foreign context-set ownership.
+- Updated scripts/build.sh product/test source lists and scripts/build-clang64-sanitizers.sh test source list. Updated canonical owner/routing/state/build/reference/handoff documents in the same source/docs change.
 
 ## Research and contract decisions
 
-- Bounded source review is recorded in `REFERENCE_SOURCES.md`: pinned NGINX 1.30.4 request-line/HTTP processing and SNI selected-policy handling, pinned Tomcat 11.0.25 endpoint lifecycle and `Http11Processor.prepareRequest()`, RFC 9112 §§3.2–3.3, and relevant NGINX advisory/fix history. These references inform regression design; they do not establish that Ckarta shares an upstream vulnerability.
-- The authority contract remains RFC 9112 based: Host is required and validated for HTTP/1.1; absolute-form routing uses request-target authority and ignores Host for routing; CONNECT uses authority-form. Tomcat's separate request-target/Host comparison behavior is not treated as Ckarta's authority rule.
-- The registry lease pins the accepted connection, while the TLS context-set owner pin independently pins the multi-host context/configuration through session destruction. The selected index is connection-level TLS routing metadata, not an authenticated application identity.
-- No production `main()`, listener startup, HTTP authority comparison, request routing or stage-aware startup rollback was changed. Keep production listener admission blocked. Host/authority normalization and port semantics, request-lifetime pinning, process startup rollback, and host-bound session resumption remain pending.
+- Normative basis: RFC 9112 §§3.2.2–3.2.3, RFC 9110 §§4.2.3, 4.3.1 and 15.5.20, RFC 3986 §§2.3 and 6.2.2.2, and Microsoft's InetPton API documentation. URLs are recorded in docs/REFERENCE_SOURCES.md.
+- Pinned upstream review: NGINX 1.30.4 request-line parsing/SNI-to-HTTP virtual-server matching; Tomcat 11.0.25 request-line parsing and Http11Processor.prepareRequest(). Tomcat's absolute-form Host comparison was not copied because it does not match RFC 9112's origin-server authority selection rule.
+- The helper is compiled into product sources but is not called by main() or a production HTTP consumer. The loopback establishes component behavior only, not production host authorization or an authenticated application principal. The selected TLS host index remains routing metadata, not user identity.
 
 ## Verification
 
-- Source/test commit: `619d316b48ac651277de5636ff505293fc7be76c`.
-- Exact-head workflow [#1463 / 53135052567](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53135052567) passed both jobs. UCRT64/OpenJDK 21 passed Debug build/test, Release build and generated-build clean. CLANG64 ASan/UBSan passed all 25 existing native/JNI test executables. The loopback vhost-binding marker appeared in both jobs.
-- The initial failed attempts are documented in `WORK_LOG.md`; they exposed and led to corrections for call argument order, test link dependencies, shell continuation escaping and OpenSSL 4.1 API deprecation.
-- This is remote CI evidence only. No local UCRT64/CLANG64 execution, fuzz, TSan, Servlet 6.1 TCK or benchmark is claimed. The tracked `log/sanitizer.log` predates this slice and was not used to infer success.
+- The new source/test/docs tree has been submitted for exact-head UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan verification; workflow results were pending at report creation.
+- No local UCRT64/CLANG64 execution, fuzz campaign, TSan, Servlet 6.1 TCK or benchmark is claimed. The checked-in manual sanitizer log is not treated as evidence for this slice.
 
 ## Next gates
 
-1. Define and implement HTTP effective-authority-to-selected-TLS-host comparison, including authority-source-specific rules, DNS/IP normalization and port semantics, before HTTP dispatch or Servlet security. Keep the parser's borrowed authority span within its input lifetime.
-2. Integrate listeners, router, consumer, TLS transports and network shutdown under a process owner with explicit startup stages and reverse rollback. Production admission remains fail-closed until identity binding and rollback tests pass.
-3. Keep resumption/tickets disabled until selected-host identity and verification policy are bound to resumed sessions.
-4. Complete production request/Servlet identity and response dispatch, certificate-to-principal mapping, OCSP/CRL refresh and operational key policy; then complete fuzz/negative/resource-exhaustion testing, Windows concurrency diagnostics, isolated-PATH/clean-machine deployment, Servlet 6.1 TCK and representative UCRT64 benchmarks.
+1. Invoke ck_http_tls_authority_validate() from the per-connection request consumer before routing/Servlet dispatch; retain the TLS transport/session/context-set owner through the decision and map 400/421/501/internal-fail-closed outcomes in the real response owner.
+2. Assemble listener, router, consumer, TLS owners and network shutdown under one stage-aware process owner with reverse partial-startup rollback. Keep production listener admission blocked until the real request path and rollback have exact-head tests.
+3. Keep session resumption/tickets disabled until selected-host identity and verification policy are bound to resumed sessions.
+4. Complete production HTTP/Servlet request identity and response dispatch, certificate-to-principal mapping, OCSP/CRL refresh and operational key policy; then complete fuzz/negative/resource-exhaustion testing, Windows concurrency diagnostics, isolated-PATH/clean-machine deployment, Servlet 6.1 TCK and representative UCRT64 benchmarks.

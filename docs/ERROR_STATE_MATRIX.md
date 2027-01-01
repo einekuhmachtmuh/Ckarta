@@ -46,7 +46,8 @@
 | Category | Typical source | Client-visible by default | Typical status | Retry default |
 |---|---|---|---|---|
 | INPUT | malformed HTTP/config/request data | yes, sanitized | 400-class | no |
-| POLICY | access/routing/resource policy | yes, sanitized | 403/404/405/429/503 | no unless policy explicitly permits |
+| POLICY | access/routing/resource policy, including TLS authority mismatch | yes, sanitized | 403/404/405/421/429/503 | no unless policy explicitly permits |
+| UNSUPPORTED | syntactically valid but unimplemented protocol feature | yes, sanitized | 501 | no |
 | RESOURCE | bounded queue/buffer/thread/connection capacity | yes, sanitized | 429/503 | only when operation is safely replayable |
 | TIMEOUT | request/upstream/async deadline | yes, sanitized | 408/504 or close | only if semantics permit |
 | CANCELLATION | disconnect/shutdown/async cancellation | usually no response | none/close | no |
@@ -56,7 +57,7 @@
 | INTERNAL | violated invariant / unexpected implementation state | minimal generic failure | 500/close | no |
 | FATAL | process/JVM/native integrity failure | generic failure if possible | connection close / process shutdown | no |
 
-HTTP status must remain a protocol outcome, not the canonical failure identity. A single 503 may correspond to resource exhaustion, policy, maintenance or upstream strategy.
+HTTP status must remain a protocol outcome, not the canonical failure identity. A single 503 may correspond to resource exhaustion, policy, maintenance or upstream strategy. The pre-dispatch TLS authority gate has a narrow mapping (including CONNECT and syntactically valid but unsupported IPvFuture as UNSUPPORTED): CK_HTTP_TLS_AUTHORITY_BAD_REQUEST → INPUT/400, MISDIRECTED → POLICY/421, and NOT_IMPLEMENTED → UNSUPPORTED/501. INVALID_SESSION is INTERNAL and fails closed (normally by closing the connection); it is not a client authority mismatch. MATCH is not an error and is the only result that permits routing. This enum is a transient protocol-admission result, not a substitute for ck_error_t.
 
 ## 5. Exactly-once terminal outcome
 

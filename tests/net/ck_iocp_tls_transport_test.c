@@ -2,6 +2,7 @@
 #include "../../c/net/ck_iocp_completion_router.h"
 #include "../../c/net/ck_iocp_worker.h"
 #include "../../c/tls/ck_tls_context_set.h"
+#include "../../c/http/ck_http_tls_authority.h"
 
 #include <openssl/err.h>
 #include <openssl/ssl.h>
@@ -227,9 +228,130 @@ static void wait_for_operations(ck_net_runtime_t *runtime,
 	}
 }
 
+
+static ck_http_tls_authority_result_t validate_http_tls_authority_text(
+		const ck_tls_context_set_t *context_set,
+		ck_tls_session_t *session, const char *request_text)
+{
+	ck_http_parser_t parser;
+	ck_http_request_t request;
+	size_t consumed = 0;
+	ck_http_parse_result_t parse_result;
+	size_t length;
+
+	assert(request_text != NULL);
+	length = strlen(request_text);
+	ck_http_parser_init(&parser);
+	parse_result = ck_http_parser_feed(&parser, request_text, length,
+			&consumed, &request);
+	if (parse_result != CK_HTTP_PARSE_COMPLETE || consumed != length)
+	{
+		return CK_HTTP_TLS_AUTHORITY_BAD_REQUEST;
+	}
+	return ck_http_tls_authority_validate(context_set, session, &request);
+}
+
+static void assert_http_tls_authority(
+		const ck_tls_context_set_t *context_set,
+		ck_tls_session_t *session, const char *request_text,
+		ck_http_tls_authority_result_t expected)
+{
+	assert(validate_http_tls_authority_text(
+			context_set, session, request_text) == expected);
+}
+
+static void test_http_tls_authority_binding(
+		const ck_tls_context_set_t *context_set,
+		ck_tls_session_t *session, const char *origin_authority,
+		const char *origin_host, const char *absolute_target,
+		const char *mismatched_authority)
+{
+	char request[1024];
+	ck_tls_context_set_t wrong_set;
+
+	assert(origin_authority != NULL);
+	assert(origin_host != NULL);
+	assert(absolute_target != NULL);
+	assert(mismatched_authority != NULL);
+	(void)snprintf(request, sizeof(request),
+			"GET /path HTTP/1.1\r\nHost: %s\r\n\r\n",
+			origin_authority);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MATCH);
+	(void)snprintf(request, sizeof(request),
+			"OPTIONS * HTTP/1.1\r\nHost: %s\r\n\r\n",
+			origin_authority);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MATCH);
+
+	(void)snprintf(request, sizeof(request),
+			"GET %s HTTP/1.1\r\nHost: wrong.example:8443\r\n\r\n",
+			absolute_target);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MATCH);
+
+	(void)snprintf(request, sizeof(request),
+			"GET /path HTTP/1.1\r\nHost: %s\r\n\r\n",
+			mismatched_authority);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MISDIRECTED);
+	(void)snprintf(request, sizeof(request),
+			"GET /path HTTP/1.1\r\nHost: %s:9443\r\n\r\n",
+			origin_host);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MISDIRECTED);
+	(void)snprintf(request, sizeof(request),
+			"GET /path HTTP/1.1\r\nHost: %s\r\n\r\n",
+			origin_host);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MISDIRECTED);
+	(void)snprintf(request, sizeof(request),
+			"GET /path HTTP/1.1\r\nHost: %s:\r\n\r\n",
+			origin_host);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MISDIRECTED);
+	(void)snprintf(request, sizeof(request),
+			"GET /path HTTP/1.1\r\nHost: %s:99999\r\n\r\n",
+			origin_host);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_BAD_REQUEST);
+	(void)snprintf(request, sizeof(request),
+			"GET /path HTTP/1.1\r\nHost: %s:0\r\n\r\n",
+			origin_host);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MISDIRECTED);
+	(void)snprintf(request, sizeof(request),
+			"GET https://%s:8443/path HTTP/1.1\r\nHost: wrong.example:8443\r\n\r\n",
+			mismatched_authority);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MISDIRECTED);
+	(void)snprintf(request, sizeof(request),
+			"GET http://%s:8443/path HTTP/1.1\r\nHost: %s:8443\r\n\r\n",
+			origin_host, origin_host);
+	assert_http_tls_authority(context_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_MISDIRECTED);
+	assert_http_tls_authority(context_set, session,
+			"CONNECT localhost:8443 HTTP/1.1\r\nHost: ignored.example\r\n\r\n",
+			CK_HTTP_TLS_AUTHORITY_NOT_IMPLEMENTED);
+	assert_http_tls_authority(context_set, session,
+			"GET /path HTTP/1.1\r\nHost: [v1.foo]:8443\r\n\r\n",
+			CK_HTTP_TLS_AUTHORITY_NOT_IMPLEMENTED);
+	assert_http_tls_authority(context_set, session,
+			"GET /path HTTP/1.1\r\nHost: localhost%2F.example:8443\r\n\r\n",
+			CK_HTTP_TLS_AUTHORITY_BAD_REQUEST);
+	memset(&wrong_set, 0, sizeof(wrong_set));
+	(void)snprintf(request, sizeof(request),
+			"GET /path HTTP/1.1\r\nHost: %s\r\n\r\n",
+			origin_authority);
+	assert_http_tls_authority(&wrong_set, session, request,
+			CK_HTTP_TLS_AUTHORITY_INVALID_SESSION);
+}
+
 static void run_tls_transport_loopback(int protocol_version,
 		const char *server_name, const char *ip_address, int address_family,
-		size_t expected_host_index)
+		size_t expected_host_index, const char *origin_host,
+		const char *origin_authority, const char *absolute_target,
+		const char *mismatched_authority)
 {
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -251,8 +373,8 @@ static void run_tls_transport_loopback(int protocol_version,
 	SSL_CTX *client_context = NULL;
 	SSL *client_ssl = NULL;
 	DWORD timeout = 5000U;
-	static const char request[] =
-			"GET /tls-transport HTTP/1.1\r\nHost: localhost\r\n\r\n";
+	char request[512];
+	size_t request_length;
 	char plaintext[256];
 	char diagnostic[256];
 	size_t bytes_read = 0;
@@ -377,16 +499,27 @@ static void run_tls_transport_loopback(int protocol_version,
 	}
 	assert(result == 1);
 
-	assert(SSL_write(client_ssl, request, (int)(sizeof(request) - 1U))
-			== (int)(sizeof(request) - 1U));
+	request_length = (size_t)snprintf(request, sizeof(request),
+			"GET /tls-transport HTTP/1.1\r\nHost: %s\r\n\r\n",
+			origin_authority);
+	assert(request_length > 0U && request_length < sizeof(request));
+	assert(SSL_write(client_ssl, request, (int)request_length)
+			== (int)request_length);
 	assert(WaitForSingleObject(
 			ck_net_iocp_tls_transport_event(&transport), 5000)
 			== WAIT_OBJECT_0);
 	memset(plaintext, 0, sizeof(plaintext));
 	assert(ck_net_iocp_tls_transport_read_plaintext(&transport, plaintext,
 			sizeof(plaintext), &bytes_read) == 0);
-	assert(bytes_read == sizeof(request) - 1U);
+	assert(bytes_read == request_length);
 	assert(memcmp(plaintext, request, bytes_read) == 0);
+	{
+		assert_http_tls_authority(&context_set, &transport.session,
+				plaintext, CK_HTTP_TLS_AUTHORITY_MATCH);
+		test_http_tls_authority_binding(&context_set, &transport.session,
+				origin_authority, origin_host, absolute_target,
+				mismatched_authority);
+	}
 	{
 		ck_tls_session_info_t session_info;
 
@@ -486,13 +619,19 @@ static void run_tls_transport_loopback(int protocol_version,
 
 int main(void)
 {
-	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL, AF_INET,
-			1U);
-	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "127.0.0.1", AF_INET,
-			0U);
-	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "::1", AF_INET6, 0U);
+	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL,
+			AF_INET, 1U, "LOCALHOST", "LOCALHOST:00008443",
+			"https://LOCALHOST:08443/path", "www.example.com");
+	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "127.0.0.1",
+			AF_INET, 0U, "127.0.0.1", "127.0.0.1:8443",
+			"https://127.0.0.1:08443/path", "localhost");
+	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "::1", AF_INET6, 0U,
+			"[::1]", "[::1]:8443",
+			"https://[0:0:0:0:0:0:0:1]:08443/path", "localhost");
 	run_tls_transport_loopback(TLS1_3_VERSION, "www.example.com", NULL,
-			AF_INET, 2U);
+			AF_INET, 2U, "www.example.com", "www.example.com:8443",
+			"https://www.%65xample.com:08443/path", "localhost");
+	printf("CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");
 	return 0;

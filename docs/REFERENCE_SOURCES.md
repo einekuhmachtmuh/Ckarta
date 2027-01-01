@@ -709,6 +709,13 @@ These sources define or illustrate allocator API contracts and ownership strateg
 
 - JNI entry and HotSpot NewDirectByteBuffer path: https://github.com/openjdk/jdk21u/blob/jdk-21.0.8-ga/src/hotspot/share/prims/jni.cpp
 - JNI-created direct-buffer constructor and Cleaner/attachment fields: https://github.com/openjdk/jdk21u/blob/jdk-21.0.8-ga/src/java.base/share/classes/java/nio/Direct-X-Buffer.java.template
+
+**OpenJDK 21.0.11 GA** (jdk-21.0.11-ga, commit d8615be992082324aaeb01bd6db275e30485aeea):
+
+- JNI entry and NewDirectByteBuffer path: https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/hotspot/share/prims/jni.cpp
+- JNI-created direct-buffer constructor: https://github.com/openjdk/jdk21u/blob/jdk-21.0.11-ga/src/java.base/share/classes/java/nio/Direct-X-Buffer.java.template
+
+The inspected Direct-X-Buffer template is identical in the 21.0.8 and 21.0.11 tags; the relevant jni_NewDirectByteBuffer() → env->NewObject() path and NewObjectV/A object-allocation/local-handle/constructor path were inspected in both tags. This does not establish byte-for-byte identity with a separately supplied vendor JDK binary.
 - Java SE 21 JNI contract: https://docs.oracle.com/en/java/javase/21/docs/specs/jni/functions.html
 - Java SE 21 direct-buffer allocation and memory-footprint guidance: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/ByteBuffer.html
 - HotSpot Native Memory Tracking scope: https://docs.oracle.com/en/java/javase/21/vm/native-memory-tracking.html

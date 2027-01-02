@@ -1,10 +1,11 @@
-mingw-w64-clang-x86_64-clang 23.1.8-2
-javac 21.0.13.1
-CKARTA_SANITIZER_TOOLCHAIN=clang version 23.1.8 (https://github.com/msys2/MINGW-packages 213a3972503cec3713ec5dc7fa4d8cf8e5c06f8b)
+CKARTA_SANITIZER_TOOLCHAIN=clang version 23.1.7 (https://github.com/msys2/MINGW-packages 253c93ee2d549c2a3d50317fad8abb09541a8985)
 CKARTA_SANITIZER_TARGET=x86_64-w64-windows-gnu
-CKARTA_SANITIZER_RESOURCE_DIR=D:/a/_temp/msys64/clang64/lib/clang/23
-CKARTA_SANITIZER_JDK=javac 21.0.13.1
-mingw-w64-clang-x86_64-clang 23.1.8-2
+CKARTA_SANITIZER_RESOURCE_DIR=D:/msys64/clang64/lib/clang/23
+CKARTA_SANITIZER_JDK=javac 21.0.8
+mingw-w64-clang-x86_64-clang 23.1.7-1
+mingw-w64-clang-x86_64-compiler-rt 23.1.7-1
+mingw-w64-clang-x86_64-lld 23.1.7-1
+mingw-w64-clang-x86_64-openssl 4.1.1-2
 CKARTA_SANITIZER_RUNTIME_PROBE_OK sanitizer=address exit=1
 CKARTA_SANITIZER_RUNTIME_PROBE_OK sanitizer=undefined exit=1
 CKARTA_SANITIZER_JAVA_BRIDGE_CLASSES_OK release=21 classes=3
@@ -109,6 +110,7 @@ CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK
 CKARTA_SANITIZER_TEST_OK test=iocp-network-shutdown
 CKARTA_SANITIZER_TEST_START test=iocp-tls-transport
 CKARTA_IOCP_TLS_HTTP_CHUNK_CRLF_SPLIT_OK
+CKARTA_IOCP_TLS_TRANSPORT_WRITE_FENCE_OK
 CKARTA_IOCP_TLS_HTTP_AUTHORITY_REJECT_BEFORE_EXPOSURE_OK
 CKARTA_IOCP_TLS_HTTP_CHUNK_CRLF_SPLIT_OK
 CKARTA_IOCP_TLS_HTTP_BORROWED_SHUTDOWN_OK
@@ -180,10 +182,17 @@ CKARTA_SANITIZER_TEST_OK test=tls-context-set
 CKARTA_SANITIZER_TEST_START test=jni-rejection-integration
 CKARTA_JAVA_READY
 CKARTA_JAVA_EXECUTOR_SATURATED
-CKARTA_JAVA_TASK_REJECTED request=805500 type=java.util.concurrent.RejectedExecutionException message=Task org.ckarta.bootstrap.CkartaRuntime$$Lambda/0x000011df15002a20@3d86c0b9 rejected from java.util.concurrent.ThreadPoolExecutor@2ff4acd0[Running, pool size = 1, active threads = 1, queued tasks = 16, completed tasks = 0]
+CKARTA_JAVA_TASK_REJECTED request=805500 type=java.util.concurrent.RejectedExecutionException message=Task org.ckarta.bootstrap.CkartaRuntime$$Lambda/0x0000000022002a10@e2e606b rejected from java.util.concurrent.ThreadPoolExecutor@30f39991[Running, pool size = 1, active threads = 1, queued tasks = 16, completed tasks = 0]
 CKARTA_JAVA_EXECUTOR_RELEASED
 CKARTA_FATAL_JAVA_TASK_ERROR request=805504
+Exception in thread "pool-1-thread-1" java.lang.AssertionError: injected end-to-end task Error
 CKARTA_JAVA_STOP
+	at org.ckarta.bootstrap.CkartaRuntimeTestSupport.lambda$submitFatalErrorTask$2(CkartaRuntimeTestSupport.java:160)
+	at org.ckarta.bootstrap.CkartaRuntime.executeTask(CkartaRuntime.java:163)
+	at org.ckarta.bootstrap.CkartaRuntimeTestSupport.lambda$submitFatalErrorTask$3(CkartaRuntimeTestSupport.java:156)
+	at java.base/java.util.concurrent.ThreadPoolExecutor.runWorker(ThreadPoolExecutor.java:1144)
+	at java.base/java.util.concurrent.ThreadPoolExecutor$Worker.run(ThreadPoolExecutor.java:642)
+	at java.base/java.lang.Thread.run(Thread.java:1583)
 CKARTA_JNI_NATIVE_REJECTION_FAILED_RESOURCE_503_OK
 CKARTA_DISPATCH handle=805504 owner=805505 lifetime=805506 result=0 status=-2147483648
 CKARTA_JNI_NATIVE_TASK_ERROR_FATAL_OK

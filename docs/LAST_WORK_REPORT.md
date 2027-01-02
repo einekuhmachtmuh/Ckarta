@@ -7,7 +7,8 @@ Refreshed the live UCRT64-dev baseline, verified exact-head Windows CI, and reso
 ## Baseline and mandatory startup
 
 - Branch: `UCRT64-dev`.
-- Exact live HEAD: `697c704278080272869397e6ef9c89fdcfc068fe`.
+- Task-start branch HEAD / latest verified source-test baseline: `697c704278080272869397e6ef9c89fdcfc068fe`.
+- Documentation-only handoff commit: `4dfccdc0919ce9da2ff7fd58a3ee0b9ac37e91e2` (five existing documents; no source/test changes).
 - Recursive Git tree: 292 entries, not truncated.
 - Compared with prior recorded HEAD `8be0006fbf6caaa6f12419369778c1bbc01f481e`: 13 commits ahead, 0 behind; intervening changes are documentation-only.
 - Branch search included `UCRT64-dev`, `main`, and historical Codex branches. No open PRs were returned.
@@ -17,7 +18,8 @@ Refreshed the live UCRT64-dev baseline, verified exact-head Windows CI, and reso
 
 ## Verification
 
-- Exact-head workflow #1505 / ID 53221646264 passed on HEAD `697c704278080272869397e6ef9c89fdcfc068fe`.
+- Exact-head workflow #1505 / ID 53221646264 passed on the task-start source-test baseline `697c704278080272869397e6ef9c89fdcfc068fe`.
+- Documentation handoff commit `4dfccdc0919ce9da2ff7fd58a3ee0b9ac37e91e2` triggered workflow #1506 / ID 53227389235; both Windows jobs were still running at readback. No result is claimed for #1506.
 - UCRT64/OpenJDK 21: environment verification, Debug build/test, Release build, clean and post-job cleanup passed. The job log contains the protocol-owner and TLS/HTTP ingress markers plus Debug/Release `CKARTA_BUILD_OK`.
 - CLANG64 ASan/UBSan passed with `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
 - This is hosted Windows CI, not a local MSYS2 UCRT64/CLANG64 execution.

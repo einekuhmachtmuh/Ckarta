@@ -1212,14 +1212,6 @@ ck_tls_result_t ck_tls_session_shutdown_local(ck_tls_session_t *session)
 	}
 
 	mapped = ck_tls_map_ssl_failure(session, result, "SSL_shutdown(local)");
-	if (mapped == CK_TLS_WANT_READ
-			&& (SSL_get_shutdown(ssl) & SSL_SENT_SHUTDOWN) != 0)
-	{
-		/* The local alert is already in the output BIO; only peer input is
-		 * missing, which is irrelevant when the connection will not be reused. */
-		session->local_shutdown_complete = 1;
-		mapped = CK_TLS_OK;
-	}
 	LeaveCriticalSection(&session->lock);
 	return mapped;
 }

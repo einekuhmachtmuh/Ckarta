@@ -187,10 +187,11 @@ int ck_net_iocp_tls_transport_get_error(
 
 /*
  * Initiate server-side close_notify after all application writes and outbound
- * fences have drained. The transport sends the alert through its existing
- * serialized SEND owner, closes the SOCKET after local SEND completion, and
- * retires any cancelled RECEIVE completion before destroy. This does not wait
- * for a peer close_notify and the connection cannot be reused.
+ * fences have drained and the caller has established that no more peer
+ * application data is expected. The transport sends the alert through its
+ * existing serialized SEND owner, closes the SOCKET after local SEND
+ * completion, and retires any cancelled RECEIVE completion before destroy.
+ * This does not wait for a peer close_notify and the connection cannot be reused.
  */
 int ck_net_iocp_tls_transport_graceful_close(
 		ck_net_iocp_tls_transport_t *transport);

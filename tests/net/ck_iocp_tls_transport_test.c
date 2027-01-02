@@ -569,6 +569,8 @@ static uint64_t test_tls_transport_write_fence(
 	}
 	assert(tls_result == CK_TLS_OK);
 	assert(fence != 0U);
+	assert(ck_net_iocp_tls_transport_graceful_close(transport)
+			== -ERROR_BUSY);
 	assert(retry_count >= minimum_retry_count);
 	assert(ck_net_iocp_tls_transport_write_plaintext(transport,
 			expected, expected_size, &rejected_fence) == CK_TLS_BUSY);
@@ -1056,6 +1058,11 @@ static void run_tls_transport_loopback(int protocol_version,
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
 	wait_for_operations(&runtime, connection, &ingress.transport);
+	if (test_local_graceful_close)
+	{
+		assert(ingress.transport.socket_close_started);
+		assert(!ingress.transport.receive_pending);
+	}
 	assert(ck_net_iocp_tls_http_ingress_shutdown(&ingress) == 0);
 	SSL_free(client_ssl);
 	client_ssl = NULL;

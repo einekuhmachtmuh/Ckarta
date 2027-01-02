@@ -1732,3 +1732,12 @@ Limits retained:
 - Root cause: the first implementation made HANDSHAKING-to-OPEN signal the shared TLS transport event for every consumer. A legacy test waits for that event after sending TLS application data; the handshake event could win the wait before the request bytes became plaintext, so its immediate read returned zero. This changed the established plaintext/terminal-only event timing.
 - Corrected the design to make handshake notification explicit opt-in. Added `handshake_event_enabled` transport state and `ck_net_iocp_tls_transport_enable_handshake_event()`, which is valid only before start. Managed ingress calls it before starting TLS; legacy transports keep the original signal predicate. The managed header-timeout loopback remains the regression for handshake success with no immediate application bytes.
 - Updated CONNECTION_OWNERSHIP, THREAD_MODEL, EVENT_BACKEND and WORK_STATE to document the opt-in compatibility boundary. Exact-head CI for this follow-up is pending.
+
+## 2027-01-02 — Exact-head Windows acceptance for managed TLS/HTTP event owner
+
+- Corrective source commit: `6e7f49aea1963c818e550bfd593a62bf136ecbc2`; exact branch HEAD read back at verification.
+- Workflow #1511 / ID 53234232468 completed with overall conclusion `success`.
+- UCRT64/OpenJDK 21 job completed successfully: environment verification, debug `Build and test`, release build, PE mitigation/import-closure audit and cleanup. Its log contains all nine managed TLS/HTTP loopback markers `CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_1_OK` through `_9_OK`, plus the pre-existing network-shutdown test markers.
+- CLANG64 ASan/UBSan job completed successfully with `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`; all nine managed loopbacks and `iocp-network-shutdown` passed.
+- The earlier #1510 UCRT failure was traced to the handshake event being enabled for legacy consumers. #1511 verifies the pre-start opt-in correction and preserves the original default event behavior.
+- No local MSYS2 checkout/build was available through the GitHub connection; all acceptance claims above are from hosted exact-head Windows CI. No fuzz, TSan, Servlet 6.1 TCK, clean-machine deployment or benchmark is claimed.

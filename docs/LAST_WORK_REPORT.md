@@ -30,10 +30,12 @@ Updated CONNECTION_OWNERSHIP, THREAD_MODEL, EVENT_BACKEND, HTTP_FRAMING_POLICY, 
 
 ## Verification
 
-- Initial exact-head workflow #1510: CLANG64 ASan/UBSan passed all 25 tests, including nine managed loopbacks. UCRT64 exposed a legacy event-timing regression in `iocp-network-shutdown` at line 342. The fix scopes handshake-complete notification to managed ingress via explicit pre-start opt-in; follow-up exact-head CI is pending.
-- No local MSYS2 build/test was possible through the available GitHub integration. Hosted CI is the acceptance path.
+- Exact-head workflow #1510 initially passed CLANG64 ASan/UBSan (25 tests) but exposed a legacy TLS event-timing regression in UCRT64 `iocp-network-shutdown`. The handshake-complete notification was therefore scoped to managed ingress via explicit pre-start opt-in.
+- Corrective commit: `6e7f49aea1963c818e550bfd593a62bf136ecbc2`.
+- Exact-head workflow #1511 / ID 53234232468 completed with overall `success`. UCRT64/OpenJDK 21: environment verification, debug build/test, release build, PE mitigation/import audit and cleanup passed. All nine `CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_1..9_OK` markers were present, as were the existing network-shutdown compatibility markers.
+- CLANG64 ASan/UBSan completed successfully: `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. All nine managed loopbacks and the network-shutdown suite passed.
+- Branch HEAD was read back as `6e7f49aea1963c818e550bfd593a62bf136ecbc2`. These are hosted Windows CI results; no local MSYS2 build/test is claimed.
 - No fuzz campaign, TSan, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.
-
 ## Remaining work
 
 Production `main()` still does not assemble/start listeners. Response/status serialization (the current 408/413 values are event/status outcomes, not wire responses), request identity/Servlet dispatch, principal mapping, startup rollback, and full process-memory accounting remain open. Timeout durations, body ceiling, BODY_TOTAL/backpressure choice as product configuration and public defaults remain caller-supplied/unapproved. Production listener admission stays blocked; session resumption/tickets remain disabled pending host-bound session identity.

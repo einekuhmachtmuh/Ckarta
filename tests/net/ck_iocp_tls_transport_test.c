@@ -945,7 +945,9 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		MANAGED_KEEPALIVE_TIMEOUT = 7,
 		MANAGED_BACKPRESSURE_PAUSE = 8,
 		MANAGED_CONNECTION_CLOSE = 9,
-		MANAGED_CHUNKED_EXACT_LIMIT = 10
+		MANAGED_CHUNKED_EXACT_LIMIT = 10,
+		MANAGED_CONTENT_LENGTH_UINT64_MAX = 11,
+		MANAGED_CONTENT_LENGTH_UINT64_OVERFLOW = 12
 	};
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -976,7 +978,7 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	int result;
 
 	assert(scenario >= MANAGED_HANDSHAKE_TIMEOUT
-			&& scenario <= MANAGED_CHUNKED_EXACT_LIMIT);
+			&& scenario <= MANAGED_CONTENT_LENGTH_UINT64_OVERFLOW);
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
 	memset(&registry, 0, sizeof(registry));
@@ -1141,6 +1143,32 @@ static void run_managed_tls_http_owner(unsigned scenario)
 				(int)strlen(request_text)) == (int)strlen(request_text));
 		expect_managed_tls_http_event(&ingress,
 				CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR, 413U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request == NULL && body_data == NULL && body_length == 0U);
+		break;
+
+	case MANAGED_CONTENT_LENGTH_UINT64_MAX:
+		(void)snprintf(request_text, sizeof(request_text),
+				"POST /max-length HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Content-Length: 18446744073709551615\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR, 413U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request == NULL && body_data == NULL && body_length == 0U);
+		break;
+
+	case MANAGED_CONTENT_LENGTH_UINT64_OVERFLOW:
+		(void)snprintf(request_text, sizeof(request_text),
+				"POST /overflow-length HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Content-Length: 18446744073709551616\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR, 400U,
 				CK_NET_TLS_HTTP_DEADLINE_NONE,
 				&request, &body_data, &body_length);
 		assert(request == NULL && body_data == NULL && body_length == 0U);
@@ -1360,6 +1388,8 @@ int main(void)
 	run_managed_tls_http_owner(8U);
 	run_managed_tls_http_owner(9U);
 	run_managed_tls_http_owner(10U);
+	run_managed_tls_http_owner(11U);
+	run_managed_tls_http_owner(12U);
 	printf("CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");

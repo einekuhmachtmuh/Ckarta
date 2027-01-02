@@ -7,8 +7,8 @@ Investigated the response-owner exact-head CI failures on `UCRT64-dev`, starting
 ## CI failure diagnosis and corrections
 
 - #1578 / ID 53293609672 compiled both Windows profiles and failed scenario 20 at line 2140: terminal ingress `response_drained()` cleared `request_exposed` but left the one-current-request `request_bound` gate set. Commit `ac2cdb9c85e92c177b88abfa1e7fe8dfa5bb5b92` clears both flags in the terminal branch.
-- #1579 / ID 53294316132 tested that fix. UCRT64 passed toolchain setup and compilation, then reached scenario 20 and failed at line 2144. The test expected the ingress-only memory reservation while the response owner remained initialized. The owner contract keeps its fixed-buffer reservation until successful owner destroy. The test now checks ingress + response-owner reservation before destroy and ingress-only reservation after destroy. No production memory lifetime was shortened.
-- #1579 CLANG64 status at this handoff: PENDING; its native test step was still running when the UCRT64 failure was retrieved. Corrected exact-head CI remains PENDING.
+- #1579 / ID 53294316132 tested that fix. Both Windows profiles compiled; UCRT64 reached scenario 20 and failed at line 2144. The test expected the ingress-only memory reservation while the response owner remained initialized. The owner contract keeps its fixed-buffer reservation until successful owner destroy. The test now checks ingress + response-owner reservation before destroy and ingress-only reservation after destroy. No production memory lifetime was shortened.
+- Exact CLANG64 first failing assertion and both job logs must be checked before the next handoff. Corrected exact-head CI remains PENDING.
 
 ## Current component boundary
 
@@ -21,6 +21,6 @@ The staged close design must use one existing transport/IOCP owner, preserve the
 ## Verification limits
 
 - Exact-head #1578 failed only after both profiles compiled; see scenario 20 assertion above.
-- Exact-head #1579 UCRT64 failed at the response-owner reservation-lifetime assertion; CLANG64 remained PENDING at diagnosis.
+- Exact-head #1579 failed in both UCRT64 and CLANG64; the CLANG64 log still needs its first failing assertion identified.
 - Local MSYS2/UCRT64 build/test: NOT RUN. The GitHub integration cannot inspect or execute the user's local checkout.
 - `log/compile.log` and `log/sanitizer.log` were read. They contain older hosted output and were not changed or represented as evidence for the latest HEAD.

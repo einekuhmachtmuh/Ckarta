@@ -960,3 +960,37 @@ RFC 9112 describes the risk that fully closing TCP while unread inbound data rem
 - Adopted: Ckarta's managed ingress owner assigns a monotonically increasing C-only sequence and constructs a fresh caller-owned `ck_request_t` from its current authority-validated parser object. The sequence is paired with immutable connection generation and the existing application identity tuple; parser pointers are not retained.
 - Rejected: copying Tomcat's Java object-pool/type boundaries, its request-ID generator or NGINX's event/pool abstractions. Ckarta keeps its caller-serialized Win32/IOCP owner, existing parser slot and JNI descriptor v2; the sequence does not cross the JNI/Java wire boundary.
 - This is an implementation-reference comparison, not normative HTTP/Servlet evidence. No Java, JNI method, JVM or Servlet semantic behavior changed in this slice, so no OpenJDK/HotSpot execution-path change was required. The native API adds no Win32/Winsock call; existing RFC 9112 close semantics and TLS/IOCP ownership rules remain unchanged.
+
+
+### Staged HTTP/TLS/TCP close and acknowledgement evidence (2027-01-02)
+
+Normative protocol sources:
+
+- IETF RFC 9112, R. Fielding, M. Nottingham and J. Reschke, **HTTP/1.1**, June 2022, §§9.6 and 9.8: https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6 ; https://www.rfc-editor.org/rfc/rfc9112.html#section-9.8
+- IETF RFC 8446, E. Rescorla, **The Transport Layer Security (TLS) Protocol Version 1.3**, August 2018, §6.1: https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
+
+Microsoft Winsock platform sources:
+
+- Microsoft Learn, **shutdown function (winsock.h)**: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-shutdown . `SD_SEND` disables subsequent sends and TCP sends FIN after all data is sent and acknowledged; `SD_RECEIVE` can cause reset when queued or subsequently arriving data cannot be delivered; `shutdown` does not free socket resources.
+- Microsoft Learn, **SIO_TCP_INFO Control Code**: https://learn.microsoft.com/en-us/windows/win32/winsock/sio-tcp-info . The control code retrieves per-socket TCP statistics; version 0 uses `TCP_INFO_v0`.
+- Microsoft Learn, **TCP_INFO_v0 structure (mstcpip.h)**: https://learn.microsoft.com/en-us/windows/win32/api/mstcpip/ns-mstcpip-tcp_info_v0 . `BytesInFlight` is the current number of sent bytes not yet acknowledged. Documented minimum support is Windows 10 version 1703 / Windows Server 2016.
+- Microsoft Learn, **closesocket function (winsock.h)**: https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-closesocket . Closing cancels pending overlapped I/O; operation storage must remain alive until completion. Nonzero linger timeout on a nonblocking socket can return WSAEWOULDBLOCK and is not a substitute for an IOCP-owned close state.
+
+Pinned NGINX 1.30.4, commit `017cf98dcce217946572a896f0992370475e189f`:
+
+- `src/http/ngx_http_request.c`, `ngx_http_set_lingering_close()`: starts the absolute lingering deadline, asks TLS to generate its shutdown alert, installs the read handler, then invokes write-side shutdown. `ngx_http_lingering_close_handler()` reads/discards into a fixed stack buffer, closes on EOF/error, and re-arms a bounded per-read timer while checking the total deadline.
+- `src/event/ngx_event_openssl.c`, `ngx_ssl_shutdown()`: TLS shutdown can require asynchronous progress before the HTTP lingering-read state is installed.
+- Fixed sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c#L3641-L3768 ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/event/ngx_event_openssl.c#L3635-L3745
+
+Pinned Apache Tomcat 11.0.25, commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`:
+
+- `Http11Processor.endRequest()` disables request-body swallowing when an error already requires connection close, specifically to avoid holding a worker while a rejected large upload continues. Otherwise it invokes `Http11InputBuffer.endRequest()`.
+- `Http11InputBuffer.endRequest()` delegates to the active input filter. `IdentityInputFilter.end()` and `ChunkedInputFilter.end()` enforce the configured `maxSwallowSize`; this is a bounded request-body policy, not a TCP half-close/ACK implementation.
+- `AbstractHttp11Protocol.maxSwallowSize` defaults to 2 MiB in this pinned version. Ckarta must not copy that default as a TCP drain limit.
+- Fixed sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java#L1202-L1230 ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11InputBuffer.java#L622-L632 ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/filters/IdentityInputFilter.java#L148-L176 ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/filters/ChunkedInputFilter.java#L191-L208 ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/AbstractHttp11Protocol.java#L653-L674
+
+Security-advisory source:
+
+- NGINX, **nginx security advisories** (dynamic index; accessed 2027-01-02): https://nginx.org/en/security_advisories.html . The 2026 advisories include a request-body-discard use-after-free (CVE-2026-137663) and a TLS 1.3 request-body read-loop issue (CVE-2026-118899). These are not evidence of Ckarta exposure or code equivalence. They motivate Ckarta-specific lifetime tests for discard buffers/connection owners and bounded progress tests for every receive/drain loop.
+
+Applicability and limits: RFCs are normative; Microsoft Learn documents the Windows API contract; NGINX/Tomcat are pinned implementation comparisons only. NGINX's lingering defaults and Tomcat's 2 MiB swallow default are not Ckarta policy. The candidate `TCP_INFO_v0.BytesInFlight == 0` ACK signal, Windows minimum-version baseline, toolchain header availability and unconfirmed-close fallback remain to be verified before implementation.

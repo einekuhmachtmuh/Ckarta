@@ -1966,3 +1966,18 @@ Limits retained:
 - The assertion expected only the ingress reservation while the response owner was still initialized in `CLOSE_REQUIRED`. The response-owner contract reserves its fixed inline serialization buffer for the full owner lifetime; response completion clears the serialized length but does not release the reservation. `ck_net_iocp_tls_http_response_owner_destroy()` is the release boundary.
 - Corrected the regression to expect ingress + response-owner reservations before destroy and the ingress-only reservation after successful destroy. No production allocation/release behavior changed.
 - Workflow #1579 failed in both UCRT64 and CLANG64; UCRT64 reached the assertion above. The exact CLANG64 first failing assertion is recorded from its job log before finalization. Corrected exact-head CI is pending. No local MSYS2/UCRT64 test is claimed.
+
+
+## 2027-01-02 — Scenario 20 memory reservation lifetime and exact-head verification
+
+- #1579 / ID `53294316132` tested terminal request-binding retirement and exposed a second assertion at line 2144. The response-owner reservation belongs to the owner lifetime, not serialized payload length; it is released only by successful destroy.
+- Corrected scenario 20 to expect ingress + response-owner reservation before destroy and ingress-only after destroy. No production memory-release behavior was changed.
+- Exact source/test HEAD `f03a5a0c0d818f1f4c7f6dba518c96cacdb613c5` passed workflow #1581 / ID `53294718029`: UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan. Both logs contain scenario 19 and 20 success markers; UCRT64 Debug/Release builds passed.
+- Git-tree recovery note: an intermediate tree assembly commit `e6061d03345ac88ccf5eba2f213fce376d211692` used a stale base tree and temporarily omitted files from the task-start HEAD. It was detected before treating its CI as evidence. Commit `f03a5a0c0d818f1f4c7f6dba518c96cacdb613c5` restores the complete `ac2cdb9` tree; comparison against that baseline shows only the intended test and document changes. Workflow #1580 on the intermediate commit is not evidence for the restored tree.
+
+## 2027-01-02 — RFC 9112 staged TCP close research
+
+- Read RFC 9112 §§9.6 and 9.8, RFC 8446 §6.1, Microsoft Winsock `shutdown`, `SIO_TCP_INFO`, `TCP_INFO_v0` and `closesocket` documentation, and pinned NGINX 1.30.4/Tomcat 11.0.25 source paths.
+- Identified `TCP_INFO_v0.BytesInFlight` as a candidate ACK-evidence path after `shutdown(SD_SEND)`; documented the Windows 10 1703 / Server 2016 minimum support and the unresolved repository OS baseline. A peer EOF alone is insufficient because a client may half-close before it has received the response.
+- Documented the required connection-layer send-shutdown gate, no-`SD_RECEIVE` rule, receive-side discard, ACK polling, IOCP retirement, test matrix, and unresolved drain resource policy in `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `REFERENCE_SOURCES.md` and `WORK_STATE.md`.
+- No staged-close code was written because minimum Windows support/fallback and the total/idle deadlines, byte cap, concurrent-drain budget and unconfirmed-ACK fallback remain product decisions. NGINX/Tomcat defaults were not copied. Production listener admission remains disabled.

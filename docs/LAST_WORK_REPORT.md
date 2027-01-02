@@ -1,26 +1,30 @@
 # Latest Work Report — 2027-01-02
 
-## Scope and baseline
+## CI failure investigation and repair
 
-Investigated the response-owner exact-head CI failures on `UCRT64-dev`, starting from branch HEAD `ac2cdb9c85e92c177b88abfa1e7fe8dfa5bb5b92`. The Scenario 19 correction at `c34fdd5ac53af4af7ba6967b1b4d21cd04bc2d20` remains verified by workflow #1570 / ID 53289884437 in UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan.
+Task-start branch HEAD: `ac2cdb9c85e92c177b88abfa1e7fe8dfa5bb5b92`.
 
-## CI failure diagnosis and corrections
+1. Workflow #1578 / ID `53293609672` compiled both Windows profiles and failed scenario 20 because terminal ingress `response_drained()` cleared `request_exposed` but left `request_bound` set. The terminal branch now retires both flags. This is a production state-machine correction.
+2. Workflow #1579 / ID `53294316132` tested that correction and exposed the next test assertion at line 2144. The response-owner reservation correctly remains held while the owner is initialized in `CLOSE_REQUIRED`; the test incorrectly expected the ingress-only baseline before owner destroy. Corrected the assertion to expect ingress + response-owner reservation before destroy and ingress-only after successful destroy. Production memory lifetime was not shortened.
+3. Exact source/test HEAD `f03a5a0c0d818f1f4c7f6dba518c96cacdb613c5` passed workflow #1581 / ID `53294718029`:
+   - UCRT64 / OpenJDK 21: success, including Debug and Release build markers.
+   - CLANG64 / ASan + UBSan: success.
+   - Both logs contain `CKARTA_IOCP_TLS_HTTP_REQUEST_SEQUENCE_EXHAUSTION_OK` and `CKARTA_IOCP_TLS_HTTP_RESPONSE_OWNER_PIPELINE_OK`.
 
-- #1578 / ID 53293609672 compiled both Windows profiles and failed scenario 20 at line 2140: terminal ingress `response_drained()` cleared `request_exposed` but left the one-current-request `request_bound` gate set. Commit `ac2cdb9c85e92c177b88abfa1e7fe8dfa5bb5b92` clears both flags in the terminal branch.
-- #1579 / ID 53294316132 tested that fix. Both Windows profiles compiled; UCRT64 reached scenario 20 and failed at line 2144. The test expected the ingress-only memory reservation while the response owner remained initialized. The owner contract keeps its fixed-buffer reservation until successful owner destroy. The test now checks ingress + response-owner reservation before destroy and ingress-only reservation after destroy. No production memory lifetime was shortened.
-- Exact CLANG64 first failing assertion and both job logs must be checked before the next handoff. Corrected exact-head CI remains PENDING.
+During tree construction, intermediate commit `e6061d03345ac88ccf5eba2f213fce376d211692` was found to use a stale base tree and temporarily omit files present in the task-start HEAD. The issue was caught by tree comparison; `f03a5a0c0d818f1f4c7f6dba518c96cacdb613c5` restores the full `ac2cdb9` tree and its net diff from that baseline contains only the intended test and documentation paths. Workflow #1580 ran against the intermediate commit and is not evidence for the restored branch. No force-push was used.
 
-## Current component boundary
+## Staged TCP close/read-drain research
 
-The managed TLS request bridge and component response owner remain standalone. Scenario 20 covers pipelined HEAD then GET wire responses, immutable response snapshot, identity/generation/sequence checks, WANT/fence gating and terminal close-required behavior. The response owner does not initiate TLS/TCP close. Production request registry/token issuance, worker/Servlet dispatch, startup rollback, complete 204/205/304 wire coverage, cancellation/terminal SEND failures and RFC 9112 §9.6 staged TCP read-drain remain open.
+The response owner still stops at `CLOSE_REQUIRED`; it does not invoke the existing TLS fast-close path. Reviewed RFC 9112 §§9.6/9.8, RFC 8446 §6.1, Microsoft Winsock `shutdown(SD_SEND)`, `SIO_TCP_INFO`/`TCP_INFO_v0.BytesInFlight`, `closesocket`, pinned NGINX 1.30.4 and Tomcat 11.0.25 source.
 
-## Next research slice
+The candidate design is: finish the response fence; generate and send TLS `close_notify` through the existing SEND owner; atomically half-close only the TCP send side after the logical SEND chain retires; continue the single RECEIVE path in discard-only mode; use `TCP_INFO_v0.BytesInFlight` as candidate ACK evidence; then full-close and retire all IOCP operations/results/callbacks. `SD_RECEIVE` is prohibited because Windows documents reset behavior when receive data is queued or arrives later. Peer EOF alone does not prove the response was received.
 
-The staged close design must use one existing transport/IOCP owner, preserve the TLS close-notify/write-fence ordering, then half-close only the TCP send direction and continue bounded receive-side draining without parsing or admitting further HTTP requests. The exact read-drain timeout/byte ceiling and behavior on peer EOF, reset, TLS close_notify, receive error and deadline expiry must be specified before code; do not invent product configuration defaults. Production listener admission remains disabled.
+No staged-close code was written: repository minimum Windows support is not declared, `SIO_TCP_INFO` fallback is undecided, and total/idle drain deadlines, byte cap, concurrent-drain budget and the behavior when ACK remains unconfirmed are product policy decisions. These are recorded in `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `REFERENCE_SOURCES.md` and `WORK_STATE.md`; upstream defaults were not copied.
 
-## Verification limits
+## Current boundaries and verification limits
 
-- Exact-head #1578 failed only after both profiles compiled; see scenario 20 assertion above.
-- Exact-head #1579 failed in both UCRT64 and CLANG64; the CLANG64 log still needs its first failing assertion identified.
-- Local MSYS2/UCRT64 build/test: NOT RUN. The GitHub integration cannot inspect or execute the user's local checkout.
-- `log/compile.log` and `log/sanitizer.log` were read. They contain older hosted output and were not changed or represented as evidence for the latest HEAD.
+- The managed TLS request bridge and component response owner remain standalone. Production request registry/token issuance, worker/Servlet dispatch, 204/205/304 wire variants, cancellation/terminal SEND error handling, startup rollback and production listener integration remain open.
+- Production listener admission remains disabled until all documented gates pass.
+- Exact source/test HEAD `f03a5a0c...` is hosted-CI verified by #1581. The documentation-only research commit created after it requires its own exact-head CI check.
+- Local MSYS2/UCRT64 build/test: NOT RUN. GitHub integration cannot inspect or execute the user's local checkout.
+- `log/compile.log` and `log/sanitizer.log` were read; they contain older hosted output and were not rewritten with results from this investigation.

@@ -286,3 +286,19 @@ The server-initiated TLS local-close prerequisite has now been implemented in th
 This is TLS fast-close plus local Winsock SEND completion, not peer receipt/ACK and not the staged TCP half-close/read-drain technique discussed by RFC 9112 §9.6 to reduce the chance of a reset when unread client bytes remain. The caller must establish that no further peer application data is to be processed and the connection cannot be reused. The future HTTP adapter must explicitly resolve the staged-close/read-drain policy when a server-generated Connection: close response may race already-pipelined input; the new API alone is not evidence that such a reset risk is eliminated. The loopback checks client receipt of the local TLS alert, BUSY rejection with an unreleased write fence, and IOCP retirement of the in-flight receive path. Exact source/test HEAD workflow #1547 / ID 53271188270 passed both hosted jobs; the UCRT64 and CLANG64 logs contain `CKARTA_IOCP_TLS_TRANSPORT_GRACEFUL_CLOSE_NOTIFY_OK`. This is hosted CI, not a local UCRT64 run.
 
 For this phase, managed 408/413 use close-without-response; timeout already aborts TLS, while 413 must be driven through owner shutdown. Do not synthesize a response after rejection or terminal transport failure. Detailed serializer and acceptance rules are owned by [HTTP_RESPONSE_STATE.md](HTTP_RESPONSE_STATE.md#remaining-tls-response-integration).
+
+
+### Staged TCP close ownership — implementation gate (2027-01-02)
+
+The current connection object owns one serialized logical SEND chain and one RECEIVE chain. A partial WSASend continuation keeps `send_active` set until the logical operation retires. The future half-close must therefore be a connection-layer operation, not a raw `shutdown()` call from the HTTP response owner or TLS transport.
+
+Required connection contract:
+
+- Add a `send_shutdown` admission gate under the existing connection lock. The operation equivalent to `ck_net_connection_shutdown_send()` must share the runtime submission gate and connection lock with `post_send`, require `send_active == 0`, set the gate before calling Winsock `shutdown(SD_SEND)`, and make every later SEND fail. RECEIVE submission remains legal.
+- Add a connection-owned TCP-info query that serializes socket-handle access with close and returns `TCP_INFO_v0.BytesInFlight`; do not expose or infer remote receipt from the existing IOCP SEND completion/fence.
+- Preserve the current lock order (transport owner → connection owner). Never wait while either lock is held. Keep the lease, completion context, RECEIVE buffer and operation/result storage alive through half-close, drain, final close and every cancellation completion.
+- Do not call `shutdown(SD_RECEIVE)`: Windows documents that queued or subsequently arriving receive data can reset the TCP connection. Do not use nonblocking `SO_LINGER` as a hidden wait/close mechanism.
+
+Proposed transport states: TLS local alert pending/sent, TCP send half-closed, receive-draining, ACK-confirmed or peer-EOF-waiting-for-ACK, socket closed, then IOCP retired. Peer EOF alone is not sufficient: a client may half-close its write side before receiving the response. `BytesInFlight == 0` after the final send is a candidate ACK condition; it must be validated on supported Windows versions. The receive side may discard data but must never feed another HTTP request to ingress after `CLOSE_REQUIRED`.
+
+Unresolved product/platform decisions are recorded in [HTTP_RESPONSE_STATE.md](HTTP_RESPONSE_STATE.md#rfc-9112-staged-tcp-close-read-drain--research-and-implementation-gate-2027-01-02): minimum Windows version for `SIO_TCP_INFO`, fallback when the query is unavailable, total and idle drain deadlines, discarded-byte cap, concurrent-drain budget and the behavior when ACK remains unconfirmed at the deadline. Do not copy NGINX/Tomcat defaults. No implementation should begin by inventing these values.

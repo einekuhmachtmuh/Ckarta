@@ -95,6 +95,64 @@ OpenSSL's `SSL_shutdown()` result 0 means the local close_notify has been sent b
 
 Scope limitation: this is TLS fast-close followed by full local `closesocket` after local SEND completion. It does not prove peer receipt/ACK and does not implement RFC 9112's staged TCP half-close/read-drain procedure. RFC 9112 §9.6 warns that a full close while inbound bytes remain unread can cause a TCP reset that obscures the final response. The response owner therefore returns `CLOSE_REQUIRED` and does not invoke this API. Decide and test staged TCP close when pipelined peer bytes may remain; never describe local Winsock completion as remote delivery.
 
+### RFC 9112 staged TCP close/read-drain — research and implementation gate (2027-01-02)
+
+The existing `CK_NET_TLS_TRANSPORT_LOCAL_CLOSING` path is not the final HTTP close policy. It emits TLS `close_notify`, waits for local TLS ciphertext/SEND completion, then calls full `closesocket()`. It does not establish that the peer TCP stack acknowledged the final response. Keep the response owner's `CLOSE_REQUIRED` terminal and do not connect it to this fast-close API until the following staged procedure is implemented and tested.
+
+#### Normative requirements and Windows behavior
+
+- RFC 9112 §9.6: after a request or response carries `Connection: close`, the server MUST initiate closure after the final response and MUST NOT process further requests. To reduce the reset risk, the documented TCP pattern is write-side half-close, continued receive-side reading until the peer closes or the server has reasonable evidence that the peer acknowledged the last response, then full close.
+- RFC 9112 §9.8 and RFC 8446 §6.1: TLS closure is a separate layer. The server must attempt a TLS closure alert; RFC 9112 permits an incomplete TLS close after the HTTP message boundary is known, without waiting for the peer's alert. A local TLS alert is not a TCP ACK.
+- Microsoft Winsock `shutdown(SD_SEND)` disables subsequent sends but leaves receives enabled; for TCP, FIN is sent after queued data is sent and acknowledged. `shutdown(SD_RECEIVE)` is prohibited for this path: if receive-queue data exists or arrives later, Windows documents that the connection is reset. `shutdown(SD_BOTH)` therefore cannot implement the staged procedure.
+- Microsoft `SIO_TCP_INFO` / `TCP_INFO_v0.BytesInFlight` exposes the current number of sent bytes that have not been acknowledged. This is a candidate for the RFC's ACK-evidence branch after all response/close-notify writes have completed and no further sends are permitted. A zero value is useful evidence that the final response payload has been acknowledged; a positive value must not be treated as delivered. This needs exact Windows loopback verification, including how the counter behaves around TLS records, retransmission and FIN.
+- `SIO_TCP_INFO` is documented for Windows 10 version 1703 and Windows Server 2016 or later. The repository currently does not declare a minimum Windows version. Do not silently make this API mandatory until the platform baseline is decided and the UCRT64/CLANG64 toolchains' `mstcpip.h` declarations are verified.
+
+#### Proposed single-owner state sequence
+
+`RESPONSE_FENCE_DRAINED → TLS_CLOSE_NOTIFY_PENDING → TLS_CLOSE_NOTIFY_SENT → TCP_SEND_HALF_CLOSED → TCP_READ_DRAIN → ACK_CONFIRMED | PEER_EOF_WAIT_ACK → SOCKET_CLOSED → IOCP_RETIRED`
+
+1. The response owner first releases the exact outbound fence and calls ingress `response_drained()` exactly once. Ingress becomes terminal; no buffered or future peer bytes may be parsed as another HTTP request.
+2. The existing TLS transport generates server `close_notify` and sends its ciphertext through the existing serialized IOCP SEND chain. Do not call `shutdown(SD_SEND)` while a TLS WANT retry, outbound fence, partial logical SEND, pending SEND, or unsent TLS ciphertext remains.
+3. Add a connection-owner operation that atomically marks send-side shutdown under the connection lock and calls `shutdown(SD_SEND)` only when `send_active == 0`. It must reject every later `post_send`; the existing one RECEIVE chain remains permitted. The transport must not call Winsock shutdown directly without this connection-level serialization.
+4. Continue the existing single RECEIVE completion path. Received bytes are drain-only: count them with checked arithmetic, discard them, and never feed them to the HTTP parser or expose a later request. Whether this post-alert drain consumes raw encrypted bytes or a TLS-decoded discard sink must be settled against OpenSSL's local-shutdown/session-free contract before implementation. RFC 9112 §9.8 permits an incomplete TLS close after the HTTP boundary is known; it does not permit HTTP parser reuse.
+5. Query `TCP_INFO_v0.BytesInFlight` after send-side half-close. When it reaches zero, record ACK_CONFIRMED and fully close the socket. If peer EOF arrives first, record PEER_EOF but continue to establish ACK status: RFC 9112 §9.3.2 explicitly warns that a client half-close does not imply that the client no longer wants the response.
+6. On full close, let the existing IOCP cancellation/completion path retire any pending RECEIVE. Do not release the connection lease, operation buffers, completion context or transport owner until outstanding operations, results, callbacks and external waiters are all retired.
+
+#### Bounded resource policy — unresolved, do not invent defaults
+
+The close-drain policy needs independently specified values and ownership for: total drain deadline, per-read idle deadline, maximum discarded bytes, maximum simultaneous draining connections, and the fallback when the ACK cannot be confirmed before the deadline. A byte cap may stop reposting RECEIVE while the transport continues ACK polling; it must not be confused with proof of response delivery. If the deadline expires with `BytesInFlight > 0`, record delivery as UNCONFIRMED; do not report a graceful/acknowledged close. Whether to retain the socket until TCP reports terminal failure or abort at a configured upper bound is a product/resource policy decision.
+
+Do not copy upstream defaults. NGINX 1.30.4 uses `lingering_time` (absolute maximum) and `lingering_timeout` (per-read wait), reads/discards into a fixed buffer, and starts TLS shutdown before write-side shutdown. Its handler is event-driven and has no explicit total-byte cap in the reviewed path. Tomcat 11.0.25's `maxSwallowSize` is a bounded request-body swallow policy, not a substitute for TCP close/read-drain; `Http11Processor.endRequest()` disables swallowing when the connection is already being closed so a rejected huge upload does not hold the thread.
+
+#### Required connection-layer contract
+
+The current `ck_net_connection_t` has one serialized SEND chain and one RECEIVE chain. `send_active` remains set across partial WSASend continuations and is cleared only when the logical SEND retires. The staged-close implementation should add a connection-owned `send_shutdown` gate plus an API equivalent to `ck_net_connection_shutdown_send()`; the API must share the runtime submission gate and connection lock with `post_send`, require no active SEND, set the gate before calling `shutdown(SD_SEND)`, and preserve RECEIVE admission. Add a connection-owned `BytesInFlight` query wrapper around `WSAIoctl(SIO_TCP_INFO)` so socket-handle lifetime is serialized with close. The transport lock → connection lock order must remain consistent with current SEND submission/completion paths. No second socket, RECEIVE/ SEND chain, IOCP handler, worker or independent lock is allowed.
+
+The transport then needs an explicit drain state and a caller-driven progress/deadline contract. The current `plaintext_event` is also the ingress event; its LOCAL_CLOSING signaling semantics cannot simply be reused without proving manual-reset event behavior. Prefer a caller-driven monotonic deadline/poll contract or a clearly owned close-progress signal; do not add a worker or wait while holding the transport/connection locks.
+
+#### Regression matrix before connecting CLOSE_REQUIRED
+
+- Final response plus pipelined request bytes already queued: response bytes remain exact; later request is never parsed/exposed.
+- Partial WSASend: SD_SEND is rejected until the whole logical SEND chain and TLS close_notify bytes retire.
+- After SD_SEND: post_send is rejected, post_receive remains allowed, and RECEIVE data is discarded without TLS/HTTP parser advancement.
+- TCP_INFO BytesInFlight positive: socket remains open and close result is not ACK_CONFIRMED; zero: close becomes eligible.
+- Client half-closes its send side before reading the response: peer EOF alone does not close while BytesInFlight remains positive.
+- Byte cap reached: stop rearming receive, retain the connection only for ACK/deadline progress, then retire safely.
+- Deadline expiry with outstanding bytes: explicit UNCONFIRMED outcome; no success marker or false peer-delivery claim.
+- SIO_TCP_INFO unsupported/short/error result: preserve raw WSA error and follow an explicit platform fallback; never assume zero.
+- Receive reset/error, duplicate completion, cancellation racing close, owner destroy while receive/result/callback remains active, and exact-once lease/socket/resource retirement.
+- TLS close_notify WANT_READ/WANT_WRITE, output-fence ordering, and no TLS engine/session use after its selected drain mode has been finalized.
+
+#### Implementation order
+
+1. Decide the supported Windows baseline and whether `SIO_TCP_INFO` is mandatory or requires a separately specified fallback.
+2. Decide and document close-drain deadline, idle timeout, byte cap, concurrent-drain budget and unconfirmed-delivery fallback; identify the configuration owner and valid ranges.
+3. Implement/test the connection-layer send-shutdown gate and TCP_INFO query without changing existing full-close behavior.
+4. Add/test transport drain state, receive discard, ACK polling, timeout and IOCP retirement.
+5. Only then connect response-owner `CLOSE_REQUIRED` to staged close and add the pipelined-wire integration regressions.
+
+Until steps 1–2 are resolved, this is a research/design gate, not permission to hard-code arbitrary timeout or byte values. Production listener admission remains disabled.
+
 ### Rejected-request policy
 
 For this implementation phase, managed 408 and 413 outcomes use **close-without-response**. A timeout already aborts the TLS transport before returning its event. A 413 is a terminal protocol event; the caller must run owner shutdown and close the connection. Do not attempt a second HTTP response after timeout/transport failure or after parser rejection. Wire tests must prove no later pipelined request is exposed and no synthetic 408/413 response is emitted.

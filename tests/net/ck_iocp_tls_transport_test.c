@@ -1167,6 +1167,36 @@ static int drive_managed_tls_http_response_owner(
 		{
 			return result;
 		}
+
+		/*
+		 * The ingress response_pending gate must remain authoritative while
+		 * OpenSSL borrows the source or the outbound fence is still pending.
+		 */
+		{
+			ck_net_tls_http_ingress_event_t blocked_event =
+					CK_NET_TLS_HTTP_EVENT_TIMEOUT;
+			const ck_http_request_t *blocked_request =
+					&ingress->input.request;
+			const unsigned char *blocked_body_data =
+					(const unsigned char *)"sentinel";
+			size_t blocked_body_length = 1U;
+			unsigned blocked_http_status = 99U;
+			DWORD blocked_transport_error = ERROR_INVALID_HANDLE;
+			ck_net_tls_http_deadline_phase_t blocked_timeout_phase =
+					CK_NET_TLS_HTTP_DEADLINE_HANDSHAKE;
+			int gate_result = ck_net_iocp_tls_http_ingress_next_event_wait(
+					ingress, &blocked_event, &blocked_request,
+					&blocked_body_data, &blocked_body_length,
+					&blocked_http_status, &blocked_transport_error,
+					&blocked_timeout_phase);
+
+			assert(gate_result == -ERROR_BUSY);
+			assert(blocked_event == CK_NET_TLS_HTTP_EVENT_NEED_INPUT);
+			assert(blocked_request == NULL && blocked_body_data == NULL);
+			assert(blocked_body_length == 0U && blocked_http_status == 0U);
+			assert(blocked_transport_error == ERROR_SUCCESS);
+			assert(blocked_timeout_phase == CK_NET_TLS_HTTP_DEADLINE_NONE);
+		}
 		write_event = ck_net_iocp_tls_http_response_owner_write_event(
 				owner, ingress);
 		assert(write_event != NULL);

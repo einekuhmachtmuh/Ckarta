@@ -1952,3 +1952,9 @@ Limits retained:
 - The test asserted ingress.request_bound immediately after the parser emitted MESSAGE_COMPLETE. The managed ingress contract sets response_pending at MESSAGE_COMPLETE, but request_bound is set only after a successful explicit ck_net_iocp_tls_http_ingress_bind_request() call.
 - Corrected the scenario to assert response_pending && !request_bound, bind the current request, then assert request_bound. No production state-machine change was needed.
 - Updated HTTP_RESPONSE_STATE.md, WORK_STATE.md and this log. Exact-head rerun is pending; no local MSYS2/UCRT64 test is claimed.
+
+## 2027-01-02 — Retire request binding on terminal response drain
+
+- Exact-head workflow #1578 / ID 53293609672 compiled on both UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan, reached scenario 20, then failed the close-after-response assertion because ingress set `closing` and cleared `request_exposed` but retained `request_bound`.
+- `request_bound` is the one-current-request binding gate. The keep-alive `response_drained()` branch already clears it before parser reset; the terminal close branch must also retire it when the current request stops being exposed. Added that reset before setting `closing`; parser terminality and no-reuse behavior are unchanged.
+- Updated `HTTP_RESPONSE_STATE.md`, `WORK_STATE.md` and this log. Exact-head rerun pending; local MSYS2/UCRT64 was not run.

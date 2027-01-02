@@ -34,3 +34,7 @@ Updated HTTP_RESPONSE_STATE.md, CONNECTION_OWNERSHIP.md, BUILD_SYSTEM.md, WORK_S
 ## Next slice
 
 Before connecting CLOSE_REQUIRED to ck_net_iocp_tls_transport_graceful_close(), research and implement RFC 9112 §9.6 staged TCP shutdown/read-drain for unread or already-pipelined client bytes. Separately implement the real bounded application request registry/token issuer and production worker/Servlet response wiring, preserving process-coordinator registration/unregister and startup rollback ownership. Keep production listener admission disabled.
+
+## Follow-up after workflow #1578
+
+Workflow #1578 compiled both profiles and exposed a stale terminal request-bound flag after a close response. The terminal `response_drained()` path now clears `request_bound` along with `request_exposed` before setting `closing`. The exact-head UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan rerun is pending.

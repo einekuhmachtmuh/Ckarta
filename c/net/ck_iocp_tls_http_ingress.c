@@ -1110,6 +1110,7 @@ int ck_net_iocp_tls_http_ingress_response_drained(
 					!= CK_NET_TLS_TRANSPORT_OPEN)
 	{
 		owner->request_exposed = 0;
+		owner->request_bound = 0;
 		owner->closing = 1;
 		ck_net_tls_http_clear_deadlines(owner);
 		return 1;

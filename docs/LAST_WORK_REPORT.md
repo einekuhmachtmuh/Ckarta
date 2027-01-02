@@ -2,35 +2,33 @@
 
 ## Slice delivered
 
-Completed a focused pre-response TCP half-close investigation and persisted the additional implementation gate. This is a research/documentation slice; no C source or test code changed because current TLS EOF handling does not establish the required HTTP response behavior after client TCP half-close.
+Implemented pre-response peer TCP half-close handling in the TLS transport and added two managed TLS/IOCP loopback scenarios. This is a component-level transport/HTTP ingress change. It does not implement the distinct post-response raw TCP discard/read-drain or production listener integration.
 
-## Verified current implementation boundary
+## Behavior and code boundary
 
-- `ck_net_connection_shutdown_send()` owns TCP `SD_SEND` through the existing runtime submission gate and connection lock. It requires the logical SEND chain to be idle, rejects later SENDs and leaves RECEIVE available.
-- `ck_net_connection_query_tcp_info()` provides a synchronous, connection-owned `SIO_TCP_INFO` / `TCP_INFO_v0` query. It serializes with socket close and clears the output on failure.
-- `ck_net_iocp_tls_transport_graceful_close()` remains a TLS fast-close: it generates `close_notify`, completes its local SEND path, then fully closes the SOCKET. There is no staged raw TCP read-drain state.
-- Response-owner `CLOSE_REQUIRED` remains terminal and disconnected from both the fast-close and any staged drain.
-- **Additional pre-response gap:** the TLS RECEIVE callback records a zero-byte RECEIVE as `transport_eof_pending`; the transport pump forwards it to `ck_tls_session_notify_transport_eof()`, which calls `BIO_shutdown_wr()`. The existing TLS-engine test `unexpected_transport_eof_rejected()` expects a later `SSL_read_ex()` to fail with `CK_TLS_ERROR` when no TLS `close_notify` was received. No current regression proves that a complete HTTP request can still receive its final response after the client TCP send-side half-close.
+- A successful zero-byte RECEIVE records transport_eof_pending. In HANDSHAKING, EOF is still forwarded to the TLS BIO immediately so an incomplete handshake fails. Once the transport enters OPEN, TCP EOF remains pending while the pump drains available TLS plaintext into the existing bounded ring.
+- ck_net_iocp_tls_transport_read_plaintext() forwards the pending EOF to the TLS BIO only after the ring is empty and the HTTP consumer requests more input. A TLS read without peer close_notify still fails closed; TCP FIN is not relabelled as a TLS alert.
+- A complete HTTP message returns MESSAGE_COMPLETE before the next read. The response owner can therefore send its final response after client TCP SD_SEND shutdown. After Connection: close is committed by response drain, ingress closing prevents parsing an already-buffered next request.
+- Managed scenario 21 covers a complete close-request, a pipelined second request, TCP half-close, exact final response delivery and no later request exposure. Scenario 22 covers incomplete headers plus TCP FIN, producing TRANSPORT_ERROR / ERROR_INVALID_DATA, no request exposure and no synthetic 408/413. The TLS-engine unexpected-transport-EOF regression remains in place.
+- The implementation retains the existing TLS transport lock, RECEIVE chain, completion handler, lease and callback/retirement lifetime. No new worker, socket, completion route, lock or public API is added.
 
-## Research and design consequence
+## Still open
 
-RFC 9112 §9.3.2 says client TCP half-close does not imply that the client no longer wants the response; TLS `close_notify` is a separate TLS-layer event. Before implementing post-response drain, Ckarta must define how already-buffered TLS plaintext is preserved, how TCP EOF is distinguished from TLS closure, and how incomplete HTTP framing fails closed. Do not ignore TLS truncation or synthesize a TLS close alert from TCP FIN.
+The TLS transport graceful_close remains a TLS local fast-close followed by full socket close. Response-owner CLOSE_REQUIRED is still terminal and disconnected from fast-close. Before staged read-drain can be wired, still decide and implement absolute and idle deadlines, maximum discarded bytes, process-wide concurrent-drain budget, optional ACK polling owner/interval, unconfirmed-ACK exhaustion behavior and IOCP cancellation/retirement. A hard byte cap must bound the next RECEIVE length or define an explicit one-buffer overshoot. Do not copy NGINX/Tomcat defaults. Production listener admission remains disabled.
 
-Required pre-response tests are: (1) complete TLS/HTTP request then peer TCP half-close, with exact final response; (2) incomplete headers/body then TCP EOF, with no request exposure or synthetic 408/413; and (3) pipelined bytes plus EOF, with the current response preserved but no later request exposed after close intent.
-
-The separate staged-close policy is still unresolved: total and idle deadlines, maximum discarded bytes, concurrent-drain admission, ACK-poll owner/interval if the ACK branch is retained, and the unconfirmed-ACK exhaustion outcome. A strict byte cap also requires receive-length control or a documented one-buffer overshoot. Do not adopt NGINX/Tomcat defaults.
+The new integration coverage exercises incomplete headers, not a separate incomplete-body half-close test. That remains a useful extension; existing incomplete framing and TLS truncation behavior remain fail-closed.
 
 ## Canonical documents updated
 
-- `HTTP_RESPONSE_STATE.md`: added pre-response TCP EOF gate and required regression matrix before the staged-close transition.
-- `CONNECTION_OWNERSHIP.md`: linked the EOF behavior gate to the existing RECEIVE result, callback, connection lease and retirement ownership.
-- `REFERENCE_SOURCES.md`: recorded RFC 9112 §9.3.2 and the exact Ckarta EOF code/test evidence.
-- `WORK_STATE.md`: marked the prerequisite BLOCKED and reordered the next implementation steps.
-- `WORK_LOG.md`: appended this investigation.
-- `DOCUMENT_MAP.md`: unchanged; canonical ownership and task routing did not move.
+- HTTP_RESPONSE_STATE.md: records the implemented TCP EOF / TLS close_notify distinction and scenarios 21/22.
+- CONNECTION_OWNERSHIP.md: records the unchanged receive/callback/lease lifetime and the consumer-triggered EOF transition.
+- WORK_STATE.md: updates the current implementation state and next staged-drain work order.
+- REFERENCE_SOURCES.md: records RFC 9112 §9.3.2 and the exact implementation/test evidence.
+- WORK_LOG.md: appends this implementation slice.
+- DOCUMENT_MAP.md: unchanged; no canonical owner or task route moved.
 
 ## Verification and limitations
 
-At task start, branch `UCRT64-dev` was at `0351f8867e34b2273eae1f0657d9e3e2a67b4b51`; its exact-head push workflow #1590 / ID `53304351591` completed successfully. This verifies the task-start HEAD only, not the documentation commit created in this slice. The new commit's exact-head workflow must be checked before claiming its CI gate passed.
+Source/test commit 166ce5fba2ff5cb41ef159d3b4662513d999e0b6 triggered exact-head workflow #1594 / ID 53306959096 (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53306959096). It was still in progress when this report was authored; do not treat it as passed. The prior documentation-only HEAD d9eb9b158be47a60e5c5c9ec641ae3f76df53514 passed workflow #1593 / ID 53306251690. The final documentation-aligned HEAD will be verified separately.
 
-No local MSYS2/UCRT64 or local CLANG64 build/test was run. `log/compile.log` and `log/sanitizer.log` were read but not rewritten with hosted output.
+No local MSYS2/UCRT64 or local CLANG64 build/test was run. log/compile.log and log/sanitizer.log were not rewritten with hosted output.

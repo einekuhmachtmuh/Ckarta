@@ -971,13 +971,14 @@ Normative protocol sources:
 
 RFC 9112 §9.3.2 warns that a client that has closed its TCP sending direction may still be waiting for the server response. This HTTP-level half-close condition is distinct from the TLS closure-alert rules in RFC 9112 §9.8 and RFC 8446 §6.1.
 
-Ckarta source/test cross-check for that distinction (inspected 2027-01-02):
+Ckarta source/test cross-check (implemented in source/test commit 166ce5fba2ff5cb41ef159d3b4662513d999e0b6):
 
-- `c/net/ck_iocp_tls_transport.c`: the RECEIVE completion path records `peer_eof` as `transport_eof_pending`; the transport pump forwards it to `ck_tls_session_notify_transport_eof()` when staged ciphertext is empty.
-- `c/tls/ck_tls_engine.c`: `ck_tls_session_notify_transport_eof()` calls `BIO_shutdown_wr()` on the transport BIO; it does not represent receipt of TLS `close_notify`.
-- `tests/tls/ck_tls_engine_test.c`: `unexpected_transport_eof_rejected()` expects `CK_TLS_ERROR` from a subsequent `SSL_read_ex()` after transport EOF without a TLS close alert. This is evidence for the tested TLS-engine case only; it is not a test of a fully framed HTTP request followed by TCP FIN and a still-required response.
+- c/net/ck_iocp_tls_transport.c: the RECEIVE completion path records peer EOF as transport_eof_pending. The pump forwards EOF immediately only while still in HANDSHAKING; after state becomes OPEN, the pending EOF keeps the plaintext event signalled while the existing bounded TLS plaintext ring is drained. ck_net_iocp_tls_transport_read_plaintext() forwards EOF to the TLS BIO only when the ring is empty and the consumer requests more input.
+- c/tls/ck_tls_engine.c: ck_tls_session_notify_transport_eof() calls BIO_shutdown_wr() on the transport BIO; TCP FIN is not treated as receipt of TLS close_notify.
+- tests/tls/ck_tls_engine_test.c: unexpected_transport_eof_rejected() continues to expect CK_TLS_ERROR from a subsequent SSL_read_ex() after transport EOF without a TLS close alert.
+- tests/net/ck_iocp_tls_transport_test.c: managed scenario 21 sends a complete Connection: close request plus a second pipelined request, then client-side shutdown(SD_SEND). It verifies the first request completes, EOF remains pending and unsignalled to the TLS BIO, the exact final TLS/HTTP response is received, and the later request is not exposed after close intent. Scenario 22 verifies incomplete headers plus TCP FIN produce TRANSPORT_ERROR / ERROR_INVALID_DATA, no request exposure, and no synthetic HTTP 408/413.
 
-The missing integration regressions are owned by `HTTP_RESPONSE_STATE.md`. Do not infer that the current transport necessarily loses every already-buffered application byte; the verified gap is that pre-response half-close behavior is not established and that a later TLS read after this EOF notification is an error.
+The regression evidence covers a complete request and incomplete headers; it does not yet add a separate incomplete-body half-close case. The missing behavior is no longer an untested pre-response half-close gate for those scenarios. The separate post-response raw TCP discard/read-drain remains unimplemented; do not connect response-owner CLOSE_REQUIRED to the existing local TLS fast-close until its policy, resource limits and IOCP retirement are defined and tested.
 
 Microsoft Winsock platform sources:
 

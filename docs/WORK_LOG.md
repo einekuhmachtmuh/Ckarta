@@ -2037,3 +2037,14 @@ Limits retained:
 - Persisted the newly discovered pre-response EOF gate and required positive/negative/pipeline regressions in `HTTP_RESPONSE_STATE.md`; added its callback/lease lifetime cross-reference in `CONNECTION_OWNERSHIP.md`; recorded the code/test provenance in `REFERENCE_SOURCES.md`; updated `WORK_STATE.md` and this handoff.
 - No source or test code changed. The next code slice is blocked until TCP EOF is separated from TLS `close_notify` without weakening unexpected-truncation handling; the post-response drain policy (deadlines, byte cap, concurrency admission and unconfirmed-ACK fallback) remains independently unresolved. `DOCUMENT_MAP.md` is unchanged because canonical ownership/routing did not move.
 - Task-start HEAD `0351f8867e34b2273eae1f0657d9e3e2a67b4b51` passed exact-head hosted workflow #1590 / ID `53304351591`; this evidence predates this documentation commit and does not verify it. No local MSYS2/UCRT64 or local CLANG64 build/test was run.
+
+
+## 2027-01-02 — Defer peer TCP EOF until HTTP plaintext is consumed
+
+- Changed ck_net_tls_transport_pump_locked() so TCP EOF is forwarded to the TLS BIO immediately only while the TLS transport remains in HANDSHAKING. If the handshake completes and state becomes OPEN, transport_eof_pending remains pending and keeps the existing plaintext event signalled.
+- Changed ck_net_iocp_tls_transport_read_plaintext() to drain the TLS plaintext ring/pump before notifying the TLS BIO of EOF. It forwards EOF only when the ring is empty and the HTTP consumer requests more input; the existing unexpected-EOF TLS error path remains fail-closed. No TCP FIN is synthesized into TLS close_notify.
+- Added managed loopback scenario 21: complete Connection: close request + a second pipelined request + client shutdown(SD_SEND). The test checks the exact response reaches the client and the later request is not exposed after close intent. Added scenario 22: incomplete headers + TCP FIN returns transport error with no request exposure or synthetic 408/413.
+- Updated HTTP_RESPONSE_STATE.md, CONNECTION_OWNERSHIP.md, WORK_STATE.md, and REFERENCE_SOURCES.md to make the implemented timing/ownership boundary explicit. DOCUMENT_MAP.md is unchanged because canonical ownership and routing did not move.
+- Post-response staged raw TCP drain remains a separate blocked slice: total/idle deadlines, byte cap, concurrent-drain budget, ACK timer ownership and unconfirmed-ACK fallback still require explicit policy. CLOSE_REQUIRED remains disconnected from fast-close; production listener admission remains disabled.
+- Source/test commit 166ce5fba2ff5cb41ef159d3b4662513d999e0b6 triggered exact-head hosted workflow #1594 / ID 53306959096; the run was in progress when this entry was written. No local MSYS2/UCRT64 or CLANG64 build/test was run. The final documentation-aligned HEAD has its own CI gate.
+

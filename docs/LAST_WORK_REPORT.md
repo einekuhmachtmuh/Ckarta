@@ -1,35 +1,42 @@
 # Last work report
 
-## Recovery and result
+## Result
 
-Recovered the Ckarta work after a disconnect and verified that the remote `UCRT64-dev` branch had already advanced beyond the previously reported planning state. The latest source/test commit at recovery start was `1e0748b44e40ebd9e3513ea798d50631f366343b` (parent `52b195ef6025fe5ab4c1adb0d1d18e06079b1f54`), titled “Add serialized TLS response writes and ciphertext drain fence”. This session completed recovery, exact-head verification review, bounded source inspection and canonical-document updates. No new source code was added.
+Implemented and verified the server-initiated TLS local-close transport prerequisite in the existing TLS engine and IOCP transport. The new state and API are on branch `UCRT64-dev`; managed ingress shutdown, loopback tests and canonical contracts were updated. This is a transport prerequisite for response `Connection: close`, not an HTTP response adapter or production server integration.
 
-## Mandatory startup
+Source commits:
+- [`070fcc4c17f9e67d75bc6b35e2906873f4467e1a`](https://github.com/einekuhmachtmuh/Ckarta/commit/070fcc4c17f9e67d75bc6b35e2906873f4467e1a) — add server-initiated TLS graceful close.
+- [`ec9c8c8c3b76fad7524f45fe12687624b6dc8d7f`](https://github.com/einekuhmachtmuh/Ckarta/commit/ec9c8c8c3b76fad7524f45fe12687624b6dc8d7f) — tighten local shutdown completion and active-fence rejection.
 
-Read in order: root extensionless `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, and `docs/WORK_STATE.md`. Then checked the live branch/head, recursive repository tree, open PRs, current Actions run, canonical task owners, source/tests and existing manual logs. The tree contains 292 entries; no open PR exists. The user stated the local clone/Git Desktop is synchronized and that state is accepted. The GitHub connector cannot independently inspect the local working tree or run local MSYS2 commands.
+## Mandatory startup and repository state
 
-## Latest implementation and verification
+Executed the extensionless `WORKING_RULES` MANDATORY STARTUP sequence in order: `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, followed by live branch/tree/PR/Actions and canonical source/document review. Starting source HEAD was `bf7b2fe0358e86a04b45cb6b0ea150acf7a7ff8a`; the recursive tree contained 292 entries and was not truncated; no open PR was returned. The GitHub connection cannot inspect the local clone's working-tree state or run local MSYS2 commands.
 
-The latest source commit adds one serialized TLS application plaintext-write operation and one active cumulative ciphertext fence inside the existing TLS/IOCP transport. It preserves the same immutable buffer tuple across WANT_READ/WANT_WRITE, separates TLS plaintext acceptance from final logical local SEND completion, and keeps the existing single completion-handler owner.
+## Implementation
 
-Exact-head workflow #1535 / ID 53254827989 passed on the latest HEAD:
+- Added `ck_tls_session_shutdown_local()`, separate from the existing peer-close, two-direction `ck_tls_session_shutdown()`. OpenSSL result 0/1 completes the local-alert operation; negative results preserve WANT_READ/WANT_WRITE handling through `SSL_get_error()`. The implementation does not use `SSL_SENT_SHUTDOWN` as success evidence.
+- Added `CK_NET_TLS_TRANSPORT_LOCAL_CLOSING` and `ck_net_iocp_tls_transport_graceful_close()`. It rejects the transition with `-ERROR_BUSY` while an app write retry/fence, pending SEND, incomplete submitted-byte drain, transport EOF or TLS ciphertext remains. It reuses the existing locks, TLS pump, SEND chain and IOCP callback.
+- The transport drains local close_notify ciphertext through the same logical SEND accounting before fully closing the SOCKET. Already-pending RECEIVE is not freed early: it is retired by the existing IOCP completion path, expected close cancellation is tolerated after close initiation, and successful late input is discarded. Destroy remains BUSY while operations/results/callbacks remain. Ingress shutdown recognizes LOCAL_CLOSING and does not replace the close with abort.
+- Added a TLS 1.2 loopback scenario requiring client-side observation of server close_notify, `-ERROR_BUSY` while an outbound fence remains unreleased, and retired receive/socket state before destruction. Regression marker: `CKARTA_IOCP_TLS_TRANSPORT_GRACEFUL_CLOSE_NOTIFY_OK`.
 
-- UCRT64/OpenJDK 21: environment verification, Debug build/test, Release build, clean and post-job cleanup succeeded. The write/fence regression marker appears once.
-- CLANG64 ASan/UBSan: all 25 native/JNI executable tests passed; final marker is `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
-- This is hosted Windows CI. No local MSYS2 UCRT64/CLANG64 run is claimed. Existing manual `log/compile.log` and `log/sanitizer.log` predate this source/test slice.
+## Verification
 
-## Design boundary and next work
+Exact source/test HEAD `ec9c8c8c3b76fad7524f45fe12687624b6dc8d7f` passed hosted workflow [#1547 / ID 53271188270](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53271188270):
 
-The transport primitive is not an HTTP response adapter. The existing `ck_net_http_output_t` is plaintext-only and must not be used on TLS-owned connections. The next response adapter needs a verified binding between the currently exposed ingress request and a RUNNING `ck_request_t` (identity tuple plus connection generation), immutable bounded response storage across WANT retries and through the matching local fence, and exactly-once invocation of ingress `response_drained()` only after that fence drains.
+- UCRT64/OpenJDK 21: environment verification, Debug build/test, Release build, clean and post-job cleanup all succeeded. Its log contains `CKARTA_IOCP_TLS_TRANSPORT_GRACEFUL_CLOSE_NOTIFY_OK`.
+- CLANG64 ASan/UBSan: the job succeeded; its log contains the same graceful-close marker and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
+- Earlier workflow #1546 / ID 53271054072 on the first source commit `070fcc4...` also succeeded in both jobs. It is supplementary; #1547 verifies the corrected source/test HEAD.
 
-A further prerequisite surfaced during source inspection: the current TLS transport handles peer-close shutdown but does not expose a server-initiated graceful `close_notify` and local socket-close operation. Add and test that operation before implementing Connection: close response completion. Also audit HEAD body suppression and representation Content-Length, preserve 204/205/304 rules, and converge request/response close intent. For this phase, managed 408/413 are explicitly close-without-response; do not attempt a response after timeout or parser rejection.
+These are hosted Windows CI results. No local UCRT64/MSYS2 build or test was executed. The subsequent documentation commits triggered separate workflows #1548 (ID 53271733183) and #1549 (ID 53271774526), both still in progress at the last check. Do not infer that the latest documentation-only HEAD has passed CI until its own workflow finishes. Existing manual compile/sanitizer logs were not overwritten with unverified output.
 
-Acceptance for the adapter: two pipelined requests with two identity-associated responses in request order; request two remains hidden until response one's matching fence drains and `response_drained()` succeeds. Add close_notify, cancellation during WANT/fence wait, terminal SEND error, wrong/stale identity, HEAD/304 metadata, and 408/413 close-without-response cases. Reuse the pinned Nginx/Tomcat output/finalization review already recorded in the canonical documents; do not repeat broad upstream browsing without a changed boundary.
+## Semantic boundary
 
-## Documentation changes
+OpenSSL 4.1 `SSL_shutdown`, RFC 8446 §6.1, Microsoft `closesocket`, and RFC 9112 §§9.6/9.8 were reviewed and recorded in `REFERENCE_SOURCES.md`. The implementation is TLS fast-close followed by full local socket close after local SEND completion. It does not prove peer receipt/ACK and does not implement RFC 9112 staged TCP half-close/read-drain to reduce reset risk when unread inbound bytes remain. Callers must establish that no further peer application data may be processed and must not reuse the connection. The future response adapter must resolve staged TCP close when already-pipelined data may be in flight; the new API alone does not eliminate that risk.
 
-Updated `WORK_STATE.md`, `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `ERROR_STATE_MATRIX.md`, and appended the dated recovery/verification record to `WORK_LOG.md`. Replaced this handoff. `DOCUMENT_MAP.md` remains unchanged because ownership and task routing did not change. No code diff or new build/test run was created in this session.
+## Documents updated
 
-## Remaining limits
+Updated `WORK_STATE.md`, `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `EVENT_BACKEND.md`, `ERROR_STATE_MATRIX.md`, `REFERENCE_SOURCES.md`, `BUILD_SYSTEM.md`, `THREAD_MODEL.md`, and appended dated records to `WORK_LOG.md`. Replaced this handoff. `DOCUMENT_MAP.md` remains unchanged because the existing canonical document ownership/routing and connection/completion owners did not change.
 
-Production main/listener admission, request-bound response serialization, Servlet dispatch, process startup rollback and full deployment qualification remain unimplemented. No local build/test, fuzz campaign, TSan, Servlet 6.1 TCK, clean-machine deployment test or benchmark is claimed.
+## Remaining work
+
+The next slice remains the request-bound TLS HTTP response adapter: exact parsed-request-to-`ck_request_t` identity/lifetime binding; bounded immutable response serialization; response owner retention through WANT retries and the matching fence; release of the exact fence and exactly-once managed ingress `response_drained()`; two-request/two-response wire ordering; HEAD/204/205/304 and close-intent handling; staged TCP close/read-drain; close-without-response 408/413; terminal errors/cancellation/stale identity regressions. Production listener admission remains disabled. Timeout, body, process-memory and public configuration defaults remain unresolved and must not be guessed. No Servlet 6.1 TCK, clean-machine deployment test, fuzz campaign, TSan run or benchmark is claimed.

@@ -40,7 +40,7 @@ P3 = 可選功能；沒有明確 workload 證據前不加入核心。
 - keep-alive timeout
 - maximum requests per connection
 - header timeout
-- body read timeout
+- body total timeout (whether downstream processing/backpressure time counts remains to be decided)\n- body idle/progress timeout (peer-input wait only; pause semantics during server-side backpressure must be defined)
 - write/send timeout
 - maximum request-line size
 - maximum header count

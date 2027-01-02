@@ -1,32 +1,34 @@
 # Latest Work Report — 2027-01-02
 
-## CI failure investigation
+## Slice delivered
+Added the connection-owned `SIO_TCP_INFO` query primitive for `UCRT64-dev` and made the platform compatibility decision needed to expose the API through the pinned MinGW-w64 headers.
 
-Task-start HEAD: `ac2cdb9c85e92c177b88abfa1e7fe8dfa5bb5b92`.
+## Platform decision
+- Use Winsock `SIO_TCP_INFO` / `TCP_INFO_v0`; do not add a Windows 8/8.1 compatibility shim.
+- Both UCRT64 and CLANG64 compiler profiles define `_WIN32_WINNT=0x0A00` and `NTDDI_VERSION=0x0A000003` (`NTDDI_WIN10_RS2`).
+- Runtime minimum: Windows 10 version 1703 (desktop) / Windows Server 2016.
+- `GetPerTcpConnectionEStats` remains rejected as the default because enabling it requires an Administrators-group caller and IPv4/IPv6 APIs are separate.
 
-- #1578 / ID `53293609672` failed scenario 20 because terminal ingress `response_drained()` left `request_bound` set after clearing `request_exposed`. The terminal branch now clears both.
-- #1579 / ID `53294316132` then exposed the reservation-lifetime assertion at line 2144. The response-owner fixed-buffer reservation correctly remains held until successful owner destroy; the test now checks ingress + response-owner reservation before destroy and ingress-only reservation after destroy.
-- Source/test HEAD `f03a5a0c0d818f1f4c7f6dba518c96cacdb613c5` passed #1581 / ID `53294718029` in UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan. Scenario 19 and 20 success markers were present; UCRT64 Debug and Release builds passed.
-- Documentation research commits #1582 / #1583 / #1584 passed both Windows profiles. #1584 / ID `53295706548` ran on `b938cbee66f79b622b4304ffb97ff97b42af036d`; both jobs succeeded. The UCRT64 log includes request-sequence exhaustion, response-owner pipeline, Debug and Release build markers; CLANG64 built and ran the native sanitizer tests.
-- Intermediate commit `e6061d03345ac88ccf5eba2f213fce376d211692` was detected to use a stale base tree and temporarily omit files from the task-start HEAD. `f03a5a0c0d818f1f4c7f6dba518c96cacdb613c5` restored the complete baseline; comparison from `ac2cdb9` showed only the intended test/document paths. Workflow #1580 on the intermediate commit is not evidence for the restored branch. No force-push was used.
+## Implementation
+- Added `ck_net_connection_query_tcp_info()` to `c/net/ck_iocp_connection.c` and its public declaration to `c/net/ck_iocp_connection.h`.
+- The method passes TCP-info version 0 to synchronous `WSAIoctl(SIO_TCP_INFO)`, returns a complete caller-owned `TCP_INFO_v0`, serializes socket access with `closesocket()` using the existing runtime submission gate and connection lock, clears output on failure, checks returned structure size, and preserves the negative Winsock error.
+- It adds no IOCP operation, completion handler, thread, socket or separate lock. It remains callable after `SD_SEND`; it reports TCP-layer state and does not prove that the remote application consumed the response.
+- Extended `ck_iocp_connection_handler_test` to query a live accepted TCP socket and verify that querying after owner close fails with cleared output. UCRT64 and CLANG64 logs both contain `CKARTA_IOCP_CONNECTION_TCP_INFO_OK`.
 
-## Implemented connection SEND half-close primitive
+## Repository commits
+- Source/test commit: `0b92fd5804be6361242c265f35c0dfd911634fe7`.
+- Design/document commit: `f0e673bc00969e01ac58836f7d2d23b3f5843e6c`.
+- `DOCUMENT_MAP.md` was not changed because canonical ownership and document routing did not change.
 
-Added `ck_net_connection_t.send_shutdown` and `ck_net_connection_shutdown_send()`. The connection owner serializes the transition with the existing runtime submission gate and connection lock, requires `send_active == 0`, closes future SEND admission before calling `shutdown(SD_SEND)`, rejects later SENDs, and keeps RECEIVE available. The connection-handler loopback forces partial WSASend chunks, verifies BUSY through the whole logical send, checks exact response bytes and peer EOF, then sends another inbound payload and verifies RECEIVE still works after local send half-close. This adds no worker, socket, IOCP chain or lock.
+## Hosted CI verification
+Exact source/test HEAD `0b92fd5804be6361242c265f35c0dfd911634fe7` passed GitHub Actions workflow [#1587](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53300573818) on 2027-01-02.
+- UCRT64 / Windows OpenJDK 21: environment verification, Debug build/test, Release build, PE mitigation audit, recursive PE import-closure audit and generated-build cleanup all passed.
+- CLANG64 / ASan+UBSan: all 25 test executables passed (24 standalone native C tests plus one native JNI integration); the TCP-info regression marker was present.
+- UCRT64 log markers include `CKARTA_IOCP_CONNECTION_TCP_INFO_OK`, `CKARTA_BUILD_OK mode=debug`, `CKARTA_BUILD_OK mode=release`, `CKARTA_PE_MITIGATIONS_OK` and `CKARTA_PE_IMPORT_CLOSURE_OK`.
+- Local MSYS2/UCRT64 and local CLANG64 builds were not run. Existing `log/compile.log` and `log/sanitizer.log` were not rewritten.
 
-The primitive is not yet wired into TLS close/read-drain. The response owner still stops at `CLOSE_REQUIRED`.
-
-## Staged TCP close platform/design gate
-
-Both build scripts use `-D_WIN32_WINNT=0x0602`. The actual UCRT64 and CLANG64 CI setup logs show MinGW-w64 headers package `14.0.0.r861.g1ab7bf398-1`; its pinned `mstcpip.h` gates `SIO_TCP_INFO` and `TCP_INFO_v0` behind `NTDDI_WIN10_RS2`. Direct use is unavailable under the current Windows 8 API target. `GetPerTcpConnectionEStats` is not a suitable default fallback because enabling it requires an Administrators-group caller and IPv4/IPv6 APIs are separate.
-
-The staged-close design, RFC 9112 §§9.6/9.8, RFC 8446 §6.1, Winsock contracts, pinned NGINX 1.30.4/Tomcat 11.0.25 comparisons, security-derived tests and compatibility decision are recorded in `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `REFERENCE_SOURCES.md` and `WORK_STATE.md`. No arbitrary drain time/byte defaults were copied or invented.
-
-## Current gates and verification
-
-- Connection SEND half-close source/test HEAD `b5d2c3370a8c6de4c81426a4895ab2eb96c0c751` passed exact-head #1585 / ID `53296572648` in UCRT64 and CLANG64. This follow-up commit changes only the public header contract and documentation; source/test code is unchanged from the verified HEAD.
-- TCP ACK evidence: BLOCKED on whether to retain `_WIN32_WINNT=0x0602` or raise to Windows 10 1703+, plus the fallback policy.
-- Drain total/idle deadlines, byte cap, concurrent-drain budget and unconfirmed-ACK fallback: BLOCKED on explicit product policy.
-- Local MSYS2/UCRT64 build/test: NOT RUN. Hosted CI is not a substitute for the user's local verification.
-- `log/compile.log` and `log/sanitizer.log` were read; they contain older hosted output and were not rewritten with current hosted results.
-- Production listener admission remains disabled.
+## Remaining gates — do not bypass
+This slice does not implement RFC 9112 staged TCP close/read-drain and does not connect response-owner `CLOSE_REQUIRED` to transport closure. The current TLS local-close API remains a fast-close path and does not prove peer TCP acknowledgement.
+Before transport integration, the project still needs explicit ownership and values/ranges for total drain deadline, per-read idle deadline, maximum discarded bytes, maximum simultaneous draining connections, and behavior when ACK evidence remains unavailable or `BytesInFlight` remains positive at the deadline.
+The transport design must also settle whether post-alert drain reads raw encrypted bytes or uses a TLS-decoded discard sink, while preserving the existing single RECEIVE chain and IOCP retirement lifetimes. Do not copy NGINX/Tomcat defaults or invent product values. `BytesInFlight == 0` remains a candidate TCP acknowledgement condition, not evidence of remote application processing.
+Production listener admission remains disabled until response/Servlet dispatch, startup rollback, coordinator ownership and staged close/read-drain acceptance are complete.

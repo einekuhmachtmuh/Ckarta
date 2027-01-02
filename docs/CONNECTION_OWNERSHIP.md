@@ -224,6 +224,42 @@ Each phase has exactly one active deadline owner. Transitioning phases cancels t
 - next_request() is a parser reset/advance operation, not proof that the response was sent or permission to reuse the socket. Start keep-alive idle timing only after response drain and explicit reuse admission. Do not parse pipelined bytes into a second application request before the response-ordering and request-identity contract permits it.
 - A single-connection timeout/cancellation must not call the existing process-wide network shutdown coordinator as though it were a per-connection operation: that coordinator drains the whole registered network stack. The per-connection terminal/retirement API and its interaction with coordinator registration are not yet implemented. The current registration function stores the raw ingress-owner pointer in protocol_owners[]; the public API has no per-owner unregister or drain operation, and the table is freed only after the process-wide run() completes. Design that ownership transition before adding a timeout callback; never destroy an owner while the coordinator retains its pointer.
 
+### Per-connection terminal retirement and coordinator handoff
+
+The next prerequisite source slice is a per-owner unregister/retirement operation on `ck_net_iocp_network_shutdown_t`. It must reuse the coordinator's existing exclusive `active_calls` gate; a second unsynchronized owner table or an independent callback lifetime scheme is not justified by the current design.
+
+Proposed API: `ck_net_iocp_network_shutdown_unregister_tls_http_ingress(shutdown, owner)`.
+
+1. Acquire `active_calls`; return `-ERROR_BUSY` if another register/run/destroy operation owns the coordinator.
+2. Reject unregister after `run_started`, acceptor stop, or runtime admission closure. At that point process shutdown owns every still-registered owner and must perform its drain.
+3. Find the exact registered pointer without dereferencing an unregistered/stale pointer. Invoke `ck_net_iocp_tls_http_ingress_shutdown(owner)` while coordinator mutation remains excluded.
+4. If ingress shutdown returns `-ERROR_BUSY`, retain the exact table entry and return BUSY. Shutdown has closed protocol admission; the existing documented body acknowledgement/request-release path may finish, after which the caller retries. On any other error, retain the entry and fail closed.
+5. Only after ingress shutdown returns success (which destroys and zeroes the ingress object), clear the coordinator entry's owner pointer and mark the entry complete before releasing `active_calls`. The caller may reclaim the owner storage only after this successful return and after it has quiesced its own event waiter/API entrants.
+6. Registration must reuse null table slots and keep `protocol_owner_count` as a bounded high-water index (trim trailing empty slots when practical). Otherwise repeated per-connection retire/register cycles would exhaust a table sized for maximum concurrent registry capacity. Global drain must skip empty slots. Its successful ingress shutdown path must also clear the pointer immediately, not retain a pointer to zeroed/freed caller storage.
+
+The existing exclusive coordinator gate gives a two-order race contract: if unregister wins, it completes per-owner shutdown and removes the slot before process-wide run can inspect it; if run wins, it sets `run_started` and unregister is rejected while the global drain retains ownership. A BUSY unregister leaves the pointer registered, so a later global run can still drain it. Do not release the slot before per-owner shutdown succeeds, and do not allow a caller to destroy an owner after BUSY or any other failed result.
+
+The event-owner caller must stop its own protocol loop and quiesce event waiters before the final successful unregister attempt. A borrowed BODY span/request may first make unregister return BUSY; acknowledgement/release remains permitted after closing. The coordinator gate serializes coordinator operations, not arbitrary ingress callers, so the event owner remains responsible for serializing its own API and waiter lifecycle.
+
+Required coordinator regressions: unregister with an outstanding request/body borrow returns BUSY and retains the same slot; release/ack then retry succeeds and retires the connection exactly once; global run skips a successfully cleared slot; repeated connection lifetimes reuse a hole without capacity growth; duplicate pointer/handle registration remains rejected; run-winning and unregister-winning interleavings are deterministic and leave no dangling pointer; and non-BUSY teardown failure retains the entry for diagnosis. Preserve the existing global protocol-owner drain regression as a separate path.
+
+This is a design proposal to implement and test, not a source/API implementation claim. It resolves the lifetime shape without selecting HTTP timeout or memory-budget values.
+
+### Bounded upstream and security-advisory gap review (2027-01-02)
+
+Inspected the pinned references relevant to this owner:
+
+- Nginx 1.30.4 `src/http/ngx_http_request.c`: request-line/header processing, request termination/finalization, and keep-alive/connection close paths.
+- Nginx 1.30.4 `src/http/ngx_http_request_body.c`: body read callbacks, body discard, and read-timeout handling.
+- Nginx 1.30.4 `src/event/ngx_event_openssl.c`: TLS handshake/read/write event handling.
+- Tomcat 11.0.25 `Http11InputBuffer.parseRequestLine()`, `parseHeaders()`, and `endRequest()`; `Http11Processor.service()`, `endRequest()`, and `recycle()`; and `AbstractEndpoint.shutdownExecutor()`.
+
+Applicable findings: phase-specific read timeouts and keep-alive timing are distinct; parser buffers may contain bytes for a pipelined next request; response/request finalization and body discard are lifecycle transitions, not merely parser operations; and an error path should not blindly consume an arbitrarily large rejected upload. Tomcat's processor disables input swallowing after an error state before request completion. These are review prompts, not code to copy: Ckarta's authority is RFC 9112 plus its own borrowed-span/acknowledgement contract, and the Windows implementation retains one Winsock/IOCP/TLS I/O owner rather than adopting Nginx event APIs or Tomcat's Java `ByteBuffer` model. This slice changes no Java/JNI/JVM behavior, so no OpenJDK/HotSpot trace is required.
+
+Reviewed the official Nginx security-advisory index: https://nginx.org/en/security_advisories.html (NGINX, “nginx security advisories”; accessed 2027-01-02). Relevant regression prompts include CVE-2026-137663 (request-body discard/use-after-free), CVE-2026-118899 (TLS 1.3 request-body read loop), CVE-2026-141128 (TLS 1.3 keep-alive failure), and CVE-2026-97629 (TLS session-ticket forgery). Translate these only into Ckarta-specific tests for borrow-safe body cancellation, bounded progress/terminal loops, TLS keep-alive teardown, and the existing disabled-ticket policy. The advisories do not establish Ckarta exposure, reachability, or equivalence; each Ckarta issue requires independent source and test analysis.
+
+Unresolved product policy remains explicit: handshake/header/body-total/body-idle/keep-alive durations and valid ranges; whether body-total time counts server-side backpressure; request-body ceiling; global native-memory ceiling; and public configuration ownership/defaults. RFC 9112 does not prescribe these operational values. Do not copy Nginx/Tomcat defaults or hard-code guessed values. The initial 128 KiB per-owner reservation (64 KiB TLS plaintext ring plus 64 KiB ingress staging) is an allocation-accounting floor for the current component shape, not a selected global budget or request-body limit.
+
 ### Required regressions before production admission
 
 - Manual-reset event: plaintext already queued before wait, completion between NEED_INPUT and wait, coalesced completions, event reset after final drain, peer close/failure wake, and WAIT_FAILED diagnostic path.

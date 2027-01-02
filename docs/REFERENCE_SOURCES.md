@@ -858,3 +858,11 @@ Applicability to Ckarta:
 - These timeout values are owned by the connection/event loop, not by the parser input buffer. The new component only exposes a transport event and NEED_INPUT; it has no timer callback, deadline clock or timeout state. The eventual UCRT64 IOCP protocol owner must arm/cancel handshake, header, body-progress/idle and keep-alive deadlines and route expiry through the existing cancellation/drain contract.
 - The 64 KiB staging cap and BODY acknowledgement backpressure only bound transient per-connection plaintext storage. They do not impose an aggregate request-body quota, a Content-Length maximum, a decoded chunked-body maximum at this adapter boundary, or total active-connection memory budget. Production admission must reject oversized declared lengths before streaming, count decoded bytes across BODY spans for chunked input, enforce per-request/global budgets, and stop acknowledging while downstream work is blocked.
 - Ckarta does not copy NGINX's event timers or Tomcat's Java socket wrapper. The eventual IOCP event owner will implement equivalent policy using Win32 waitable timers/timer queue or the project's existing timer abstraction, after an owned timer API is selected and documented. No timer implementation was added in this slice.
+
+
+### Nginx security-advisory history
+
+Official index: https://nginx.org/en/security_advisories.html  
+Publisher/title: NGINX, “nginx security advisories”. Accessed 2027-01-02.
+
+For the TLS/HTTP event-owner review, the index was used to derive regression prompts for request-body discard lifetime (CVE-2026-137663), TLS 1.3 request-body read progress (CVE-2026-118899), TLS 1.3 keep-alive teardown (CVE-2026-141128), and TLS session-ticket handling (CVE-2026-97629). These advisories describe Nginx issues and do not establish Ckarta exposure, reachability, or implementation equivalence. Ckarta-specific conclusions require independent source-path and regression evidence.

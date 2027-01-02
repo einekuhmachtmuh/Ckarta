@@ -2,30 +2,35 @@
 
 ## Slice
 
-Verified the protocol-owner shutdown integration at the current branch head and completed the design/acceptance plan for the next TLS/HTTP single-consumer event owner. No source code was changed in this slice because the production timeout/configuration contract and per-connection cancellation ownership are not yet settled.
+Refreshed the live UCRT64-dev baseline, verified exact-head Windows CI, and resolved the next source prerequisite into a concrete per-connection coordinator unregister/retirement design. This remains a documentation/design slice; no source or tests changed because the coordinator ownership contract must be implemented and verified before the deadline-driven event owner can safely reclaim a registered ingress object.
 
-## Baseline and startup
+## Baseline and mandatory startup
 
-- Branch: UCRT64-dev.
-- Exact branch HEAD at session start: 8be0006fbf6caaa6f12419369778c1bbc01f481e.
-- Compare against prior verified source baseline 5da7ae3a8b5756197b8e983d4b6333c01a05ee15: 16 commits ahead, zero behind.
-- No open PRs were returned. The GitHub integration does not expose a recursive repository-tree/working-tree listing; no local tree status is claimed.
-- Followed WORKING_RULES MANDATORY STARTUP and the routed canonical owners. Read the prior sanitizer log and inspected the ingress/transport, HTTP input/parser/chunked sources, tests and build scripts.
+- Branch: `UCRT64-dev`.
+- Exact live HEAD: `697c704278080272869397e6ef9c89fdcfc068fe`.
+- Recursive Git tree: 292 entries, not truncated.
+- Compared with prior recorded HEAD `8be0006fbf6caaa6f12419369778c1bbc01f481e`: 13 commits ahead, 0 behind; intervening changes are documentation-only.
+- Branch search included `UCRT64-dev`, `main`, and historical Codex branches. No open PRs were returned.
+- Read root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, and `docs/WORK_STATE.md`; routed the task through CONNECTION_OWNERSHIP, CORE_CONFIGURATION_CANDIDATES, HTTP_FRAMING_POLICY, SECURITY_BASELINE, THREAD_MODEL, EVENT_BACKEND, BUILD_SYSTEM, REFERENCE_SOURCES and EVIDENCE_AND_VERIFICATION.
+- Read the checked-in `log/sanitizer.log`. It predates current HEAD's workflow #1505 and is not used as evidence for that run.
+- GitHub connector exposes the remote branch/tree/files but not a local checkout working-tree status. No local cleanliness claim is made.
 
 ## Verification
 
-- Exact-head workflow #1492 / ID 53205615323 passed on 8be0006fbf6caaa6f12419369778c1bbc01f481e.
-- UCRT64/OpenJDK 21: environment verification, Debug build/test, Release build, clean and post-job cleanup passed. The log includes the protocol-owner drain and TLS/HTTP ingress markers plus Debug/Release CKARTA_BUILD_OK.
-- CLANG64 ASan/UBSan passed with CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25.
-- This is hosted Windows CI evidence. No local MSYS2 UCRT64/CLANG64 execution is claimed.
+- Exact-head workflow #1505 / ID 53221646264 passed on HEAD `697c704278080272869397e6ef9c89fdcfc068fe`.
+- UCRT64/OpenJDK 21: environment verification, Debug build/test, Release build, clean and post-job cleanup passed. The job log contains the protocol-owner and TLS/HTTP ingress markers plus Debug/Release `CKARTA_BUILD_OK`.
+- CLANG64 ASan/UBSan passed with `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
+- This is hosted Windows CI, not a local MSYS2 UCRT64/CLANG64 execution.
+- No fuzz campaign, TSan, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.
 
 ## Design work recorded
 
-- Added the canonical event-owner plan to CONNECTION_OWNERSHIP.md: single-consumer ownership; manual-reset transport event semantics; lock-free wait/recheck; monotonic phase deadlines; body quota accounting; global memory reservations; downstream backpressure; response-drain-aware HTTP/1.1 reuse; timeout/cancellation ownership; and the required regression matrix.
-- Cross-referenced the plan from HTTP_FRAMING_POLICY.md, SECURITY_BASELINE.md, THREAD_MODEL.md and EVENT_BACKEND.md.
-- Updated WORK_STATE.md with the exact-head #1492 result and the next-work gate. DOCUMENT_MAP.md was unchanged because existing ownership/routing is sufficient.
-- Two issues prevent responsible source implementation now: timeout/body/memory values in CORE_CONFIGURATION_CANDIDATES.md are not committed public configuration, and ck_net_iocp_network_shutdown_run() drains the whole process rather than one connection. The current coordinator stores raw owner pointers and has no per-owner unregister/drain API. A per-connection timeout must not invoke the global drain or destroy an owner while its pointer remains registered. These decisions must be settled before implementing the deadline callback/retirement path.
+- Inspected the exact coordinator/ingress code. `active_calls` serializes coordinator registration, process-wide run and destroy. The protocol-owner table retains raw ingress pointers; successful ingress shutdown zeroes the ingress object; no per-owner unregister currently exists.
+- Added a concrete proposed `ck_net_iocp_network_shutdown_unregister_tls_http_ingress()` contract to CONNECTION_OWNERSHIP.md. It reuses the coordinator's exclusive gate, retains entries on BUSY/error, clears the pointer only after successful ingress shutdown, reuses empty slots, and defines both orderings of the unregister-vs-global-run race. Added the corresponding regression matrix. This API is not yet implemented.
+- Completed a bounded review of pinned Nginx request/body/TLS event sources and Tomcat HTTP input/processor/endpoint lifecycle sources. The Nginx advisory index was reviewed for request-body discard lifetime, TLS 1.3 body-read progress, TLS keep-alive teardown and session-ticket regression prompts. These are test-design prompts only; no Ckarta vulnerability or equivalence is inferred.
+- No OpenJDK/HotSpot source trace was required because this slice is native C and changes no Java/JNI/JVM behavior.
+- No timeout, body, or global memory defaults were selected. The operational values and body-total behavior during server-side backpressure remain product policy decisions, not RFC-mandated values.
 
-## Next step
+## Next implementation step
 
-Commit the HTTP timeout/body/memory policy values and configuration ownership, then define a per-connection terminal/retirement transition that safely reconciles the registered protocol-owner table. After that, implement the event/wakeup owner and its deadline/quota/backpressure tests. Keep production listener admission disabled until the production response/Servlet and startup/rollback gates are also satisfied.
+Implement and test the per-owner unregister/retirement API before adding deadline callbacks. Preserve the existing global protocol-owner drain regression and add BUSY/retry, pointer clearing, slot reuse, duplicate registration and both run/unregister race schedules. Then implement the single-consumer event owner. Keep production listener admission disabled until timeout/body/memory policy, response/Servlet integration and startup rollback gates are complete.

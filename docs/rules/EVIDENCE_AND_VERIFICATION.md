@@ -47,6 +47,8 @@ Linux epoll/io_uring 歷史比較不是 UCRT64 product benchmark gate。UCRT64 c
 
 ## 22. CI 與 reproducibility policy
 
+Documentation-only changes MUST NOT trigger or manually dispatch/re-run build workflows when no program source, tests, build scripts, workflow/build configuration, or other build-affecting inputs changed. Configure `push` and `pull_request` workflows with `paths-ignore` for documentation and generated logs; retain `workflow_dispatch` for deliberate verification. Mixed documentation and build-affecting changes still run the normal gates. Path-filtered workflows do not create check runs; before making CI a required branch-protection check, provide a separately successful neutral check or revise the requirement so documentation-only changes are not left pending.
+
 CI environment 是工程 contract 的一部分。不得依賴 moving compiler default、moving Java default、moving OS image 或未固定 dependency 產生無法解釋的 semantics 差異。
 
 workflow SHOULD 記錄 Windows runner image、java -version、javac -version、compiler version/target、Windows version/build 與 dependency/version information。

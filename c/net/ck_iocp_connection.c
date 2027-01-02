@@ -292,12 +292,13 @@ int ck_net_connection_test_set_max_send_chunk_size(
 #endif
 
 static int ck_net_connection_post_receive_admitted(
-	ck_net_connection_t *connection)
+	ck_net_connection_t *connection, DWORD receive_length)
 {
 	ck_net_io_operation_t *operation;
 	int result;
 
-	if (connection == NULL || !connection->initialized)
+	if (connection == NULL || !connection->initialized || receive_length == 0U
+			|| receive_length > CK_NET_RECEIVE_BUFFER_SIZE)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
@@ -307,13 +308,13 @@ static int ck_net_connection_post_receive_admitted(
 	{
 		return -ERROR_NOT_ENOUGH_MEMORY;
 	}
-	operation->buffer = (char *)malloc(CK_NET_RECEIVE_BUFFER_SIZE);
+	operation->buffer = (char *)malloc((size_t)receive_length);
 	if (operation->buffer == NULL)
 	{
 		free(operation);
 		return -ERROR_NOT_ENOUGH_MEMORY;
 	}
-	operation->buffer_length = CK_NET_RECEIVE_BUFFER_SIZE;
+	operation->buffer_length = receive_length;
 	operation->base.kind = CK_NET_OPERATION_RECEIVE;
 	operation->connection = connection;
 	operation->generation = connection->generation;
@@ -351,11 +352,14 @@ static int ck_net_connection_post_receive_admitted(
 	return result;
 }
 
-int ck_net_connection_post_receive(ck_net_connection_t *connection)
+int ck_net_connection_post_receive_limited(
+	ck_net_connection_t *connection, DWORD receive_length)
 {
 	int result;
 
-	if (connection == NULL || !connection->initialized)
+	if (connection == NULL || !connection->initialized
+			|| receive_length == 0U
+			|| receive_length > CK_NET_RECEIVE_BUFFER_SIZE)
 	{
 		return -ERROR_INVALID_PARAMETER;
 	}
@@ -364,9 +368,16 @@ int ck_net_connection_post_receive(ck_net_connection_t *connection)
 	{
 		return result;
 	}
-	result = ck_net_connection_post_receive_admitted(connection);
+	result = ck_net_connection_post_receive_admitted(
+			connection, receive_length);
 	ck_net_runtime_submission_leave(connection->runtime);
 	return result;
+}
+
+int ck_net_connection_post_receive(ck_net_connection_t *connection)
+{
+	return ck_net_connection_post_receive_limited(
+			connection, CK_NET_RECEIVE_BUFFER_SIZE);
 }
 
 static int ck_net_connection_post_send_admitted(ck_net_connection_t *connection,

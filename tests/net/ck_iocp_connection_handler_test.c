@@ -104,6 +104,8 @@ int main(void)
 	int retire_result;
 	char response_bytes[8];
 	char extra_byte;
+	DWORD bounded_received = 0U;
+	DWORD bounded_receive_length;
 
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
@@ -155,6 +157,14 @@ int main(void)
 	assert(ck_net_connection_clear_completion_handler(&connection,
 			ck_net_connection_handler_gate, &context) == -ERROR_BUSY);
 
+	assert(ck_net_connection_post_receive_limited(&connection, 0U)
+			== -ERROR_INVALID_PARAMETER);
+	assert(ck_net_connection_post_receive_limited(&connection,
+			CK_NET_RECEIVE_BUFFER_SIZE + 1U) == -ERROR_INVALID_PARAMETER);
+	assert(connection.receive_active == 0);
+	assert(InterlockedCompareExchange(
+			&connection.outstanding_operations, 0, 0) == 0);
+
 	/* A half-close must wait for the entire partial-send chain to retire. */
 	assert(ck_net_connection_test_set_max_send_chunk_size(&connection, 2U)
 			== 0);
@@ -188,7 +198,7 @@ int main(void)
 			== -WSAESHUTDOWN);
 
 	/* SD_SEND leaves the existing RECEIVE direction available. */
-	assert(ck_net_connection_post_receive(&connection) >= 0);
+	assert(ck_net_connection_post_receive_limited(&connection, 3U) >= 0);
 	{
 		size_t response_length = 0U;
 		while (response_length < sizeof(response_bytes))
@@ -203,14 +213,36 @@ int main(void)
 	assert(memcmp(response_bytes, "RESPONSE", sizeof(response_bytes)) == 0);
 	assert(recv(client_socket, &extra_byte, 1, 0) == 0);
 	assert(send(client_socket, "LATE", 4, 0) == 4);
+	while (bounded_received < 3U)
+	{
+		bounded_receive_length = 3U - bounded_received;
+		assert(ck_net_connection_post_receive_limited(&connection,
+				bounded_receive_length) >= 0);
+		assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+		assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+		assert(kind == CK_NET_OPERATION_RECEIVE);
+		assert(ck_net_connection_retire(&completion, &io_result) == 1);
+		assert(io_result.kind == CK_NET_OPERATION_RECEIVE
+				&& io_result.error == ERROR_SUCCESS
+				&& io_result.bytes_transferred > 0U
+				&& io_result.bytes_transferred <= bounded_receive_length
+				&& io_result.buffer_capacity == bounded_receive_length
+				&& memcmp(io_result.buffer, "LATE" + bounded_received,
+						io_result.bytes_transferred) == 0);
+		bounded_received += io_result.bytes_transferred;
+		ck_net_io_result_release(&io_result);
+	}
+
+	assert(ck_net_connection_post_receive_limited(&connection, 1U) >= 0);
 	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
 	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
 	assert(kind == CK_NET_OPERATION_RECEIVE);
 	assert(ck_net_connection_retire(&completion, &io_result) == 1);
 	assert(io_result.kind == CK_NET_OPERATION_RECEIVE
 			&& io_result.error == ERROR_SUCCESS
-			&& io_result.bytes_transferred == 4U
-			&& memcmp(io_result.buffer, "LATE", 4U) == 0);
+			&& io_result.bytes_transferred == 1U
+			&& io_result.buffer_capacity == 1U
+			&& memcmp(io_result.buffer, "E", 1U) == 0);
 	ck_net_io_result_release(&io_result);
 
 	assert(ck_net_connection_post_receive(&connection) >= 0);
@@ -267,6 +299,7 @@ int main(void)
 	assert(CloseHandle(context.return_event));
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 
+	printf("CKARTA_IOCP_CONNECTION_RECEIVE_LENGTH_LIMIT_OK\n");
 	printf("CKARTA_IOCP_CONNECTION_TCP_INFO_OK\n");
 	printf("CKARTA_IOCP_CONNECTION_COMPLETION_HANDLER_PIN_OK\n");
 	return 0;

@@ -90,6 +90,9 @@ typedef enum ck_net_submission_result
  * pipelined requests. A request-associated SEND copies its immutable request,
  * owner and lifetime identity; NULL is for connection-level transport sends. */
 int ck_net_connection_post_receive(ck_net_connection_t *connection);
+/* Submit one RECEIVE with a caller-bounded buffer length (1..16 KiB). */
+int ck_net_connection_post_receive_limited(
+		ck_net_connection_t *connection, DWORD receive_length);
 int ck_net_connection_post_send(ck_net_connection_t *connection,
 		const ck_net_request_identity_t *request_identity,
 		const void *data, size_t length);

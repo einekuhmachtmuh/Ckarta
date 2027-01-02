@@ -4,9 +4,21 @@ on:
   push:
     branches:
       - UCRT64-dev
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'WORKING_RULES'
+      - 'secure_advice.txt'
+      - 'log/**'
   pull_request:
     branches:
       - UCRT64-dev
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - 'WORKING_RULES'
+      - 'secure_advice.txt'
+      - 'log/**'
   workflow_dispatch:
 
 jobs:

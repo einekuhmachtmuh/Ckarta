@@ -191,6 +191,8 @@ The diagnostic gate does not build/instrument the product executable or instrume
 
 The Windows workflow acceptance sequence is: verify the UCRT64/JDK environment, run Debug build/tests, build Release, clean generated outputs, then complete all post-job cleanup. A build/test claim applies only to the exact source/test commit named by the workflow's `head_sha`. Current pass/fail state belongs in `WORK_STATE.md`; dated run and failure provenance belongs in `WORK_LOG.md`.
 
+Automatic `push` and `pull_request` runs use `paths-ignore` for Markdown files, `docs/`, the root `WORKING_RULES`, `secure_advice.txt` and generated `log/` files. A mixed change still triggers CI when any changed path is outside this documentation-only set. Keep build-affecting configuration, tests, scripts, source and workflow files outside the ignore set; do not ignore arbitrary text/data paths. `workflow_dispatch` remains available for an explicitly justified manual verification. A path-filtered workflow is not created at all, so skipped-check behavior must be considered before making this workflow a required branch-protection check.
+
 The PowerShell isolated-PATH probe is a separate manual check:
 
 ```powershell

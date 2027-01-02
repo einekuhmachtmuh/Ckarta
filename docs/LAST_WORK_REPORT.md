@@ -2,37 +2,33 @@
 
 ## Slice delivered
 
-Implemented pre-response peer TCP half-close handling in the TLS transport and added two managed TLS/IOCP loopback scenarios. A follow-on design review clarified the ownership and byte-cap work required before the separate post-response staged raw TCP drain can be implemented. Production listener/application integration remains out of scope for this slice.
+Added a length-limited RECEIVE submission primitive to the existing Winsock/IOCP connection owner and prevented documentation-only commits from starting the UCRT64 build/sanitizer workflow. The staged raw TCP drain itself remains blocked on product resource-policy decisions.
 
-## Implemented behavior
+## Implementation
 
-- A successful zero-byte RECEIVE records transport_eof_pending. In HANDSHAKING, EOF is still forwarded to the TLS BIO immediately so an incomplete handshake fails. Once the transport enters OPEN, TCP EOF remains pending while the pump drains available TLS plaintext into the existing bounded ring.
-- ck_net_iocp_tls_transport_read_plaintext() forwards the pending EOF to the TLS BIO only after the ring is empty and the HTTP consumer requests more input. A TLS read without peer close_notify still fails closed; TCP FIN is not relabelled as a TLS alert.
-- A complete HTTP message returns MESSAGE_COMPLETE before the next read, allowing the response owner to send the final response after client TCP SD_SEND shutdown. Once Connection: close is committed, ingress closing prevents parsing an already-buffered next request.
-- Managed scenario 21 covers a complete close-request, a pipelined second request, TCP half-close, exact final response delivery and no later request exposure. Scenario 22 covers incomplete headers plus TCP FIN, producing TRANSPORT_ERROR / ERROR_INVALID_DATA, no request exposure and no synthetic 408/413.
-- The implementation retains the existing TLS transport lock, RECEIVE chain, completion handler, lease and callback/retirement lifetime. No new worker, socket, completion route, lock or public API was added.
+- Added `ck_net_connection_post_receive_limited(connection, receive_length)`, accepting 1..16,384 bytes. The operation allocation, `WSABUF.len` and retired result capacity use the same bound.
+- Preserved `ck_net_connection_post_receive()` as the full-size compatibility wrapper. Both entry points share the existing runtime admission and one RECEIVE chain; no second socket, WSARecv owner, completion route, worker, lock or reclamation mechanism was added.
+- Extended the connection-handler loopback to reject zero/oversized lengths and to read the first three bytes of `LATE` under a cumulative three-byte bound before reading its final byte with a one-byte request. The test tolerates legitimate provider partial completions and checks that no result exceeds its requested capacity. Success marker: `CKARTA_IOCP_CONNECTION_RECEIVE_LENGTH_LIMIT_OK`.
+- Added the documentation-only Actions rule to `WORKING_RULES` and its detailed owner. The build workflow now ignores Markdown, `docs/`, root `WORKING_RULES`, the root security-review text and generated logs for push/PR triggers; explicit manual dispatch remains available. Workflow skips do not produce check runs, so any later required-check branch protection needs a compatible neutral gate or policy adjustment.
 
-## Next staged-drain design findings
+## Remaining staged-drain gates
 
-- Managed ingress copies its caller-supplied timeout policy by value. Its single protocol consumer already owns absolute GetTickCount64() deadlines and nearest-deadline event waits without holding locks. Reuse this as the candidate wait owner, but add a separate raw-drain progression path after CLOSE_REQUIRED; the HTTP next_event_wait API is terminal and must not parse discarded bytes.
-- The HTTP memory budget accounts bytes, not concurrent drains. The process network shutdown coordinator performs terminal abort/teardown, not live drain admission. Use a separate process-wide active-drain budget if simultaneous drains are capped.
-- The current connection receive API has no length parameter and always submits its 16 KiB RECEIVE buffer. A strict discard-byte cap requires bounding WSABUF length to the remaining allowance before WSARecv on the existing single RECEIVE chain; checking only completed bytes permits one-buffer overshoot.
-- Before coding the raw-drain state, settle immutable drain-policy ranges and configuration owner, active-drain budget capacity and no-capacity fallback, whether ACK polling is retained, and the terminal UNCONFIRMED outcome when a deadline/byte cap ends before ACK. Do not invent defaults or copy NGINX/Tomcat values.
+The API is a strict receive-submission building block, not the drain implementation. Still unresolved: immutable total/idle deadline and byte-cap ranges/default authority, process-wide active-drain budget and exhausted-admission fallback, whether to retain ACK polling and its owner/interval, and the terminal UNCONFIRMED outcome. Raw discard, cancellation/retirement tests, and the later `CLOSE_REQUIRED` integration remain future slices. Production listener admission remains disabled.
 
-## Canonical documents updated
+The review reused RFC 9112 §9.6 and the pinned NGINX 1.30.4/Tomcat 11.0.25 implementation paths already recorded in the canonical research documents. No upstream defaults were adopted; the referenced NGINX advisories do not establish Ckarta exposure.
 
-- HTTP_RESPONSE_STATE.md: records the candidate process/per-connection policy, wait owner, admission and exact receive-length design.
-- CONNECTION_OWNERSHIP.md: records the fixed 16 KiB RECEIVE limit and the single-chain requirement for exact byte-cap enforcement.
-- THREAD_MODEL.md: clarifies component-level response owner status and the candidate single-consumer deadline/event wait.
-- WORK_STATE.md: records successful exact-head CI and the next design/implementation order.
-- WORK_LOG.md: appends this ownership and receive-length research.
-- LAST_WORK_REPORT.md: refreshed this handoff.
-- DOCUMENT_MAP.md: unchanged; canonical ownership/routing did not move.
+## Canonical documents
+
+- `WORKING_RULES`: global no-Actions rule for documentation-only changes.
+- `docs/rules/EVIDENCE_AND_VERIFICATION.md`: detailed trigger policy and skipped-check caveat.
+- `docs/BUILD_SYSTEM.md`: exact push/PR path filters and manual override.
+- `docs/CONNECTION_OWNERSHIP.md`: limited RECEIVE submission, buffer and result lifetime contract.
+- `docs/HTTP_RESPONSE_STATE.md`: updated staged-close implementation boundary/order.
+- `docs/WORK_STATE.md`: current implementation, remaining gates and verification status.
+- `docs/WORK_LOG.md`: append-only slice record.
+- `docs/LAST_WORK_REPORT.md`: this handoff.
+- `docs/DOCUMENT_MAP.md`: unchanged; canonical ownership/routing did not move.
 
 ## Verification
 
-Source/test HEAD 166ce5fba2ff5cb41ef159d3b4662513d999e0b6 passed exact-head GitHub Actions workflow #1594 / ID 53306959096 (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53306959096). UCRT64/OpenJDK 21 passed Build and test, Release build and cleanup; both new half-close scenario markers were present in the UCRT64 log. CLANG64 ASan/UBSan passed all 25 tests, including both new scenario markers, and emitted CKARTA_CLANG64_ASAN_UBSAN_OK.
-
-Documentation-aligned HEAD 77da6b6ecbeece0708e245d06399c35fc6c9c58a passed exact-head GitHub Actions workflow #1595 / ID 53307330609 (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53307330609) in both UCRT64 and CLANG64 jobs.
-
-No local MSYS2/UCRT64 or CLANG64 build/test was run. No build/sanitizer log files in the repository were rewritten with hosted output.
+Hosted exact-head GitHub Actions for the source/test/workflow commit: PENDING at write time. Both UCRT64/OpenJDK 21 build/test and CLANG64 ASan/UBSan are expected because source, tests and workflow configuration changed. Local MSYS2/UCRT64 and CLANG64 tests were NOT RUN. Existing `log/compile.log` and `log/sanitizer.log` were read before implementation; neither was rewritten with unverified or hosted output.

@@ -27,6 +27,7 @@ WORK SAFELY
 05) Keep one canonical owner for each lasting rule, design, research conclusion, and current status. Cross-reference instead of duplicating content.
 06) Read back changes and verify the actual diff, links, indexes, and affected documents.
 07) External citations and premise audits MUST follow docs/rules/EVIDENCE_AND_VERIFICATION.md, including its source-reliability, peer-review, URL/metadata, quotation/translation, cross-check, and limitation rules.
+08) Skip GitHub Actions for documentation-only changes: when no program source, tests, build scripts, workflow/build configuration, or other build-affecting inputs change, do not dispatch or rerun a build workflow. Keep push/pull_request path filters aligned; retain workflow_dispatch for an explicit verification need.
 
 DOCUMENT STANDARDS
 01) Before editing or adding a Markdown document, follow docs/MARKDOWN_LATEX_RULES.txt.

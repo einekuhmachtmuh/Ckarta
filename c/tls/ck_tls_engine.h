@@ -79,6 +79,7 @@ typedef struct ck_tls_session
 	int transport_eof;
 	int peer_closed;
 	int local_shutdown_started;
+	int local_shutdown_complete;
 	int write_pending;
 	int failed;
 	int lock_initialized;
@@ -198,8 +199,17 @@ ck_tls_result_t ck_tls_session_write_plaintext(ck_tls_session_t *session,
 ck_tls_result_t ck_tls_session_notify_transport_eof(
 		ck_tls_session_t *session);
 
-/* Perform the TLS close_notify exchange. COMPLETE means both directions have
- * exchanged close_notify; the caller still owns the underlying SOCKET. */
+/*
+ * Start a server-initiated local TLS shutdown. CK_TLS_OK means the local
+ * close_notify has been accepted by the TLS output BIO; it does not wait for
+ * the peer alert or close the SOCKET. Drain pending ciphertext before the
+ * caller closes the underlying connection. WANT results must be retried after
+ * the corresponding transport progress, with no application writes in between.
+ */
+ck_tls_result_t ck_tls_session_shutdown_local(ck_tls_session_t *session);
+
+/* Perform the peer-close TLS shutdown exchange. COMPLETE means both directions
+ * have exchanged close_notify; the caller still owns the underlying SOCKET. */
 ck_tls_result_t ck_tls_session_shutdown(ck_tls_session_t *session);
 
 /* Negotiated metadata is available only after a successful handshake. */

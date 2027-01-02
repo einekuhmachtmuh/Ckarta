@@ -619,7 +619,8 @@ static uint64_t test_tls_transport_write_fence(
 
 static void run_tls_transport_loopback(int protocol_version,
 		const char *server_name, const char *ip_address, int address_family,
-		size_t expected_host_index, const char *origin_host,
+		size_t expected_host_index, int test_local_graceful_close,
+		const char *origin_host,
 		const char *origin_authority, const char *absolute_target,
 		const char *mismatched_authority)
 {
@@ -890,7 +891,26 @@ static void run_tls_transport_loopback(int protocol_version,
 			printf("CKARTA_IOCP_TLS_TRANSPORT_WRITE_FENCE_OK\n");
 		}
 	}
-	if (expected_host_index == 1U)
+	if (test_local_graceful_close)
+	{
+		char unexpected_data;
+		int read_result;
+
+		assert(ck_net_iocp_tls_transport_graceful_close(
+				&ingress.transport) == 0);
+		read_result = SSL_read(client_ssl, &unexpected_data,
+				(int)sizeof(unexpected_data));
+		assert(read_result == 0);
+		assert(SSL_get_error(client_ssl, read_result)
+				== SSL_ERROR_ZERO_RETURN);
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(&ingress), 5000U)
+				== WAIT_OBJECT_0);
+		assert(ck_net_iocp_tls_transport_state(&ingress.transport)
+				== CK_NET_TLS_TRANSPORT_LOCAL_CLOSING);
+		printf("CKARTA_IOCP_TLS_TRANSPORT_GRACEFUL_CLOSE_NOTIFY_OK\n");
+	}
+	else if (expected_host_index == 1U)
 	{
 		request_length = (size_t)snprintf(request, sizeof(request),
 				"GET /wrong-host HTTP/1.1\r\nHost: %s:8443\r\n\r\n",
@@ -1004,17 +1024,20 @@ static void run_tls_transport_loopback(int protocol_version,
 		}
 	}
 
-	result = SSL_shutdown(client_ssl);
-	assert(result == 0 || result == 1);
-	if (result == 0)
+	if (!test_local_graceful_close)
 	{
-		memset(request, 0, sizeof(request));
-		result = SSL_read(client_ssl, request, (int)sizeof(request));
-		assert(result == 0);
-		assert(SSL_get_error(client_ssl, result) == SSL_ERROR_ZERO_RETURN);
-		assert(SSL_shutdown(client_ssl) == 1);
+		result = SSL_shutdown(client_ssl);
+		assert(result == 0 || result == 1);
+		if (result == 0)
+		{
+			memset(request, 0, sizeof(request));
+			result = SSL_read(client_ssl, request, (int)sizeof(request));
+			assert(result == 0);
+			assert(SSL_get_error(client_ssl, result) == SSL_ERROR_ZERO_RETURN);
+			assert(SSL_shutdown(client_ssl) == 1);
+		}
 	}
-	if (expected_host_index == 2U)
+	if (expected_host_index == 2U && !test_local_graceful_close)
 	{
 		wait_for_tls_http_protocol_error(&ingress, 400U);
 		printf("CKARTA_IOCP_TLS_HTTP_CLOSE_NOTIFY_INCOMPLETE_400_OK\n");
@@ -1026,7 +1049,9 @@ static void run_tls_transport_loopback(int protocol_version,
 				== WAIT_OBJECT_0);
 	}
 	assert(ck_net_iocp_tls_transport_state(&ingress.transport)
-			== CK_NET_TLS_TRANSPORT_PEER_CLOSED);
+			== (test_local_graceful_close
+					? CK_NET_TLS_TRANSPORT_LOCAL_CLOSING
+					: CK_NET_TLS_TRANSPORT_PEER_CLOSED));
 
 	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
 	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
@@ -1813,17 +1838,20 @@ static void run_managed_tls_http_owner(unsigned scenario)
 int main(void)
 {
 	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL,
-			AF_INET, 1U, "LOCALHOST", "LOCALHOST:00008443",
+			AF_INET, 1U, 0, "LOCALHOST", "LOCALHOST:00008443",
 			"https://LOCALHOST:08443/path", "www.example.com");
 	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "127.0.0.1",
-			AF_INET, 0U, "127.0.0.1", "127.0.0.1:8443",
+			AF_INET, 0U, 0, "127.0.0.1", "127.0.0.1:8443",
 			"https://127.0.0.1:08443/path", "localhost");
-	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "::1", AF_INET6, 0U,
+	run_tls_transport_loopback(TLS1_3_VERSION, NULL, "::1", AF_INET6, 0U, 0,
 			"[::1]", "[::1]:8443",
 			"https://[0:0:0:0:0:0:0:1]:08443/path", "localhost");
 	run_tls_transport_loopback(TLS1_3_VERSION, "www.example.com", NULL,
-			AF_INET, 2U, "www.example.com", "www.example.com:8443",
+			AF_INET, 2U, 0, "www.example.com", "www.example.com:8443",
 			"https://www.%65xample.com:08443/path", "localhost");
+	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL,
+			AF_INET, 1U, 1, "LOCALHOST", "LOCALHOST:00008443",
+			"https://LOCALHOST:08443/graceful-close", "www.example.com");
 	run_managed_tls_http_owner(1U);
 	run_managed_tls_http_owner(2U);
 	run_managed_tls_http_owner(3U);

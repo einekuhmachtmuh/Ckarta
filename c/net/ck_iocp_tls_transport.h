@@ -15,7 +15,8 @@ typedef enum ck_net_tls_transport_state
 	CK_NET_TLS_TRANSPORT_HANDSHAKING = 1,
 	CK_NET_TLS_TRANSPORT_OPEN = 2,
 	CK_NET_TLS_TRANSPORT_PEER_CLOSED = 3,
-	CK_NET_TLS_TRANSPORT_FAILED = 4
+	CK_NET_TLS_TRANSPORT_LOCAL_CLOSING = 4,
+	CK_NET_TLS_TRANSPORT_FAILED = 5
 } ck_net_tls_transport_state_t;
 
 /*
@@ -59,6 +60,7 @@ typedef struct ck_net_iocp_tls_transport
 	int transport_eof_pending;
 	int transport_eof_signalled;
 	int shutdown_complete;
+	int local_shutdown_complete;
 	int close_after_send;
 	int socket_close_started;
 	int initialized;
@@ -182,6 +184,16 @@ ck_net_tls_transport_state_t ck_net_iocp_tls_transport_state(
 int ck_net_iocp_tls_transport_get_error(
 		ck_net_iocp_tls_transport_t *transport,
 		char *buffer, size_t capacity);
+
+/*
+ * Initiate server-side close_notify after all application writes and outbound
+ * fences have drained. The transport sends the alert through its existing
+ * serialized SEND owner, closes the SOCKET after local SEND completion, and
+ * retires any cancelled RECEIVE completion before destroy. This does not wait
+ * for a peer close_notify and the connection cannot be reused.
+ */
+int ck_net_iocp_tls_transport_graceful_close(
+		ck_net_iocp_tls_transport_t *transport);
 
 /*
  * Fail closed and initiate socket cancellation. Returns -ERROR_BUSY if

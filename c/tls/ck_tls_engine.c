@@ -1168,6 +1168,62 @@ ck_tls_result_t ck_tls_session_notify_transport_eof(
 	return CK_TLS_OK;
 }
 
+ck_tls_result_t ck_tls_session_shutdown_local(ck_tls_session_t *session)
+{
+	SSL *ssl;
+	int result;
+	ck_tls_result_t mapped;
+
+	if (session == NULL || !session->initialized)
+	{
+		return CK_TLS_INVALID;
+	}
+	EnterCriticalSection(&session->lock);
+	if (session->local_shutdown_complete)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_OK;
+	}
+	if (session->write_pending)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_BUSY;
+	}
+	if (session->failed || !session->handshake_complete)
+	{
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_INVALID;
+	}
+
+	ssl = (SSL *)session->native_ssl;
+	session->local_shutdown_started = 1;
+	ERR_clear_error();
+	result = SSL_shutdown(ssl);
+	if (result >= 0)
+	{
+		/* Zero means our close_notify is sent; do not wait for the peer. */
+		session->local_shutdown_complete = 1;
+		if (result == 1)
+		{
+			session->peer_closed = 1;
+		}
+		LeaveCriticalSection(&session->lock);
+		return CK_TLS_OK;
+	}
+
+	mapped = ck_tls_map_ssl_failure(session, result, "SSL_shutdown(local)");
+	if (mapped == CK_TLS_WANT_READ
+			&& (SSL_get_shutdown(ssl) & SSL_SENT_SHUTDOWN) != 0)
+	{
+		/* The local alert is already in the output BIO; only peer input is
+		 * missing, which is irrelevant when the connection will not be reused. */
+		session->local_shutdown_complete = 1;
+		mapped = CK_TLS_OK;
+	}
+	LeaveCriticalSection(&session->lock);
+	return mapped;
+}
+
 ck_tls_result_t ck_tls_session_shutdown(ck_tls_session_t *session)
 {
 	SSL *ssl;

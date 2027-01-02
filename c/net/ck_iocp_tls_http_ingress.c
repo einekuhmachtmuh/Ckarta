@@ -1074,7 +1074,8 @@ int ck_net_iocp_tls_http_ingress_shutdown(
 	if (owner->transport.initialized)
 	{
 		state = ck_net_iocp_tls_transport_state(&owner->transport);
-		if (state != CK_NET_TLS_TRANSPORT_PEER_CLOSED)
+		if (state != CK_NET_TLS_TRANSPORT_PEER_CLOSED
+				&& state != CK_NET_TLS_TRANSPORT_LOCAL_CLOSING)
 		{
 			result = ck_net_iocp_tls_transport_abort(&owner->transport,
 					ERROR_OPERATION_ABORTED,

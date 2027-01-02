@@ -20,7 +20,7 @@ This is not the request-bound TLS HTTP response adapter. It does not bind a pars
 - CLANG64 ASan/UBSan job in the same workflow: success, with marker `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
 - UCRT64 logs included the transport/ingress regression markers plus `CKARTA_BUILD_OK mode=debug` and `CKARTA_BUILD_OK mode=release`.
 
-The current branch head is `8d7848a1de695104de8e5ac8ad45546614f6333c`. Its difference from the tested implementation commit is limited to a test comment and documentation/status reconciliation; no executable C logic or test assertion changed. Exact-head workflow #1560 / ID `53277383976` is still in progress at this report's cutoff. The intermediate docs-only #1559 / ID `53277178768` is also in progress. Do not describe #1560 as passed until its exact result is observed.
+After the tested implementation commit `69d4f576...`, follow-up commit `8d7848a1...` changed only a test comment and documentation/status; commit `6b6231d...` changed only status/report documentation. No executable C logic or test assertion changed after #1558. Workflow #1559 / ID `53277178768` completed successfully. Workflows #1560 / ID `53277383976` (test-comment/status follow-up) and #1561 / ID `53277522298` (verification-record update) were in progress at this report's cutoff. The source/test result remains tied specifically to #1558 on the code-bearing commit.
 
 No local MSYS2/UCRT64 build was run in the user's local checkout; the GitHub Actions runs are hosted verification, not local verification. No unobserved test output was written to `log/compile.log` or `log/sanitizer.log`.
 

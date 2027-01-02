@@ -2,31 +2,45 @@
 
 ## Delivered
 
-Added concurrent active-drain admission coverage and persisted the staged-drain transport event seam. The first hosted CI run exposed an unrelated but real TOCTOU flaw in an existing TLS fence test; that test is corrected in the latest source commit. Raw TCP discard and `CLOSE_REQUIRED` integration remain unimplemented.
+Added concurrent admission coverage for the staged TCP-drain budget, corrected a pre-existing test TOCTOU assumption exposed by the first sanitizer run, completed the exact-head CI cycle, and selected the next transport mailbox/wakeup contract. This slice changes tests and documents only; raw TCP discard and `CLOSE_REQUIRED` integration remain unimplemented.
 
-## Concurrent budget test
+## Concurrent active-drain admission test
 
-- Added an event-gated Windows worker test in `tests/net/ck_iocp_tls_transport_test.c`.
-- Sixteen worker threads are created before a shared manual-reset event releases them to contend for a budget with capacity four.
-- The assertions require exactly four successful reservations, twelve `ERROR_NOT_ENOUGH_MEMORY` outcomes, zero unexpected results, and an active count of four; slots are released only after all workers exit.
+- Added an event-gated Windows test in `tests/net/ck_iocp_tls_transport_test.c`.
+- Sixteen worker threads are created before one shared manual-reset event releases them to contend for a budget with capacity four.
+- Assertions require exactly four successful reservations, twelve `ERROR_NOT_ENOUGH_MEMORY` results, zero unexpected results, and an active count of four. Slots are released after all workers exit.
 - Marker: `CKARTA_TLS_HTTP_DRAIN_BUDGET_CONCURRENT_ADMISSION_OK`.
 
-## CI failure and correction
+## CI and test correction
 
-- Workflow #1601 / run `53314520078` ran on source/test commit `f1f9a0402599017ae4261bbadec9eb99508e9998`.
-- UCRT64/OpenJDK 21 passed Debug build/tests, Release build and cleanup; the UCRT64 log contains the new concurrent-admission marker.
-- CLANG64 ASan/UBSan failed in the existing `test_tls_transport_write_fence()` at a pre-existing assertion that required `release_outbound_fence()` to return BUSY after a separate `outbound_fence_drained()` query returned false.
-- The two calls lock independently. A successful SEND completion can occur between the query and release, so release may correctly return success. The test was corrected to accept BUSY if the fence remains pending at release or success if completion wins the race; it avoids releasing the same fence twice.
-- No production transport behavior was changed. The corrected source/test commit is pushed; its exact-head hosted CI is pending. No local MSYS2/UCRT64 or CLANG64 tests were run.
+- The first run #1601 / ID `53314520078` passed UCRT64 but CLANG64 failed at an existing test assertion that assumed `release_outbound_fence()` must return BUSY after a separate `outbound_fence_drained()` query returned false.
+- The two calls hold the transport lock separately; SEND completion may win between them, so release may correctly succeed. Updated the test to accept BUSY while still pending or success if completion wins, without double release. No production transport semantics changed.
+- Corrected exact-head workflow #1602 / ID `53315100814` PASSED on source/test SHA `9c82e17b9049afdc7ac2df9cc94c81192f9506e8`.
+- UCRT64/OpenJDK 21: environment verification, Debug build/tests, Release build, and cleanup all passed. The log contains the new concurrent-admission marker and Debug/Release build markers.
+- CLANG64 ASan/UBSan: all 25 instrumented native executables passed. The log contains the new concurrent-admission marker and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
+- [Workflow #1602](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53315100814) verifies the exact source/test SHA above. No local MSYS2/UCRT64 or CLANG64 tests were run.
 
-## Staged-drain integration boundary
+## Staged-drain transport design gate
 
-Source tracing confirms the current `LOCAL_CLOSING` completion path discards a successful already-pending RECEIVE without raw-byte accounting or rearming another RECEIVE; the TLS pump closes the SOCKET after local TLS shutdown and SEND/ciphertext retirement. The existing plaintext/terminal event remains signalled in `LOCAL_CLOSING`. Ingress `response_drained(owner, 0)` marks the owner closing, and the current managed wait API then rejects calls. These facts are recorded in `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, and WORK_STATE §19. The drain event/reset/acknowledgement and transport-to-consumer publication contract remains OPEN; do not connect `CLOSE_REQUIRED` to current fast-close.
+Source tracing confirms current `LOCAL_CLOSING` discards a successful in-flight RECEIVE without raw-byte accounting/rearm and closes the socket after local TLS shutdown/SEND retirement; it does not perform `SD_SEND` plus raw discard. The existing plaintext/terminal event is sticky in `LOCAL_CLOSING`, and ingress `response_drained(owner, 0)` makes the owner closing so the current wait API rejects further calls.
 
-## Canonical files
+Audited the branch-specific event consumers. Keep the legacy plaintext event (ingress wait/tests) and write event (response-owner WANT/fence progress) contracts unchanged; non-TLS connection-consumer events are separate.
 
-Updated `HTTP_RESPONSE_STATE.md`, `WORK_STATE.md`, `WORK_LOG.md`, and this handoff. `CONNECTION_OWNERSHIP.md` already contains the source-traced event/retirement boundary. `DOCUMENT_MAP.md` is unchanged because ownership did not move.
+Selected the next source design: a transport-owned manual-reset `drain_event` plus a single-result completion mailbox. The pinned completion callback publishes bytes/error/EOF/retirement tick under transport lock, while callback-pinned, and signals the event. The callback releases raw data without feeding OpenSSL/HTTP. The single ingress consumer takes the mailbox and resets the event under the same lock; it waits outside locks if empty. This prevents a completion between the empty check and wait from being lost. Do not rearm the sole limited RECEIVE until the result is consumed. Ingress owns limits, active admission and deadlines; transport/connection owns the socket, sole RECEIVE chain, mailbox/event and callback/result/lease retirement. TLS alert SEND must retire before `shutdown(SD_SEND)`; drain slot release follows terminal close and full IOCP retirement.
+
+This is a documented contract, not an implementation claim. `CLOSE_REQUIRED` remains disconnected and production listener admission remains disabled.
+
+## Canonical documents
+
+Updated:
+- `docs/HTTP_RESPONSE_STATE.md`: exact CI evidence, transport event seam and selected mailbox/wakeup contract.
+- `docs/CONNECTION_OWNERSHIP.md`: transport mailbox/event ownership, callback and retirement ordering.
+- `docs/WORK_STATE.md`: §§18–21, including CI success and selected architecture.
+- `docs/WORK_LOG.md`: CI and event-consumer audit record.
+- `docs/LAST_WORK_REPORT.md`: this handoff.
+
+`docs/DOCUMENT_MAP.md` is unchanged because no canonical ownership or routing moved.
 
 ## Next
 
-Wait for corrected exact-head hosted CI. Then finish the event/wakeup and transport-to-consumer ownership design before implementing policy/budget attachment, bounded raw discard on the sole RECEIVE chain, deadlines/byte cap and IOCP retirement tests. Production listener admission remains disabled.
+Implement the mailbox/drain-event contract and bounded raw progression on the existing sole RECEIVE chain; test admission fallback, exact byte/deadline boundaries, EOF/error/cancellation and complete IOCP retirement; only then connect response-owner `CLOSE_REQUIRED`. Keep production listener admission disabled until later production gates pass.

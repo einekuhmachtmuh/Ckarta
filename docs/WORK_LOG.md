@@ -2133,3 +2133,14 @@ Limits retained:
 - CLANG64 log failed in the existing `test_tls_transport_write_fence()` at the assertion expecting `release_outbound_fence()` to return BUSY after a separate `outbound_fence_drained()` query returned false. The two calls lock independently; a successful SEND completion can happen between them, making release success valid. This is a test TOCTOU race, not an observed failure of the concurrent budget reserve operation.
 - Updated the test to accept BUSY only if still pending at release, or success if SEND completion wins before release. It tracks whether the fence has already been released to prevent duplicate release. No production code changed.
 - Updated `HTTP_RESPONSE_STATE.md`, `WORK_STATE.md`, and this log. The next exact-head CI result is pending. No local tests were run.
+
+## 2027-01-02 — Corrected exact-head CI passed and drain mailbox design selected
+
+- Exact source/test SHA `9c82e17b9049afdc7ac2df9cc94c81192f9506e8` passed GitHub Actions workflow #1602 / run `53315100814` (https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53315100814).
+- UCRT64/OpenJDK 21 passed environment verification, Debug build/tests, Release build and generated-build cleanup. The UCRT64 log contains `CKARTA_TLS_HTTP_DRAIN_BUDGET_CONCURRENT_ADMISSION_OK`, `CKARTA_BUILD_OK mode=debug` and `CKARTA_BUILD_OK mode=release`.
+- CLANG64 ASan/UBSan passed all 25 instrumented native executables; its log contains both `CKARTA_TLS_HTTP_DRAIN_BUDGET_CONCURRENT_ADMISSION_OK` and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
+- The run includes the test-only fix for the fence query/release TOCTOU exposed in #1601. No production transport code changed in this slice.
+- Completed the source/test consumer audit: ingress and TLS tests consume the manual-reset plaintext event; the response owner exposes the TLS write event for WANT/fence progress; non-TLS connection-consumer events are separate. Existing event contracts must remain unchanged.
+- Selected and documented a separate transport-owned manual-reset drain event plus one-result mailbox. The callback publishes bytes/error/EOF/retirement tick under transport lock while callback-pinned; the single consumer takes the mailbox and resets the event under the same lock, preventing lost wakeups. Only after the result is taken may ingress rearm the existing single limited RECEIVE. Full lifecycle ordering is recorded in `HTTP_RESPONSE_STATE.md` and `CONNECTION_OWNERSHIP.md`.
+- Updated `WORK_STATE.md` through §21 and replaced `LAST_WORK_REPORT.md`. `DOCUMENT_MAP.md` remains unchanged because canonical file ownership/routing did not change.
+- CI applies to exact source/test SHA above. The current commit is documentation-only and changes no source/test input. No local MSYS2/UCRT64 or CLANG64 tests were run.

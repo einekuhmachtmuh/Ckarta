@@ -2088,3 +2088,12 @@ Limits retained:
 - Rechecked pinned NGINX 1.30.4 `ngx_http_set_lingering_close()`, `ngx_http_lingering_close_handler()`, and `ngx_ssl_shutdown()`; Tomcat 11.0.25 `Http11Processor.endRequest()`, `Http11InputBuffer.endRequest()`, and identity/chunked filter `end()`. The former provides an implementation comparison for TLS shutdown, write-half-close and bounded raw discard; the latter confirms rejected-body swallowing is distinct from TCP drain. No defaults or event mechanisms copied. Existing NGINX advisory findings remain test inspiration, not exposure evidence.
 - Documentation owners updated: `HTTP_RESPONSE_STATE.md` (protocol/policy), `CONNECTION_OWNERSHIP.md` (RECEIVE/budget/lease lifetime), `WORK_STATE.md` (current gate), and `LAST_WORK_REPORT.md` (handoff). `DOCUMENT_MAP.md` unchanged because ownership/routing did not move. No source/test files changed.
 - Verification boundary: source/test parent HEAD `745aae03670a534edd4b58604ae1ec12605a4608` passed exact-head workflow #1599 / ID `53311481754`; the docs-only branch HEAD `6fc5d6de0aa97d7c4679c439e39f084cf1a8c24e` has no check runs by the path-filter rule. No local MSYS2/UCRT64 or CLANG64 tests were run. GitHub integration cannot inspect local working-tree state.
+
+
+## 2027-01-02 — Add staged-drain policy validation and active admission budget
+
+- Added `ck_net_tls_http_drain_policy_t` and `ck_net_tls_http_drain_policy_validate()` for finite positive total/idle deadlines and raw-byte cap, enforcing idle <= total and representability limits.
+- Added `ck_net_tls_http_drain_budget_t` with a fixed process-wide active-drain capacity and Interlocked compare/exchange reserve/release. Destroy is BUSY while active slots remain; underflow and exhausted capacity are rejected.
+- Added `test_staged_drain_policy_and_budget()` in the existing TLS/HTTP transport test executable. It covers valid/invalid policy, capacity exhaustion, BUSY destroy, release underflow, slot reuse and final destroy. It does not yet cover concurrent admission or ingress-owner integration.
+- Updated `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `WORK_STATE.md` and this handoff. `DOCUMENT_MAP.md` remains unchanged; ownership routing is unchanged.
+- Exact source/test commit `7fc59adac1a0d0507b2207612fc4f4cbb7e6f428` triggered workflow #1600 / ID `53313085288`. At documentation time, both UCRT64 Build and test and CLANG64 ASan/UBSan test stages were still running; result PENDING. Previous exact-head workflow #1599 passed. No local tests were run.

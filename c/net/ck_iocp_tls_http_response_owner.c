@@ -201,7 +201,7 @@ int ck_net_iocp_tls_http_response_owner_prepare(
 }
 
 static int ck_net_tls_http_response_owner_finish_fence(
-		ck_net_tls_http_response_owner_t *owner,
+		ck_net_iocp_tls_http_response_owner_t *owner,
 		ck_net_iocp_tls_http_ingress_t *ingress)
 {
 	int is_drained = 0;

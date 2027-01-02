@@ -1241,7 +1241,7 @@ int ck_net_iocp_tls_http_ingress_shutdown(
 	owner->staging = NULL;
 	if (owner->memory_reserved)
 	{
-		result = ck_net_tls_http_memory_release(owner->memory_budget,
+		result = ck_net_tls_http_memory_budget_release(owner->memory_budget,
 				owner->memory_reservation_bytes);
 		if (result != 0)
 		{

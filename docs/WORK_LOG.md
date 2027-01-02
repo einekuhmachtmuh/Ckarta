@@ -1937,3 +1937,12 @@ Limits retained:
 - Updated HTTP_RESPONSE_STATE.md, CONNECTION_OWNERSHIP.md, BUILD_SYSTEM.md, WORK_STATE.md and LAST_WORK_REPORT.md. DOCUMENT_MAP.md unchanged because canonical ownership/routing did not move.
 - Exact-head CI for response-owner source/test/doc commits is pending. No local MSYS2/UCRT64 build/test was run.
 - Remaining work includes production request registry/token issuance, worker/Servlet wiring, full status/error and cancellation regressions, and RFC 9112 §9.6 staged TCP close/read-drain before invoking graceful TLS local-close.
+
+
+## 2027-01-02 — Fix response-owner compile errors found by exact-head CI
+
+- Exact-head workflow #1576 / ID 53292664191 on HEAD `3cdf8cd2b0e2d9d7bf6c25764c21dd1a491db7ed` failed both UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan at C compile time.
+- UCRT64 reported an implicit declaration/undefined reference for `ck_net_tls_http_memory_release` in ingress shutdown. The memory-budget API had been exported/renamed to `ck_net_tls_http_memory_budget_release` for the response owner, but one shutdown call site still used the old static helper name.
+- Both compilers also rejected the response-owner fence helper parameter type `ck_net_tls_http_response_owner_t`; the declared type is `ck_net_iocp_tls_http_response_owner_t`. Corrected the helper signature. No state-machine semantics or public response-owner behavior changed.
+- While correcting status, removed a duplicated TLS transport paragraph from WORK_STATE and recorded the exact #1576 compile failure. Exact-head rerun is pending; no local MSYS2/UCRT64 test is claimed.
+

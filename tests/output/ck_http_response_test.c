@@ -159,6 +159,111 @@ static void test_header_serialization(void)
 	assert(memcmp(output, expected, output_length) == 0);
 }
 
+static void test_head_representation_length(void)
+{
+	static const unsigned char representation[] = "representation";
+	ck_http_response_t response;
+	unsigned char output[CK_HTTP_RESPONSE_HEADER_BUFFER_BYTES];
+	size_t output_length = 0;
+
+	/* An application may know the selected representation length without
+	 * staging the representation body for a HEAD response. */
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_content_length(&response, 123U) == 0);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish_head(&response) == 0);
+	assert(ck_http_response_state(&response) == CK_HTTP_RESPONSE_FINISHED);
+	assert(ck_http_response_body_length(&response) == 0U);
+	assert(response.content_length == 123U);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Content-Length: 123\r\n") != NULL);
+
+	/* If representation bytes were staged to determine their size, finalization
+	 * derives the length but does not suppress or discard the staged bytes. */
+	ck_http_response_init(&response);
+	assert(ck_http_response_write_body(&response, representation,
+			sizeof(representation) - 1U) == 0);
+	assert(ck_http_response_finish_head(&response) == 0);
+	assert(response.content_length == sizeof(representation) - 1U);
+	assert(ck_http_response_body_length(&response)
+			== sizeof(representation) - 1U);
+
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_content_length(&response, 4U) == 0);
+	assert(ck_http_response_write_body(&response, representation, 3U) == 0);
+	assert(ck_http_response_finish_head(&response) == -2);
+	assert(ck_http_response_state(&response) == CK_HTTP_RESPONSE_FAILED);
+}
+
+static void test_head_status_specific_lengths(void)
+{
+	ck_http_response_t response;
+	unsigned char output[CK_HTTP_RESPONSE_HEADER_BUFFER_BYTES];
+	size_t output_length = 0;
+
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_status(&response, 204U) == 0);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish_head(&response) == 0);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Content-Length:") == NULL);
+
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_status(&response, 205U) == 0);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish_head(&response) == 0);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Content-Length: 0\r\n") != NULL);
+
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_status(&response, 205U) == 0);
+	assert(ck_http_response_set_content_length(&response, 1U) == 0);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish_head(&response) == -2);
+	assert(ck_http_response_state(&response) == CK_HTTP_RESPONSE_FAILED);
+
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_status(&response, 304U) == 0);
+	assert(ck_http_response_set_content_length(&response, 123U) == 0);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish_head(&response) == 0);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Content-Length: 123\r\n") != NULL);
+
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_status(&response, 304U) == 0);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish_head(&response) == 0);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Content-Length:") == NULL);
+}
+
+static void test_force_connection_close_override(void)
+{
+	ck_http_response_t response;
+	unsigned char output[CK_HTTP_RESPONSE_HEADER_BUFFER_BYTES];
+	size_t output_length = 0;
+
+	ck_http_response_init(&response);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish(&response) == 0);
+	assert(response.connection_close == 0);
+	assert(ck_http_response_serialize_headers_with_close(&response, 1,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Connection: close\r\n") != NULL);
+	assert(response.connection_close == 0);
+	assert(ck_http_response_serialize_headers_with_close(&response, 2,
+			output, sizeof(output), &output_length) == -1);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Connection: close") == NULL);
+}
+
 int main(void)
 {
 	test_response_lifecycle();
@@ -168,5 +273,8 @@ int main(void)
 	test_invalid_status();
 	test_status_specific_content_semantics();
 	test_header_serialization();
+	test_head_representation_length();
+	test_head_status_specific_lengths();
+	test_force_connection_close_override();
 	return 0;
 }

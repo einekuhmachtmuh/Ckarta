@@ -41,6 +41,18 @@ int ck_http_response_write_body(ck_http_response_t *response,
 		size_t length);
 int ck_http_response_commit(ck_http_response_t *response);
 int ck_http_response_finish(ck_http_response_t *response);
+/* Finalize a HEAD response while retaining selected-representation length. */
+int ck_http_response_finish_head(ck_http_response_t *response);
+/*
+ * Serialize core-generated headers with an immutable caller-side close
+ * override. force_connection_close must be 0 or 1 and does not mutate response.
+ */
+int ck_http_response_serialize_headers_with_close(
+		const ck_http_response_t *response,
+		int force_connection_close,
+		unsigned char *output,
+		size_t capacity,
+		size_t *output_length);
 int ck_http_response_serialize_headers(
 		const ck_http_response_t *response,
 		unsigned char *output,

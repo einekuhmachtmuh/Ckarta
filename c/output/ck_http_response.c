@@ -166,17 +166,61 @@ int ck_http_response_finish(ck_http_response_t *response)
 	return 0;
 }
 
-int ck_http_response_serialize_headers(
+int ck_http_response_finish_head(ck_http_response_t *response)
+{
+	if (response == NULL || response->state != CK_HTTP_RESPONSE_COMMITTED)
+	{
+		return -1;
+	}
+
+	if (!ck_http_response_valid_status(response->status)
+			|| (ck_http_response_status_forbids_body(response->status)
+					&& response->body_length != 0U)
+			|| (response->status == 204U && response->content_length_set)
+			|| (response->status == 205U && response->content_length_set
+					&& response->content_length != 0U)
+			|| (response->content_length_set
+					&& response->content_length > SIZE_MAX)
+			|| (response->status != 204U && response->status != 205U
+					&& response->status != 304U
+					&& response->content_length_set
+					&& response->body_length != 0U
+					&& response->body_length != response->content_length))
+	{
+		ck_http_response_fail(response);
+		return -2;
+	}
+
+	if (response->status == 205U && !response->content_length_set)
+	{
+		response->content_length = 0;
+		response->content_length_set = 1;
+	}
+	else if (response->status != 204U && response->status != 304U
+			&& !response->content_length_set)
+	{
+		response->content_length = (uint64_t)response->body_length;
+		response->content_length_set = 1;
+	}
+
+	response->state = CK_HTTP_RESPONSE_FINISHED;
+	return 0;
+}
+
+int ck_http_response_serialize_headers_with_close(
 	const ck_http_response_t *response,
+	int force_connection_close,
 	unsigned char *output,
 	size_t capacity,
 	size_t *output_length)
 {
 	int length;
+	int connection_close;
 	uint64_t content_length;
 
 	if (response == NULL || output == NULL || output_length == NULL
-			|| capacity == 0 || response->state != CK_HTTP_RESPONSE_FINISHED)
+			|| capacity == 0 || response->state != CK_HTTP_RESPONSE_FINISHED
+			|| (force_connection_close != 0 && force_connection_close != 1))
 	{
 		return -1;
 	}
@@ -187,13 +231,14 @@ int ck_http_response_serialize_headers(
 	{
 		return -1;
 	}
+	connection_close = response->connection_close || force_connection_close;
 	if (response->status == 204U
 			|| (response->status == 304U && !response->content_length_set))
 	{
 		length = snprintf((char *)output, capacity,
 				"HTTP/1.1 %03u \r\n%s\r\n",
 				(unsigned int)response->status,
-				response->connection_close ? "Connection: close\r\n" : "");
+				connection_close ? "Connection: close\r\n" : "");
 	}
 	else
 	{
@@ -207,7 +252,7 @@ int ck_http_response_serialize_headers(
 				"HTTP/1.1 %03u \r\nContent-Length: %llu\r\n%s\r\n",
 				(unsigned int)response->status,
 				(unsigned long long)content_length,
-				response->connection_close ? "Connection: close\r\n" : "");
+				connection_close ? "Connection: close\r\n" : "");
 	}
 	if (length < 0 || (size_t)length >= capacity)
 	{
@@ -216,6 +261,16 @@ int ck_http_response_serialize_headers(
 
 	*output_length = (size_t)length;
 	return 0;
+}
+
+int ck_http_response_serialize_headers(
+	const ck_http_response_t *response,
+	unsigned char *output,
+	size_t capacity,
+	size_t *output_length)
+{
+	return ck_http_response_serialize_headers_with_close(response, 0,
+			output, capacity, output_length);
 }
 
 const unsigned char *ck_http_response_body(

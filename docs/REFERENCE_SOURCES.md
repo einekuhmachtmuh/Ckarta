@@ -847,128 +847,10 @@ Pinned Tomcat 11.0.25 `SSLHostConfig.setHostName()` lowercases host names using 
 
 Normative protocol sources:
 
-- RFC 9112, “HTTP/1.1” (R. Fielding, M. Nottingham and J. Reschke, editors; June 2022), §3.2.2 specifies absolute-form request-target handling: an origin server must use the authority from the request-target and ignore the received Host field for target authority selection; the Host field remains subject to the protocol's validation requirements. §3.2.3 reserves authority-form for CONNECT, where the authority identifies the tunnel destination rather than an HTTP origin. Source: https://www.rfc-editor.org/rfc/rfc9112.html
-- RFC 9110, “HTTP Semantics” (R. Fielding, M. Nottingham and J. Reschke, editors; June 2022), §§4.2.3 and 4.3.1 define URI normalization and origin components. Scheme and host are case-insensitive; an omitted/empty port normalizes to the scheme default, and decimal port spellings with leading zeroes denote the same numeric port. For HTTPS the default port is 443. §15.5.20 defines 421 Misdirected Request for a request the server cannot or will not serve in the current connection context. Source: https://www.rfc-editor.org/rfc/rfc9110.html
-- RFC 3986, “Uniform Resource Identifier (URI): Generic Syntax” (T. Berners-Lee, R. Fielding and L. Masinter; January 2005), §§2.3 and 6.2.2.2 define unreserved characters and normalization of percent-encoded unreserved octets; §§3.2.2–3.2.3 define IPvFuture host literals and the decimal port grammar (port = *DIGIT). Ckarta decodes only those octets for DNS authority comparison; it rejects percent encodings that would introduce reserved or non-ASCII bytes into its configured DNS-name model. Source: https://www.rfc-editor.org/rfc/rfc3986.html
-- Microsoft Learn, “inet_pton function (ws2tcpip.h)”, documents InetPton as parsing IPv4/IPv6 presentation strings into numeric network-address structures. Ckarta uses InetPtonA and compares the resulting address bytes with the configured listener address, rather than comparing textual IPv6 spellings. Source: https://learn.microsoft.com/en-us/windows/win32/api/ws2tcpip/nf-ws2tcpip-inet_pton
+- IETF RFC 9112, R. Fielding, M. Nottingham and J. Reschke, **HTTP/1.1**, June 2022, §§9.3.2, 9.6 and 9.8: https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3.2 ; https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6 ; https://www.rfc-editor.org/rfc/rfc9112.html#section-9.8
+- IETF RFC 8446, E. Rescorla, **The Transport Layer Security (TLS) Protocol Version 1.3**, August 2018, §6.1: https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
 
-Pinned implementation cross-checks (design evidence only; no upstream code was copied):
-
-- NGINX 1.30.4, commit 017cf98dcce217946572a896f0992370475e189f: src/http/ngx_http_parse.c (ngx_http_parse_request_line()) parses request-target forms and authority syntax; src/http/ngx_http_request.c (ngx_http_ssl_servername(), ngx_http_process_request_line(), ngx_http_process_host(), ngx_http_set_virtual_server() and ngx_http_find_virtual_server()) separates TLS SNI selection from HTTP request-host processing and can reject a request authority that conflicts with the selected TLS virtual server using 421. Sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_parse.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c
-- Apache Tomcat 11.0.25, commit cbe6e15ee81e2fc6232954292a80cca5d1e84009: Http11InputBuffer.parseRequestLine() parses the request line; Http11Processor.prepareRequest() recognizes absolute-form and compares target authority with Host, then performs host/port and SNI checks. That Host-equality behavior is not copied as Ckarta's absolute-form routing rule because RFC 9112 requires the origin server to use request-target authority and ignore Host for that selection. Sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11InputBuffer.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java
-
-These standards and source reviews support the contract documented in HTTP_FRAMING_POLICY.md and SECURITY_BASELINE.md; they do not prove production dispatch integration or establish an upstream vulnerability in Ckarta.
-
-### Timeout, slow-input and resource-budget review
-
-Pinned NGINX 1.30.4 at commit `017cf98dcce217946572a896f0992370475e189f`:
-- `src/http/ngx_http_request.c`: `ngx_http_process_request_line()` / `ngx_http_process_request_headers()` and request finalization distinguish header acquisition, request completion and keep-alive/close lifecycle. Header timeout is not restarted by each protocol-layer wake; the keep-alive handler has its own idle timeout.
-- `src/http/ngx_http_request_body.c`: `ngx_http_do_read_client_request_body()` and body discard paths apply body-read progress timing, preserve buffered pipeline bytes after body framing, and make discard/error handling a bounded lifecycle decision.
-- `src/event/ngx_event_openssl.c`: OpenSSL handshake/read/write event paths distinguish WANT_READ/WANT_WRITE from terminal TLS errors and coordinate TLS state with the event loop.
-- Fixed sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request_body.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/event/ngx_event_openssl.c
-
-Pinned Apache Tomcat 11.0.25 at commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`:
-- `java/org/apache/coyote/http11/Http11InputBuffer.java`: `parseRequestLine()`, `parseHeaders()` and `endRequest()` delimit header parsing, body/request completion and buffer recycling while preserving bytes already read beyond the current request.
-- `java/org/apache/coyote/http11/Http11Processor.java`: `service()`, `endRequest()` and `recycle()` separate request processing/response completion from next-request reuse; body swallowing is disabled on error so a rejected upload is not consumed without bound.
-- `java/org/apache/coyote/AbstractProtocol.java`: `connectionTimeout` and `keepAliveTimeout` are distinct waits; upload timeout is a body-progress concern.
-- Fixed sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11InputBuffer.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/AbstractProtocol.java
-
-Normative cross-check: RFC 9112, `https://www.rfc-editor.org/rfc/rfc9112`, especially §§2.2 (message parsing), 6.3 (message body length), 7.1 (chunked transfer coding), 9.3 (persistence) and 9.5 (request smuggling). The implementation keeps parser framing authority separate from application body-byte quota and does not treat a parsed request as permission to reuse the connection before response drain.
-
-Applicability to Ckarta:
-- The new managed ingress owner uses one monotonic `GetTickCount64()` deadline per phase and a borrowed manual-reset event. It does not copy NGINX's event API or Tomcat's Java socket wrappers; the existing Winsock/IOCP/TLS transport remains the sole encrypted-I/O owner.
-- BODY_IDLE is active only while waiting for peer body bytes and is suspended while a BODY span is borrowed under downstream backpressure. BODY_TOTAL's treatment of that backpressure is an explicit caller policy. The exact timeout durations and body ceiling are not selected as public configuration defaults.
-- The 128 KiB reservation is exactly the two fixed buffers (TLS plaintext ring + HTTP staging). It does not include OpenSSL/runtime/OVERLAPPED/connection/metadata allocations and is not a complete process-wide memory bound.
-- Content-Length is checked before exposing headers; chunked quota uses cumulative decoded body octets, not framing. The exact byte limit is accepted. Reuse is gated on a response-drained callback, HTTP/1.1 Connection: close state, and a still-open TLS transport.
-- These references are design/review evidence, not evidence that Ckarta has the same vulnerabilities or should copy upstream defaults. No Java/JNI/JVM source changed in this slice, so no HotSpot trace is required.
-
-### Nginx security-advisory history
-
-Official index: https://nginx.org/en/security_advisories.html  
-Publisher/title: NGINX, “nginx security advisories”. Accessed 2027-01-02.
-
-For the TLS/HTTP event-owner review, the index was used to derive regression prompts for request-body discard lifetime (CVE-2026-137663), TLS 1.3 request-body read progress (CVE-2026-118899), TLS 1.3 keep-alive teardown (CVE-2026-141128), and TLS session-ticket handling (CVE-2026-97629). These advisories describe Nginx issues and do not establish Ckarta exposure, reachability, or implementation equivalence. Ckarta-specific conclusions require independent source-path and regression evidence.
-
-
-### Windows event objects and wait-failure handling
-
-Microsoft Learn, Event Objects (Synchronization):
-https://learn.microsoft.com/en-us/windows/win32/Sync/event-objects
-
-Microsoft Learn, SetEvent function (synchapi.h):
-https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-setevent
-
-Microsoft Learn, ResetEvent function (synchapi.h):
-https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-resetevent
-
-Microsoft Learn, WaitForSingleObject function (synchapi.h):
-https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject
-
-These primary Win32 references define manual-reset event persistence, explicit reset, the wait result values, and retrieval of extended error information with GetLastError after WAIT_FAILED. Ckarta's borrowed plaintext event is a one-consumer state notification, not an I/O completion counter. The application must drain owner state after each wake and must not reset the borrowed event independently of the transport's synchronized predicate update.
-
-
-### OpenSSL application-write retry and Windows overlapped-send contract (2027-01-02)
-
-OpenSSL 4.1 documentation, **SSL_write**:
-https://docs.openssl.org/4.1/man3/SSL_write/
-
-The documented default is all-or-nothing application-write acceptance: successful `SSL_write_ex()` means all requested application bytes were written to the SSL connection unless `SSL_MODE_ENABLE_PARTIAL_WRITE` is enabled. If `SSL_get_error()` returns `SSL_ERROR_WANT_READ` or `SSL_ERROR_WANT_WRITE`, the write must be repeated with the same arguments; unless `SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER` is enabled, that includes the same pointer. Ckarta's current TLS context does not enable partial-write or moving-write-buffer mode, and its engine/transport contract deliberately requires the same pointer, size and unchanged bytes for retries. Source locations: `c/tls/ck_tls_engine.c`, `ck_tls_session_write_plaintext()` and TLS context initialization.
-
-Microsoft Learn, **WSASend function (winsock2.h)**:
-https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasend
-
-The official API documentation states that the WSABUF storage must remain valid for the send operation; overlapped submission may complete immediately or return `WSA_IO_PENDING` and complete later; the eventual completion reports transferred bytes. It also explicitly warns that successful WSASend completion does not establish successful delivery. Ckarta's connection owner retains copied SEND storage and internally continues a logical send after partial physical completions; the TLS fence counts only the final logical IOCP result. Accordingly, Ckarta's `outbound_fence_drained` means **local Winsock/IOCP completion through a byte boundary**, not peer receipt or peer-application processing.
-
-Source-level comparison remains limited to the fixed NGINX 1.30.4 and Tomcat 11.0.25 output paths above. NGINX's `ngx_ssl_write()`/`ngx_ssl_send_chain()` preserve the TLS operation's retry buffer and readiness state; Tomcat's `Http11OutputBuffer.doWrite()/flush()/end()` separates output acceptance/finalization from next-request buffer reuse. Their event-loop and Java buffer abstractions are not copied into Ckarta's Win32/IOCP implementation.
-
-
-
-### TLS shutdown and TCP close semantics (2027-01-02)
-
-OpenSSL 4.1 documentation, **SSL_shutdown**:  
-https://docs.openssl.org/4.1/man3/SSL_shutdown/
-
-OpenSSL documents that `SSL_shutdown()` initiates the local TLS shutdown by sending `close_notify`; return value 0 means the local alert has been sent but the peer alert has not been received, while return value 1 means both directions have exchanged alerts. Negative results require `SSL_get_error()` handling for nonblocking progress. The `SSL_SENT_SHUTDOWN` flag indicates that sending was attempted; it is not proof that sending succeeded. A fast shutdown can close the underlying connection without waiting for the peer only when the peer is not expected to send further data and the connection will not be reused. Ckarta therefore exposes a separate local shutdown method and does not promote the attempt flag to completion. Source locations: `c/tls/ck_tls_engine.c`, `ck_tls_session_shutdown_local()`; `c/net/ck_iocp_tls_transport.c`, `ck_net_iocp_tls_transport_graceful_close()`.
-
-RFC 8446 §6.1, **Alert Protocol — Closure Alerts**:  
-https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
-
-The TLS `close_notify` alert communicates that the sender will not send any more messages. This is distinct from TCP delivery acknowledgement and does not make a local Winsock send completion evidence of peer receipt.
-
-Microsoft Learn, **closesocket function (winsock2.h)**:  
-https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-closesocket
-
-The documented behavior cancels pending overlapped send/receive operations. Completion notification may occur after `closesocket()` returns; the application must retain the WSAOVERLAPPED and associated buffers until the completion is observed. Ckarta's LOCAL_CLOSING path consequently retires an already-pending RECEIVE and requires zero outstanding connection operations/results and active callbacks before transport destruction.
-
-RFC 9112 §§9.6 and 9.8, **Tear-down of the TCP Connection** and **TLS Connection Closure**:  
-https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6  
-https://www.rfc-editor.org/rfc/rfc9112.html#section-9.8
-
-RFC 9112 describes the risk that fully closing TCP while unread inbound data remains can cause a reset and obscure the final response; its staged-close guidance uses a write-side half-close and continued reading before final close. Its TLS discussion separately permits an incomplete close_notify exchange after the HTTP message boundary is known. Ckarta's new LOCAL_CLOSING path is a bounded TLS fast-close plus local full-socket close, not the full staged TCP procedure. A future HTTP response adapter must resolve the staged-close/read-drain policy when pipelined client bytes may already be in flight; no reset-avoidance or peer-ACK guarantee is claimed here.
-
-
-### Bounded upstream review for parser reuse and per-request identity (2027-01-02)
-
-- NGINX 1.30.4, pinned commit `017cf98dcce217946572a896f0992370475e189f`: `src/http/ngx_http_request.c` separates `ngx_http_process_request()`, `ngx_http_set_keepalive()` and `ngx_http_keepalive_handler()`. The keep-alive path explicitly detects already-buffered pipelined bytes before returning to request parsing. This confirms that buffered connection input and the current request lifecycle must be coordinated; it does not provide a durable Ckarta application-request identity or justify retaining a parser pointer.
-  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c#L2097-L2140
-  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c#L3264-L3313
-  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c#L3492-L3523
-- Apache Tomcat 11.0.25, pinned commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`: `Http11Processor.service()` loops through request parsing on a keep-alive connection; `CoyoteAdapter.service()` retrieves or creates and links protocol-side and Catalina request/response objects before invoking the Container Pipeline; `Request.recycle()` resets reusable request state and advances its request ID after a started request. The inspected code supports the need for an internal protocol-to-application handoff and an identity distinct from a reused request object.
-  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java#L260-L350
-  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/Request.java#L1222-L1257
-  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/catalina/connector/CoyoteAdapter.java#L305-L347
-- Adopted: Ckarta's managed ingress owner assigns a monotonically increasing C-only sequence and constructs a fresh caller-owned `ck_request_t` from its current authority-validated parser object. The sequence is paired with immutable connection generation and the existing application identity tuple; parser pointers are not retained.
-- Rejected: copying Tomcat's Java object-pool/type boundaries, its request-ID generator or NGINX's event/pool abstractions. Ckarta keeps its caller-serialized Win32/IOCP owner, existing parser slot and JNI descriptor v2; the sequence does not cross the JNI/Java wire boundary.
-- This is an implementation-reference comparison, not normative HTTP/Servlet evidence. No Java, JNI method, JVM or Servlet semantic behavior changed in this slice, so no OpenJDK/HotSpot execution-path change was required. The native API adds no Win32/Winsock call; existing RFC 9112 close semantics and TLS/IOCP ownership rules remain unchanged.
-
-
-### Staged HTTP/TLS/TCP close and acknowledgement evidence (2027-01-02)
-
-Normative protocol sources:
-
-- IETF RFC 9112, R. Fielding, M. Nottingham and J. Reschke, **HTTP/1.1**, June 2022, §§9.6 and 9.8: https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6 ; https://www.rfc-editor.org/rfc/rfc9112.html#section-9.8
-
-- RFC 9112 §9.3.2 also discusses client TCP half-close: a client that has closed its sending direction may still be waiting for the server response. This is distinct from the TLS closure-alert rules in §9.8: https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3.2
+RFC 9112 §9.3.2 warns that a client that has closed its TCP sending direction may still be waiting for the server response. This HTTP-level half-close condition is distinct from the TLS closure-alert rules in RFC 9112 §9.8 and RFC 8446 §6.1.
 
 Ckarta source/test cross-check for that distinction (inspected 2027-01-02):
 
@@ -976,7 +858,7 @@ Ckarta source/test cross-check for that distinction (inspected 2027-01-02):
 - `c/tls/ck_tls_engine.c`: `ck_tls_session_notify_transport_eof()` calls `BIO_shutdown_wr()` on the transport BIO; it does not represent receipt of TLS `close_notify`.
 - `tests/tls/ck_tls_engine_test.c`: `unexpected_transport_eof_rejected()` expects `CK_TLS_ERROR` from a subsequent `SSL_read_ex()` after transport EOF without a TLS close alert. This is evidence for the tested TLS-engine case only; it is not a test of a fully framed HTTP request followed by TCP FIN and a still-required response.
 
-The missing integration regressions are owned by `HTTP_RESPONSE_STATE.md`. Do not infer that the current transport necessarily loses every already-buffered application byte; the verified gap is that pre-response half-close behavior is not established and that a later TLS read after this EOF notification is an error.- IETF RFC 8446, E. Rescorla, **The Transport Layer Security (TLS) Protocol Version 1.3**, August 2018, §6.1: https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
+The missing integration regressions are owned by `HTTP_RESPONSE_STATE.md`. Do not infer that the current transport necessarily loses every already-buffered application byte; the verified gap is that pre-response half-close behavior is not established and that a later TLS read after this EOF notification is an error.
 
 Microsoft Winsock platform sources:
 

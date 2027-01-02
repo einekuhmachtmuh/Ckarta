@@ -7,7 +7,7 @@ Completed a focused pre-response TCP half-close investigation and persisted the 
 ## Verified current implementation boundary
 
 - `ck_net_connection_shutdown_send()` owns TCP `SD_SEND` through the existing runtime submission gate and connection lock. It requires the logical SEND chain to be idle, rejects later SENDs and leaves RECEIVE available.
-- `ck_net_connection_query_tcp_info()` stores a synchronous, connection-owned `SIO_TCP_INFO` / `TCP_INFO_v0` query. It serializes with socket close and clears the output on failure.
+- `ck_net_connection_query_tcp_info()` provides a synchronous, connection-owned `SIO_TCP_INFO` / `TCP_INFO_v0` query. It serializes with socket close and clears the output on failure.
 - `ck_net_iocp_tls_transport_graceful_close()` remains a TLS fast-close: it generates `close_notify`, completes its local SEND path, then fully closes the SOCKET. There is no staged raw TCP read-drain state.
 - Response-owner `CLOSE_REQUIRED` remains terminal and disconnected from both the fast-close and any staged drain.
 - **Additional pre-response gap:** the TLS RECEIVE callback records a zero-byte RECEIVE as `transport_eof_pending`; the transport pump forwards it to `ck_tls_session_notify_transport_eof()`, which calls `BIO_shutdown_wr()`. The existing TLS-engine test `unexpected_transport_eof_rejected()` expects a later `SSL_read_ex()` to fail with `CK_TLS_ERROR` when no TLS `close_notify` was received. No current regression proves that a complete HTTP request can still receive its final response after the client TCP send-side half-close.
@@ -31,6 +31,6 @@ The separate staged-close policy is still unresolved: total and idle deadlines, 
 
 ## Verification and limitations
 
-At task start, branch `UCRT64-dev` was at `0351f8867e34b2273eae1f0657d9e3e2a67b4b51`; its exact-head push workflow #? / ID `53304351591` completed successfully. This verifies the task-start HEAD only, not the documentation commit created in this slice. The new commit's exact-head workflow must be checked before claiming its CI gate passed.
+At task start, branch `UCRT64-dev` was at `0351f8867e34b2273eae1f0657d9e3e2a67b4b51`; its exact-head push workflow #1590 / ID `53304351591` completed successfully. This verifies the task-start HEAD only, not the documentation commit created in this slice. The new commit's exact-head workflow must be checked before claiming its CI gate passed.
 
 No local MSYS2/UCRT64 or local CLANG64 build/test was run. `log/compile.log` and `log/sanitizer.log` were read but not rewritten with hosted output.

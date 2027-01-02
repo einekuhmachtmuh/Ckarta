@@ -1120,6 +1120,26 @@ static void wait_for_managed_tls_plaintext(
 	}
 }
 
+static void wait_for_managed_tls_transport_eof(
+		ck_net_iocp_tls_http_ingress_t *owner)
+{
+	uint64_t deadline = GetTickCount64() + 5000U;
+
+	for (;;)
+	{
+		int eof_pending;
+		EnterCriticalSection(&owner->transport.lock);
+		eof_pending = owner->transport.transport_eof_pending;
+		LeaveCriticalSection(&owner->transport.lock);
+		if (eof_pending)
+		{
+			return;
+		}
+		assert(GetTickCount64() < deadline);
+		Sleep(1U);
+	}
+}
+
 typedef struct ck_managed_event_gap_test_context
 {
 	SSL *client_ssl;
@@ -1302,7 +1322,9 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		MANAGED_WAIT_FAILED = 17,
 		MANAGED_RESPONSE_PIPELINE = 18,
 		MANAGED_REQUEST_SEQUENCE_EXHAUSTION = 19,
-		MANAGED_RESPONSE_OWNER_PIPELINE = 20
+		MANAGED_RESPONSE_OWNER_PIPELINE = 20,
+		MANAGED_TCP_HALF_CLOSE_RESPONSE_PIPELINE = 21,
+		MANAGED_TCP_HALF_CLOSE_INCOMPLETE_HEADERS = 22
 	};
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -1339,7 +1361,7 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	uint64_t budget_capacity;
 
 	assert(scenario >= MANAGED_HANDSHAKE_TIMEOUT
-			&& scenario <= MANAGED_RESPONSE_OWNER_PIPELINE);
+			&& scenario <= MANAGED_TCP_HALF_CLOSE_INCOMPLETE_HEADERS);
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
 	memset(&registry, 0, sizeof(registry));
@@ -1443,7 +1465,8 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	assert(ck_net_tls_http_memory_budget_destroy(&budget) == 0);
 	memset(&budget, 0, sizeof(budget));
 	budget_capacity = CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES;
-	if (scenario == MANAGED_RESPONSE_OWNER_PIPELINE)
+	if (scenario == MANAGED_RESPONSE_OWNER_PIPELINE
+			|| scenario == MANAGED_TCP_HALF_CLOSE_RESPONSE_PIPELINE)
 	{
 		budget_capacity +=
 				CK_NET_TLS_HTTP_RESPONSE_OWNER_MEMORY_RESERVATION_BYTES;
@@ -2153,6 +2176,148 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	}
 
 
+
+	case MANAGED_TCP_HALF_CLOSE_RESPONSE_PIPELINE:
+	{
+		static const char request_and_pipeline[] =
+				"GET /half-close HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Connection: close\r\n\r\n"
+				"GET /must-not-run HTTP/1.1\r\nHost: localhost:8443\r\n\r\n";
+		static const char expected_response[] =
+				"HTTP/1.1 200 \r\nContent-Length: 8\r\n"
+				"Connection: close\r\n\r\nresponse";
+		ck_net_iocp_tls_http_response_owner_t response_owner;
+		ck_request_t app_request;
+		ck_http_response_t response;
+		int progress_result;
+
+		memset(&response_owner, 0, sizeof(response_owner));
+		assert(ck_net_iocp_tls_http_response_owner_init(
+				&response_owner, &budget) == 0);
+		assert(SSL_write(client_ssl, request_and_pipeline,
+				(int)(sizeof(request_and_pipeline) - 1U))
+				== (int)(sizeof(request_and_pipeline) - 1U));
+		assert(shutdown(client_socket, SD_SEND) == 0);
+		wait_for_managed_tls_plaintext(&ingress,
+				sizeof(request_and_pipeline) - 1U);
+		wait_for_managed_tls_transport_eof(&ingress);
+		assert(ingress.transport.state == CK_NET_TLS_TRANSPORT_OPEN);
+		assert(ingress.transport.transport_eof_pending);
+		assert(!ingress.transport.transport_eof_signalled);
+
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request != NULL);
+		assert(request->connection_close_required);
+		assert(request->target.length == sizeof("/half-close") - 1U);
+		assert(memcmp(request->target.data, "/half-close",
+				sizeof("/half-close") - 1U) == 0);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(ingress.response_pending);
+		assert(ingress.request_sequence == 1U);
+		assert(ingress.staging_size >= sizeof("GET /must-not-run") - 1U);
+		assert(memcmp(ingress.staging, "GET /must-not-run",
+				sizeof("GET /must-not-run") - 1U) == 0);
+
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&app_request, NULL, 0U, 401U, 402U, 403U) == 0);
+		assert(ck_request_begin(&app_request) == 0);
+		ck_http_response_init(&response);
+		assert(ck_http_response_set_status(&response, 200U) == 0);
+		assert(ck_http_response_write_body(&response,
+				(const unsigned char *)"response", 8U) == 0);
+		assert(ck_http_response_finish(&response) == 0);
+		assert(ck_net_iocp_tls_http_response_owner_prepare(
+				&response_owner, &ingress, &app_request, &response) == 0);
+		assert(response_owner.close_after_response);
+		assert(response_owner.serialized_length
+				== sizeof(expected_response) - 1U);
+		assert(memcmp(response_owner.serialized, expected_response,
+				sizeof(expected_response) - 1U) == 0);
+
+		progress_result = drive_managed_tls_http_response_owner(
+				&response_owner, &ingress);
+		assert(progress_result
+				== CK_NET_TLS_HTTP_RESPONSE_PROGRESS_CLOSE_REQUIRED);
+		assert(ck_net_iocp_tls_http_response_owner_state(&response_owner)
+				== CK_NET_TLS_HTTP_RESPONSE_OWNER_CLOSE_REQUIRED);
+		assert(ingress.closing && !ingress.request_exposed
+				&& !ingress.request_bound && !ingress.response_pending);
+		assert(ingress.transport.state == CK_NET_TLS_TRANSPORT_OPEN);
+		assert(ingress.transport.transport_eof_pending);
+		assert(!ingress.transport.transport_eof_signalled);
+		assert(ck_request_finish(&app_request) == 0);
+		read_tls_exact(client_ssl, expected_response,
+				sizeof(expected_response) - 1U);
+
+		observed_event = CK_NET_TLS_HTTP_EVENT_TIMEOUT;
+		request = &ingress.input.request;
+		body_data = (const unsigned char *)"sentinel";
+		body_length = 1U;
+		event_http_status = 99U;
+		event_transport_error = ERROR_INVALID_HANDLE;
+		event_timeout_phase = CK_NET_TLS_HTTP_DEADLINE_HANDSHAKE;
+		result = ck_net_iocp_tls_http_ingress_next_event_wait(&ingress,
+				&observed_event, &request, &body_data, &body_length,
+				&event_http_status, &event_transport_error,
+				&event_timeout_phase);
+		assert(result == -ERROR_INVALID_STATE);
+		assert(observed_event == CK_NET_TLS_HTTP_EVENT_NEED_INPUT);
+		assert(request == NULL && body_data == NULL && body_length == 0U);
+		assert(event_http_status == 0U
+				&& event_transport_error == ERROR_SUCCESS
+				&& event_timeout_phase == CK_NET_TLS_HTTP_DEADLINE_NONE);
+		assert(ingress.request_sequence == 1U);
+		assert(ck_net_iocp_tls_http_response_owner_destroy(
+				&response_owner, &ingress) == 0);
+		assert(ck_net_tls_http_memory_budget_reserved(&budget)
+				== CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES);
+		printf("CKARTA_IOCP_TLS_HTTP_TCP_HALF_CLOSE_RESPONSE_PIPELINE_OK\n");
+		break;
+	}
+
+	case MANAGED_TCP_HALF_CLOSE_INCOMPLETE_HEADERS:
+	{
+		static const char incomplete_request[] =
+				"GET /incomplete HTTP/1.1\r\nHost: localhost:8443\r\n";
+
+		assert(SSL_write(client_ssl, incomplete_request,
+				(int)(sizeof(incomplete_request) - 1U))
+				== (int)(sizeof(incomplete_request) - 1U));
+		assert(shutdown(client_socket, SD_SEND) == 0);
+		wait_for_managed_tls_plaintext(&ingress,
+				sizeof(incomplete_request) - 1U);
+		wait_for_managed_tls_transport_eof(&ingress);
+
+		observed_event = CK_NET_TLS_HTTP_EVENT_NEED_INPUT;
+		request = NULL;
+		body_data = NULL;
+		body_length = 0U;
+		event_http_status = 99U;
+		event_transport_error = ERROR_SUCCESS;
+		event_timeout_phase = CK_NET_TLS_HTTP_DEADLINE_NONE;
+		result = ck_net_iocp_tls_http_ingress_next_event_wait(&ingress,
+				&observed_event, &request, &body_data, &body_length,
+				&event_http_status, &event_transport_error,
+				&event_timeout_phase);
+		assert(result == 0);
+		assert(observed_event == CK_NET_TLS_HTTP_EVENT_TRANSPORT_ERROR);
+		assert(request == NULL && body_data == NULL && body_length == 0U);
+		assert(event_http_status == 0U);
+		assert(event_transport_error == ERROR_INVALID_DATA);
+		assert(event_timeout_phase == CK_NET_TLS_HTTP_DEADLINE_NONE);
+		assert(ingress.transport.state == CK_NET_TLS_TRANSPORT_FAILED);
+		assert(!ingress.request_exposed && !ingress.request_bound);
+		assert(ingress.request_sequence == 0U);
+		printf("CKARTA_IOCP_TLS_HTTP_TCP_HALF_CLOSE_INCOMPLETE_FAIL_CLOSED_OK\n");
+		break;
+	}
+
 	default:
 		assert(0);
 	}
@@ -2246,6 +2411,8 @@ int main(void)
 	run_managed_tls_http_owner(18U);
 	run_managed_tls_http_owner(19U);
 	run_managed_tls_http_owner(20U);
+	run_managed_tls_http_owner(21U);
+	run_managed_tls_http_owner(22U);
 	printf("CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");

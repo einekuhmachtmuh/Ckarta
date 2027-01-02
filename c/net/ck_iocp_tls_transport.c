@@ -12,6 +12,7 @@ static void ck_net_tls_transport_signal_locked(
 		ck_net_iocp_tls_transport_t *transport)
 {
 	if (transport->plaintext_size != 0
+			|| transport->transport_eof_pending
 			|| transport->state == CK_NET_TLS_TRANSPORT_PEER_CLOSED
 			|| transport->state == CK_NET_TLS_TRANSPORT_LOCAL_CLOSING
 			|| transport->state == CK_NET_TLS_TRANSPORT_FAILED
@@ -148,22 +149,6 @@ static void ck_net_tls_transport_pump_locked(
 			}
 		}
 
-		if (transport->transport_eof_pending
-				&& transport->ciphertext_size == 0
-				&& !transport->transport_eof_signalled)
-		{
-			tls_result = ck_tls_session_notify_transport_eof(
-					&transport->session);
-			if (tls_result != CK_TLS_OK)
-			{
-				ck_net_tls_transport_fail_locked(transport,
-						ERROR_INVALID_DATA,
-						ck_tls_session_error(&transport->session));
-				break;
-			}
-			transport->transport_eof_signalled = 1;
-			progressed = 1;
-		}
 
 		if (transport->state == CK_NET_TLS_TRANSPORT_HANDSHAKING)
 		{
@@ -189,6 +174,29 @@ static void ck_net_tls_transport_pump_locked(
 						ERROR_INVALID_DATA,
 						ck_tls_session_error(&transport->session));
 			}
+		}
+
+		/*
+		 * EOF during the TLS handshake cannot be deferred to the HTTP
+		 * consumer. If the final handshake flight completed above, state
+		 * is OPEN and EOF stays pending until plaintext has been consumed.
+		 */
+		if (transport->state == CK_NET_TLS_TRANSPORT_HANDSHAKING
+				&& transport->transport_eof_pending
+				&& transport->ciphertext_size == 0
+				&& !transport->transport_eof_signalled)
+		{
+			tls_result = ck_tls_session_notify_transport_eof(
+					&transport->session);
+			if (tls_result != CK_TLS_OK)
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						ck_tls_session_error(&transport->session));
+				break;
+			}
+			transport->transport_eof_signalled = 1;
+			progressed = 1;
 		}
 
 		if (transport->state == CK_NET_TLS_TRANSPORT_LOCAL_CLOSING
@@ -840,6 +848,46 @@ int ck_net_iocp_tls_transport_read_plaintext(
 	EnterCriticalSection(&transport->lock);
 	/* A read attempt acknowledges the one-shot handshake transition event. */
 	transport->handshake_complete_pending = 0;
+
+	/*
+	 * TCP EOF is not a TLS close_notify. In OPEN state, first drain any
+	 * plaintext already available from OpenSSL. Only an empty read by the
+	 * HTTP consumer forwards EOF into the TLS BIO.
+	 */
+	if (transport->plaintext_size == 0
+			&& transport->state == CK_NET_TLS_TRANSPORT_OPEN
+			&& transport->transport_eof_pending
+			&& !transport->transport_eof_signalled)
+	{
+		ck_tls_result_t tls_result;
+
+		ck_net_tls_transport_pump_locked(transport);
+		if (transport->plaintext_size == 0
+				&& transport->state == CK_NET_TLS_TRANSPORT_OPEN)
+		{
+			tls_result = ck_tls_session_notify_transport_eof(
+					&transport->session);
+			if (tls_result != CK_TLS_OK)
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_INVALID_DATA,
+						ck_tls_session_error(&transport->session));
+			}
+			else
+			{
+				transport->transport_eof_signalled = 1;
+				ck_net_tls_transport_pump_locked(transport);
+				if (transport->state == CK_NET_TLS_TRANSPORT_OPEN
+						&& transport->plaintext_size == 0)
+				{
+					ck_net_tls_transport_fail_locked(transport,
+							ERROR_INVALID_DATA,
+							"TLS peer TCP EOF without close_notify");
+				}
+			}
+		}
+	}
+
 	if (transport->plaintext_size != 0)
 	{
 		size_t amount = capacity < transport->plaintext_size

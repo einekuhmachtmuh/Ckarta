@@ -57,7 +57,9 @@ typedef struct ck_net_iocp_tls_transport
 	DWORD test_partial_send_completions;
 #endif
 	int want_read;
+	/* TCP EOF waits for the HTTP consumer to drain available TLS plaintext. */
 	int transport_eof_pending;
+	/* Set after the pending TCP EOF is forwarded to the TLS BIO. */
 	int transport_eof_signalled;
 	int shutdown_complete;
 	int local_shutdown_complete;

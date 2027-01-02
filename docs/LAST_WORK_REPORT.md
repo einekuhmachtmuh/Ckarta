@@ -1,34 +1,42 @@
 # Latest Work Report — 2027-01-02
 
 ## Slice delivered
-Added the connection-owned `SIO_TCP_INFO` query primitive for `UCRT64-dev` and made the platform compatibility decision needed to expose the API through the pinned MinGW-w64 headers.
 
-## Platform decision
-- Use Winsock `SIO_TCP_INFO` / `TCP_INFO_v0`; do not add a Windows 8/8.1 compatibility shim.
-- Both UCRT64 and CLANG64 compiler profiles define `_WIN32_WINNT=0x0A00` and `NTDDI_VERSION=0x0A000003` (`NTDDI_WIN10_RS2`).
-- Runtime minimum: Windows 10 version 1703 (desktop) / Windows Server 2016.
-- `GetPerTcpConnectionEStats` remains rejected as the default because enabling it requires an Administrators-group caller and IPv4/IPv6 APIs are separate.
+Refined and persisted the RFC 9112 §9.6 staged TCP close/read-drain design gate. This was a documentation/research slice; no source or test code changed because the close-policy values and timer/admission ownership are still undefined.
 
-## Implementation
-- Added `ck_net_connection_query_tcp_info()` to `c/net/ck_iocp_connection.c` and its public declaration to `c/net/ck_iocp_connection.h`.
-- The method passes TCP-info version 0 to synchronous `WSAIoctl(SIO_TCP_INFO)`, returns a complete caller-owned `TCP_INFO_v0`, serializes socket access with `closesocket()` using the existing runtime submission gate and connection lock, clears output on failure, checks returned structure size, and preserves the negative Winsock error.
-- It adds no IOCP operation, completion handler, thread, socket or separate lock. It remains callable after `SD_SEND`; it reports TCP-layer state and does not prove that the remote application consumed the response.
-- Extended `ck_iocp_connection_handler_test` to query a live accepted TCP socket and verify that querying after owner close fails with cleared output. UCRT64 and CLANG64 logs both contain `CKARTA_IOCP_CONNECTION_TCP_INFO_OK`.
+## Verified current implementation boundary
 
-## Repository commits
-- Source/test commit: `0b92fd5804be6361242c265f35c0dfd911634fe7`.
-- Design/document commit: `f0e673bc00969e01ac58836f7d2d23b3f5843e6c`.
-- `DOCUMENT_MAP.md` was not changed because canonical ownership and document routing did not change.
+- `ck_net_connection_shutdown_send()` owns TCP `SD_SEND` through the existing runtime submission gate and connection lock. It requires no active logical SEND, rejects later SEND submissions and leaves RECEIVE admission available.
+- `ck_net_connection_query_tcp_info()` is a synchronous connection-owned `SIO_TCP_INFO` / `TCP_INFO_v0` query. It can be called after `SD_SEND`, serializes with socket close, validates output length, clears output on failure and preserves the Winsock error.
+- `ck_net_iocp_tls_transport_graceful_close()` remains a local TLS fast-close: generate `close_notify`, complete the existing local SEND path, then full `closesocket`. It does not half-close TCP and continue read-drain.
+- The response owner stops at terminal `CLOSE_REQUIRED`. Do not wire it to the current fast-close API.
 
-## Hosted CI verification
-Exact source/test HEAD `0b92fd5804be6361242c265f35c0dfd911634fe7` passed GitHub Actions workflow [#1587](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53300573818) on 2027-01-02.
-- UCRT64 / Windows OpenJDK 21: environment verification, Debug build/test, Release build, PE mitigation audit, recursive PE import-closure audit and generated-build cleanup all passed.
-- CLANG64 / ASan+UBSan: all 25 test executables passed (24 standalone native C tests plus one native JNI integration); the TCP-info regression marker was present.
-- UCRT64 log markers include `CKARTA_IOCP_CONNECTION_TCP_INFO_OK`, `CKARTA_BUILD_OK mode=debug`, `CKARTA_BUILD_OK mode=release`, `CKARTA_PE_MITIGATIONS_OK` and `CKARTA_PE_IMPORT_CLOSURE_OK`.
-- Local MSYS2/UCRT64 and local CLANG64 builds were not run. Existing `log/compile.log` and `log/sanitizer.log` were not rewritten.
+## Research refinements recorded
+
+- RFC 9112 §9.6 permits staged close by write-side half-close followed by continued reads until peer close or reasonable TCP acknowledgement evidence. §9.8 concerns TLS closure alerts, a separate layer.
+- Microsoft Winsock documents the direct peer-EOF sequence: `shutdown(SD_SEND)`, continue `WSARecv` until zero-byte EOF, then `closesocket`. `SD_RECEIVE` is unsuitable because queued or subsequently arriving data can cause reset.
+- A successful `TCP_INFO_v0` snapshot with `BytesInFlight == 0`, after all final response/TLS-alert SENDs have retired and further SENDs are forbidden, remains an optional ACK-branch candidate. It is TCP-layer evidence only and is not proof that the remote application read the response.
+- Pinned NGINX 1.30.4 establishes a useful ordering: TLS shutdown first, raw socket receive restored for bounded lingering discard, then write-side shutdown and fixed-buffer drain under absolute and idle deadlines. Tomcat 11.0.25's `maxSwallowSize` is HTTP request-body policy, not a TCP drain cap. NGINX security advisories are test inspiration, not evidence of Ckarta exposure.
+
+## Canonical documents updated
+
+- `HTTP_RESPONSE_STATE.md`: normative/Windows contract, proposed single-owner transition, EOF-vs-ACK conditions, resource-policy gate, upstream findings and regression/implementation order.
+- `CONNECTION_OWNERSHIP.md`: clarifies that response/close policy is owned by `HTTP_RESPONSE_STATE.md`, while this document owns connection, receive-buffer, callback and lease retirement.
+- `REFERENCE_SOURCES.md`: canonical Microsoft shutdown URL and documented EOF sequence, `TCPSTATE`, more exact NGINX TLS/raw-receive behavior and ACK caveats.
+- `WORK_STATE.md`: current state and remaining gates.
+- `WORK_LOG.md`: append-only record for this slice.
+- `DOCUMENT_MAP.md`: unchanged; no ownership or task-routing change.
 
 ## Remaining gates — do not bypass
-This slice does not implement RFC 9112 staged TCP close/read-drain and does not connect response-owner `CLOSE_REQUIRED` to transport closure. The current TLS local-close API remains a fast-close path and does not prove peer TCP acknowledgement.
-Before transport integration, the project still needs explicit ownership and values/ranges for total drain deadline, per-read idle deadline, maximum discarded bytes, maximum simultaneous draining connections, and behavior when ACK evidence remains unavailable or `BytesInFlight` remains positive at the deadline.
-The transport design must also settle whether post-alert drain reads raw encrypted bytes or uses a TLS-decoded discard sink, while preserving the existing single RECEIVE chain and IOCP retirement lifetimes. Do not copy NGINX/Tomcat defaults or invent product values. `BytesInFlight == 0` remains a candidate TCP acknowledgement condition, not evidence of remote application processing.
-Production listener admission remains disabled until response/Servlet dispatch, startup rollback, coordinator ownership and staged close/read-drain acceptance are complete.
+
+Before implementing transport drain, decide the canonical owner and validated values/ranges for the absolute total deadline, per-read idle deadline, raw discarded-byte cap, process-wide simultaneous-drain budget, ACK poll interval/timer ownership, and fallback when a limit is reached before ACK confirmation. A strict byte cap also requires limiting the next RECEIVE to remaining allowance or explicitly specifying bounded one-buffer overshoot.
+
+The transport should then switch the existing RECEIVE completion path to raw byte discard after local TLS `close_notify` and TCP `SD_SEND`; no further TLS engine, HTTP parser or Java/Servlet processing may occur. Keep the same IOCP receive chain and retain buffers, callbacks and registry lease through final retirement. Required tests include pipelined bytes, pre-response peer half-close, peer EOF, `BytesInFlight` positive/zero/error, caps/deadlines, drain admission exhaustion, outstanding-RECEIVE cancellation and exactly-once release.
+
+Do not adopt NGINX/Tomcat defaults. Do not connect `CLOSE_REQUIRED` to transport close until this acceptance passes. Production listener admission remains disabled.
+
+## Verification
+
+At task start, exact branch HEAD was `74e72445c6d5401503b0f7d5abd943dc45264c6b`; hosted workflow #1589 / ID `53301188849` succeeded for UCRT64/OpenJDK 21 Debug build/test, Release build and cleanup, and CLANG64 ASan/UBSan (25 test executables). That verifies the task-start HEAD, not the documentation commit produced by this slice.
+
+No local MSYS2/UCRT64 or local CLANG64 build/test was run. `log/compile.log` and `log/sanitizer.log` were read and not rewritten with hosted output. Check the push-triggered workflow for the resulting documentation commit before treating that commit as exact-head CI-verified.

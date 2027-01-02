@@ -211,7 +211,7 @@ Component implementation now covers request binding, immutable response serializ
 
 1. Implement the bounded application request registry/token issuer and production worker dispatch; this component validates supplied identity values but does not prove their production issuance.
 2. Wire the response owner into the production per-connection protocol loop and Servlet response facade, preserving process-coordinator registration/unregister and startup rollback.
-3. Resolve and test RFC 9112 §9.6 staged TCP shutdown/read-drain for unread or already-pipelined peer data before connecting `CLOSE_REQUIRED` to `ck_net_iocp_tls_transport_graceful_close()`.
+3. Resolve and test RFC 9112 §9.6 staged TCP shutdown/read-drain for unread or already-pipelined peer data before connecting `CLOSE_REQUIRED` to transport close. The protocol sequence, resource policy, ACK/EOF stop conditions and regression matrix are owned by `HTTP_RESPONSE_STATE.md`; this document remains authoritative for the connection lease, receive buffer, completion callback and retirement lifetimes.
 4. Add response-owner wire/failure regressions for 204/205/304, unknown/derived HEAD length, WANT/fence cancellation, terminal SEND error and 408/413 close-without-response. Distinguish local Winsock completion from peer receipt.
 
 Application response headers, Servlet response facade and production dispatch remain later layers; they must not be folded into the TLS transport. HEAD is implemented at the component response-owner boundary; broader 204/205/304 wire verification remains open. Detailed response semantics and the outbound-fence acceptance condition are owned by `HTTP_RESPONSE_STATE.md`.

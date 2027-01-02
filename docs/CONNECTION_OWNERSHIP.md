@@ -200,6 +200,19 @@ The existing `iocp-tls-transport` test executable now adds nine managed loopback
 This remains component-level. Production `main()` does not assemble/start the listener/router/consumer/TLS owners, production listener admission remains blocked, and the response/status serializer, request identity/Servlet dispatch, principal mapping, startup rollback and full process-memory accounting remain gates. Session resumption/tickets remain disabled until host-bound session identity is designed and tested.
 
 
+### Remaining regressions before production admission
+
+The nine managed-owner loopbacks cover the primary timeout, body-limit, backpressure-pause, keep-alive and close outcomes. The following schedule/boundary tests remain required before production listener admission:
+
+- **Manual-reset event scheduling:** plaintext queued before wait; completion between NEED_INPUT and wait; coalesced completions; final-drain reset; peer-close/failure wake; and an injected WAIT_FAILED path that verifies immediate GetLastError capture.
+- **Deadline boundaries:** absolute header timeout under a slow trickle; simultaneous BODY_TOTAL/BODY_IDLE expiry; expiry racing BODY acknowledgement and transport cancellation; and deadlines with already-buffered pipelined bytes.
+- **Body quota boundaries:** exact chunked decoded-body limit; over-limit chunked body split across multiple BODY spans; integer-boundary Content-Length; and retry/ack schedules that prove decoded bytes are neither omitted nor counted twice.
+- **Memory reservation races:** multiple managed owners competing for the final budget bytes; allocator failure after successful reservation but before/after lease handoff; shutdown with outstanding callbacks/borrows; and exactly-once reservation release on every retryable error path.
+- **Response ordering and persistence:** assert that `next_event_wait()` is blocked while `response_pending`; parse a pipelined next request only after response drain; and verify the future response writer either serializes 408/413 correctly or follows an explicit close policy. Current 408/413 values are event/status outcomes, not wire responses.
+- **Coordinator/event-loop quiescence:** race managed timeout and event-loop shutdown against per-owner unregister; preserve the owner pointer on BUSY/error; and reclaim storage only after API entrants, event waiters, IOCP operations, result references and callbacks have retired.
+
+These are concrete regression gates, not claims that the cases have already been executed. Production integration still separately requires response/status serialization, request identity and Servlet dispatch, principal mapping, startup partial-failure rollback, complete process-wide native-memory accounting, and a reviewed caller/configuration policy. Keep production listener admission disabled until those gates are implemented and verified on exact-head UCRT64 CI.
+
 ### Bounded upstream and security-advisory gap review (2027-01-02)
 
 Inspected the pinned references relevant to this owner:

@@ -1747,3 +1747,9 @@ Limits retained:
 - Re-read `WORK_STATE.md`, `WORK_LOG.md` and `LAST_WORK_REPORT.md` after the source/test CI completed.
 - Recorded workflow #1511 / ID 53234232468 as the exact-head acceptance for source/test commit `6e7f49aea1963c818e550bfd593a62bf136ecbc2`.
 - Clarified that the subsequent branch movement is documentation-only and leaves the already-tested executable source tree unchanged. No additional test result is inferred from the documentation update.
+
+## 2027-01-02 — Preserve explicit remaining regression plan
+
+- Final CONNECTION_OWNERSHIP readback showed that high-level production gates were recorded but the next concurrency/boundary test plan was not explicit enough.
+- Added a canonical pre-admission regression checklist covering manual-reset event schedules, deadline races, multi-span decoded chunk quotas, memory-budget concurrency/rollback, response/pipeline ordering and coordinator/event-loop quiescence.
+- The checklist distinguishes unexecuted tests from the nine loopbacks already verified by workflow #1511; no test coverage is overstated.

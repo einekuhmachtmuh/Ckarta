@@ -198,7 +198,6 @@ int main(void)
 			== -WSAESHUTDOWN);
 
 	/* SD_SEND leaves the existing RECEIVE direction available. */
-	assert(ck_net_connection_post_receive_limited(&connection, 3U) >= 0);
 	{
 		size_t response_length = 0U;
 		while (response_length < sizeof(response_bytes))

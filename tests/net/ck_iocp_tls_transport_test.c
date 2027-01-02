@@ -893,6 +893,408 @@ static void run_tls_transport_loopback(int protocol_version,
 	}
 }
 
+
+static void expect_managed_tls_http_event(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_net_tls_http_ingress_event_t expected,
+		unsigned expected_status,
+		ck_net_tls_http_deadline_phase_t expected_phase,
+		const ck_http_request_t **request,
+		const unsigned char **body_data, size_t *body_length)
+{
+	ck_net_tls_http_ingress_event_t event = CK_NET_TLS_HTTP_EVENT_NEED_INPUT;
+	unsigned status = 0;
+	DWORD transport_error = ERROR_SUCCESS;
+	ck_net_tls_http_deadline_phase_t phase = CK_NET_TLS_HTTP_DEADLINE_NONE;
+	int result = ck_net_iocp_tls_http_ingress_next_event_wait(owner,
+			&event, request, body_data, body_length, &status,
+			&transport_error, &phase);
+
+	if (result != 0 || event != expected || status != expected_status
+			|| phase != expected_phase)
+	{
+		(void)fprintf(stderr,
+				"managed TLS HTTP event mismatch: result=%d expected=%d actual=%d status=%u phase=%d error=%lu\n",
+				result, (int)expected, (int)event, status, (int)phase,
+				(unsigned long)transport_error);
+	}
+	assert(result == 0);
+	assert(event == expected);
+	assert(status == expected_status);
+	assert(phase == expected_phase);
+	if (expected == CK_NET_TLS_HTTP_EVENT_TIMEOUT)
+	{
+		assert(transport_error == ERROR_TIMEOUT);
+	}
+	else
+	{
+		assert(transport_error == ERROR_SUCCESS);
+	}
+}
+
+static void run_managed_tls_http_owner(unsigned scenario)
+{
+	enum
+	{
+		MANAGED_HANDSHAKE_TIMEOUT = 1,
+		MANAGED_HEADER_TIMEOUT = 2,
+		MANAGED_CONTENT_LENGTH_LIMIT = 3,
+		MANAGED_CHUNKED_LIMIT = 4,
+		MANAGED_BODY_IDLE_TIMEOUT = 5,
+		MANAGED_BODY_TOTAL_TIMEOUT = 6,
+		MANAGED_KEEPALIVE_TIMEOUT = 7,
+		MANAGED_BACKPRESSURE_PAUSE = 8,
+		MANAGED_CONNECTION_CLOSE = 9
+	};
+	ck_net_runtime_t runtime;
+	ck_net_listener_t listener;
+	ck_net_connection_registry_t registry;
+	ck_net_iocp_connection_consumer_t consumer;
+	ck_net_iocp_accept_dispatch_t dispatch;
+	ck_net_iocp_completion_router_t router;
+	ck_net_iocp_tls_http_ingress_t ingress;
+	ck_net_iocp_worker_pool_t workers;
+	ck_net_tls_router_test_context_t test_context;
+	ck_net_tls_http_memory_budget_t budget;
+	ck_net_tls_http_ingress_policy_t policy;
+	ck_net_connection_t *connection;
+	ck_config_t config;
+	ck_tls_context_set_t context_set;
+	SOCKADDR_STORAGE listen_address;
+	SOCKADDR_STORAGE local_address;
+	int listen_address_length;
+	int local_address_length;
+	SOCKET client_socket = INVALID_SOCKET;
+	SSL_CTX *client_context = NULL;
+	SSL *client_ssl = NULL;
+	DWORD socket_timeout = 5000U;
+	const ck_http_request_t *request = NULL;
+	const unsigned char *body_data = NULL;
+	size_t body_length = 0;
+	char request_text[256];
+	int result;
+
+	assert(scenario >= MANAGED_HANDSHAKE_TIMEOUT
+			&& scenario <= MANAGED_CONNECTION_CLOSE);
+	memset(&runtime, 0, sizeof(runtime));
+	memset(&listener, 0, sizeof(listener));
+	memset(&registry, 0, sizeof(registry));
+	memset(&consumer, 0, sizeof(consumer));
+	memset(&dispatch, 0, sizeof(dispatch));
+	memset(&router, 0, sizeof(router));
+	memset(&ingress, 0, sizeof(ingress));
+	memset(&workers, 0, sizeof(workers));
+	memset(&test_context, 0, sizeof(test_context));
+	memset(&budget, 0, sizeof(budget));
+	memset(&policy, 0, sizeof(policy));
+	memset(&config, 0, sizeof(config));
+	memset(&context_set, 0, sizeof(context_set));
+
+	build_transport_context_set(&config, &context_set, "127.0.0.1");
+	test_context.consumer = &consumer;
+	test_context.published_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(test_context.published_event != NULL);
+	assert(ck_net_runtime_init(&runtime) == 0);
+	assert(ck_net_connection_registry_init(&registry, &runtime, 1) == 0);
+	assert(ck_net_iocp_connection_consumer_init(&consumer, &registry,
+			ck_net_tls_router_fallback, &test_context) == 0);
+
+	memset(&listen_address, 0, sizeof(listen_address));
+	{
+		SOCKADDR_IN *address = (SOCKADDR_IN *)&listen_address;
+		address->sin_family = AF_INET;
+		address->sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+		listen_address_length = (int)sizeof(*address);
+	}
+	assert(ck_net_listener_open_sockaddr(&runtime, &listener,
+			(const SOCKADDR *)&listen_address, listen_address_length, 8) == 0);
+	assert(ck_net_listener_get_local_sockaddr(&listener, &local_address,
+			&local_address_length) == 0);
+	assert(local_address.ss_family == AF_INET);
+
+	assert(ck_net_iocp_accept_dispatch_init(&dispatch, &listener, &registry,
+			ck_net_tls_router_publish, &test_context, NULL, NULL) == 0);
+	assert(ck_net_iocp_completion_router_init(&router, &consumer, 1) == 0);
+	assert(ck_net_iocp_completion_router_register_accept_dispatch(
+			&router, &dispatch) == 0);
+	assert(ck_net_iocp_completion_router_seal(&router) == 0);
+	assert(ck_net_iocp_worker_pool_start(&workers, &runtime, 2,
+			ck_net_iocp_completion_router_completion, &router) == 0);
+	assert(ck_net_iocp_accept_dispatch_start(&dispatch) == 0);
+
+	client_socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP,
+			NULL, 0, 0);
+	assert(client_socket != INVALID_SOCKET);
+	assert(setsockopt(client_socket, SOL_SOCKET, SO_RCVTIMEO,
+			(const char *)&socket_timeout, (int)sizeof(socket_timeout)) == 0);
+	assert(setsockopt(client_socket, SOL_SOCKET, SO_SNDTIMEO,
+			(const char *)&socket_timeout, (int)sizeof(socket_timeout)) == 0);
+	assert(connect(client_socket, (const SOCKADDR *)&local_address,
+			local_address_length) == 0);
+	assert(WaitForSingleObject(test_context.published_event, 5000)
+			== WAIT_OBJECT_0);
+	assert(test_context.signal_error == ERROR_SUCCESS);
+	assert(test_context.publish_result == 0);
+
+	policy.handshake_timeout_ms = 5000U;
+	policy.header_timeout_ms = 5000U;
+	policy.body_total_timeout_ms = 5000U;
+	policy.body_idle_timeout_ms = 5000U;
+	policy.keep_alive_timeout_ms = 5000U;
+	policy.maximum_request_body_bytes = 4U;
+	policy.body_total_counts_backpressure = 1;
+	if (scenario == MANAGED_HANDSHAKE_TIMEOUT)
+	{
+		policy.handshake_timeout_ms = 150U;
+	}
+	else if (scenario == MANAGED_HEADER_TIMEOUT)
+	{
+		policy.header_timeout_ms = 150U;
+	}
+	else if (scenario == MANAGED_BODY_IDLE_TIMEOUT)
+	{
+		policy.body_idle_timeout_ms = 150U;
+	}
+	else if (scenario == MANAGED_BODY_TOTAL_TIMEOUT)
+	{
+		policy.body_total_timeout_ms = 150U;
+	}
+	else if (scenario == MANAGED_KEEPALIVE_TIMEOUT)
+	{
+		policy.keep_alive_timeout_ms = 150U;
+	}
+	else if (scenario == MANAGED_BACKPRESSURE_PAUSE)
+	{
+		policy.body_total_timeout_ms = 150U;
+		policy.body_total_counts_backpressure = 0;
+	}
+	assert(ck_net_tls_http_memory_budget_init(&budget,
+			CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES - 1U) == 0);
+	assert(ck_net_iocp_tls_http_ingress_init_managed_from_consumer(
+			&ingress, &context_set, &consumer, &policy, &budget)
+			== -ERROR_NOT_ENOUGH_MEMORY);
+	assert(!ingress.initialized);
+	assert(ck_net_tls_http_memory_budget_reserved(&budget) == 0U);
+	assert(ck_net_tls_http_memory_budget_destroy(&budget) == 0);
+	memset(&budget, 0, sizeof(budget));
+	assert(ck_net_tls_http_memory_budget_init(&budget,
+			CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES) == 0);
+	assert(ck_net_iocp_tls_http_ingress_init_managed_from_consumer(
+			&ingress, &context_set, &consumer, &policy, &budget) == 0);
+	assert(ck_net_tls_http_memory_budget_reserved(&budget)
+			== CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES);
+	assert(ingress.listener_index == 0U);
+	assert(ck_net_iocp_tls_http_ingress_start(&ingress) == 0);
+	assert(ingress.transport.initialized);
+	assert(ingress.handle.generation == test_context.handle.generation);
+	connection = ingress.transport.lease.connection;
+	assert(connection != NULL);
+
+	if (scenario != MANAGED_HANDSHAKE_TIMEOUT)
+	{
+		client_context = SSL_CTX_new(TLS_client_method());
+		assert(client_context != NULL);
+		assert(SSL_CTX_set_min_proto_version(client_context,
+				TLS1_3_VERSION) == 1);
+		assert(SSL_CTX_set_max_proto_version(client_context,
+				TLS1_3_VERSION) == 1);
+		SSL_CTX_set_verify(client_context, SSL_VERIFY_NONE, NULL);
+		SSL_CTX_set_security_level(client_context, 0);
+		client_ssl = SSL_new(client_context);
+		assert(client_ssl != NULL);
+		assert(SSL_set_fd(client_ssl, (int)client_socket) == 1);
+		assert(SSL_set_tlsext_host_name(client_ssl, "localhost") == 1);
+		ERR_clear_error();
+		result = SSL_connect(client_ssl);
+		if (result != 1)
+		{
+			int ssl_error = SSL_get_error(client_ssl, result);
+			(void)fprintf(stderr,
+					"managed TLS client handshake failed: SSL_get_error=%d\n",
+					ssl_error);
+		}
+		assert(result == 1);
+	}
+
+	switch (scenario)
+	{
+	case MANAGED_HANDSHAKE_TIMEOUT:
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_TIMEOUT, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_HANDSHAKE,
+				&request, &body_data, &body_length);
+		break;
+
+	case MANAGED_HEADER_TIMEOUT:
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_TIMEOUT, 408U,
+				CK_NET_TLS_HTTP_DEADLINE_HEADERS,
+				&request, &body_data, &body_length);
+		break;
+
+	case MANAGED_CONTENT_LENGTH_LIMIT:
+		(void)snprintf(request_text, sizeof(request_text),
+				"POST /limit HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Content-Length: 5\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR, 413U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request == NULL && body_data == NULL && body_length == 0U);
+		break;
+
+	case MANAGED_CHUNKED_LIMIT:
+		(void)snprintf(request_text, sizeof(request_text),
+				"POST /chunked HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Transfer-Encoding: chunked\r\n\r\n"
+				"5\r\nabcde\r\n0\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request != NULL);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR, 413U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request != NULL && body_data == NULL && body_length == 0U);
+		break;
+
+	case MANAGED_BODY_IDLE_TIMEOUT:
+	case MANAGED_BODY_TOTAL_TIMEOUT:
+		(void)snprintf(request_text, sizeof(request_text),
+				"POST /wait HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Content-Length: 4\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request != NULL);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_TIMEOUT, 408U,
+				scenario == MANAGED_BODY_IDLE_TIMEOUT
+						? CK_NET_TLS_HTTP_DEADLINE_BODY_IDLE
+						: CK_NET_TLS_HTTP_DEADLINE_BODY_TOTAL,
+				&request, &body_data, &body_length);
+		break;
+
+	case MANAGED_KEEPALIVE_TIMEOUT:
+	case MANAGED_BACKPRESSURE_PAUSE:
+		(void)snprintf(request_text, sizeof(request_text),
+				"POST /body HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Content-Length: 4\r\n\r\ndata");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request != NULL);
+		expect_managed_tls_http_event(&ingress, CK_NET_TLS_HTTP_EVENT_BODY,
+				0U, CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(body_length == 4U && memcmp(body_data, "data", 4U) == 0);
+		if (scenario == MANAGED_BACKPRESSURE_PAUSE)
+		{
+			Sleep(250U);
+		}
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(ck_net_iocp_tls_http_ingress_response_drained(
+				&ingress, 1) == 0);
+		if (scenario == MANAGED_KEEPALIVE_TIMEOUT)
+		{
+			expect_managed_tls_http_event(&ingress,
+					CK_NET_TLS_HTTP_EVENT_TIMEOUT, 0U,
+					CK_NET_TLS_HTTP_DEADLINE_KEEP_ALIVE,
+					&request, &body_data, &body_length);
+		}
+		break;
+
+	case MANAGED_CONNECTION_CLOSE:
+		(void)snprintf(request_text, sizeof(request_text),
+				"GET /close HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Connection: close\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(ck_net_iocp_tls_http_ingress_response_drained(
+				&ingress, 1) == 1);
+		assert(ck_net_iocp_tls_http_ingress_next_event_wait(&ingress,
+				&(ck_net_tls_http_ingress_event_t){0}, &request, &body_data,
+				&body_length, &(unsigned){0}, &(DWORD){0},
+				&(ck_net_tls_http_deadline_phase_t){0}) == -ERROR_INVALID_STATE);
+		break;
+
+	default:
+		assert(0);
+	}
+
+	assert(ck_net_iocp_accept_dispatch_stop(&dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_wait_idle(&dispatch, 5000) == 0);
+	if (ingress.request_exposed)
+	{
+		assert(ck_net_iocp_tls_http_ingress_shutdown(&ingress) == -ERROR_BUSY);
+		assert(ck_net_iocp_tls_http_ingress_release_request_for_shutdown(
+				&ingress) == 0);
+	}
+	result = ck_net_iocp_tls_http_ingress_shutdown(&ingress);
+	if (result == -ERROR_BUSY)
+	{
+		wait_for_operations(&runtime, connection, &ingress.transport);
+		result = ck_net_iocp_tls_http_ingress_shutdown(&ingress);
+	}
+	assert(result == 0);
+	assert(ck_net_tls_http_memory_budget_reserved(&budget) == 0U);
+	assert(ck_net_tls_http_memory_budget_destroy(&budget) == 0);
+
+	if (client_ssl != NULL)
+	{
+		SSL_free(client_ssl);
+		client_ssl = NULL;
+	}
+	if (client_context != NULL)
+	{
+		SSL_CTX_free(client_context);
+		client_context = NULL;
+	}
+	assert(closesocket(client_socket) == 0);
+	client_socket = INVALID_SOCKET;
+
+	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
+	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
+	assert(ck_net_iocp_completion_router_error(&router) == ERROR_SUCCESS);
+	assert(InterlockedCompareExchange(
+			&test_context.fallback_completions, 0, 0) == 0);
+	assert(ck_net_iocp_completion_router_destroy(&router) == 0);
+	assert(ck_net_iocp_accept_dispatch_retry_cleanup(&dispatch) == 0);
+	assert(ck_net_iocp_accept_dispatch_destroy(&dispatch) == 0);
+	assert(ck_net_listener_destroy(&listener) == 0);
+	assert(ck_net_iocp_connection_consumer_destroy(&consumer) == 0);
+	assert(ck_net_connection_registry_destroy(&registry) == 0);
+	assert(ck_tls_context_set_destroy(&context_set) == CK_TLS_OK);
+	ck_config_destroy(&config);
+	assert(CloseHandle(test_context.published_event));
+	assert(ck_net_runtime_destroy(&runtime) == 0);
+	printf("CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_%u_OK\n", scenario);
+}
+
 int main(void)
 {
 	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL,
@@ -907,6 +1309,15 @@ int main(void)
 	run_tls_transport_loopback(TLS1_3_VERSION, "www.example.com", NULL,
 			AF_INET, 2U, "www.example.com", "www.example.com:8443",
 			"https://www.%65xample.com:08443/path", "localhost");
+	run_managed_tls_http_owner(1U);
+	run_managed_tls_http_owner(2U);
+	run_managed_tls_http_owner(3U);
+	run_managed_tls_http_owner(4U);
+	run_managed_tls_http_owner(5U);
+	run_managed_tls_http_owner(6U);
+	run_managed_tls_http_owner(7U);
+	run_managed_tls_http_owner(8U);
+	run_managed_tls_http_owner(9U);
 	printf("CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");

@@ -844,21 +844,26 @@ These standards and source reviews support the contract documented in HTTP_FRAMI
 
 ### Timeout, slow-input and resource-budget review
 
-Pinned NGINX 1.30.4:
-- `src/http/ngx_http_request.c`: the SSL-handshake/request-wait path arms `client_header_timeout` while waiting for handshake/request data; the request-header reader also arms `client_header_timeout` when it must wait for more bytes. The keep-alive handler uses its own keep-alive timeout before closing an idle connection.
-- `src/http/ngx_http_request_body.c`: `ngx_http_do_read_client_request_body()` arms `client_body_timeout` when body progress must wait for another read, and removes the timer when body input completes. The same path preserves pipelined header bytes after the body filter finishes.
-- Fixed sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request_body.c
+Pinned NGINX 1.30.4 at commit `017cf98dcce217946572a896f0992370475e189f`:
+- `src/http/ngx_http_request.c`: `ngx_http_process_request_line()` / `ngx_http_process_request_headers()` and request finalization distinguish header acquisition, request completion and keep-alive/close lifecycle. Header timeout is not restarted by each protocol-layer wake; the keep-alive handler has its own idle timeout.
+- `src/http/ngx_http_request_body.c`: `ngx_http_do_read_client_request_body()` and body discard paths apply body-read progress timing, preserve buffered pipeline bytes after body framing, and make discard/error handling a bounded lifecycle decision.
+- `src/event/ngx_event_openssl.c`: OpenSSL handshake/read/write event paths distinguish WANT_READ/WANT_WRITE from terminal TLS errors and coordinate TLS state with the event loop.
+- Fixed sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request_body.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/event/ngx_event_openssl.c
 
-Pinned Apache Tomcat 11.0.25:
-- `java/org/apache/coyote/AbstractProtocol.java`: documents `connectionTimeout` as the time to wait when client data is expected and `keepAliveTimeout` as the wait for a subsequent request.
-- `java/org/apache/coyote/http11/Http11Processor.java`: applies `connectionUploadTimeout` to the socket while processing request-body input when upload-timeout separation is enabled; keep-alive response metadata is derived from the connector's keep-alive timeout.
-- Fixed sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/AbstractProtocol.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java
+Pinned Apache Tomcat 11.0.25 at commit `cbe6e15ee81e2fc6232954292a80cca5d1e84009`:
+- `java/org/apache/coyote/http11/Http11InputBuffer.java`: `parseRequestLine()`, `parseHeaders()` and `endRequest()` delimit header parsing, body/request completion and buffer recycling while preserving bytes already read beyond the current request.
+- `java/org/apache/coyote/http11/Http11Processor.java`: `service()`, `endRequest()` and `recycle()` separate request processing/response completion from next-request reuse; body swallowing is disabled on error so a rejected upload is not consumed without bound.
+- `java/org/apache/coyote/AbstractProtocol.java`: `connectionTimeout` and `keepAliveTimeout` are distinct waits; upload timeout is a body-progress concern.
+- Fixed sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11InputBuffer.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/AbstractProtocol.java
+
+Normative cross-check: RFC 9112, `https://www.rfc-editor.org/rfc/rfc9112`, especially §§2.2 (message parsing), 6.3 (message body length), 7.1 (chunked transfer coding), 9.3 (persistence) and 9.5 (request smuggling). The implementation keeps parser framing authority separate from application body-byte quota and does not treat a parsed request as permission to reuse the connection before response drain.
 
 Applicability to Ckarta:
-- These timeout values are owned by the connection/event loop, not by the parser input buffer. The new component only exposes a transport event and NEED_INPUT; it has no timer callback, deadline clock or timeout state. The eventual UCRT64 IOCP protocol owner must arm/cancel handshake, header, body-progress/idle and keep-alive deadlines and route expiry through the existing cancellation/drain contract.
-- The 64 KiB staging cap and BODY acknowledgement backpressure only bound transient per-connection plaintext storage. They do not impose an aggregate request-body quota, a Content-Length maximum, a decoded chunked-body maximum at this adapter boundary, or total active-connection memory budget. Production admission must reject oversized declared lengths before streaming, count decoded bytes across BODY spans for chunked input, enforce per-request/global budgets, and stop acknowledging while downstream work is blocked.
-- Ckarta does not copy NGINX's event timers or Tomcat's Java socket wrapper. The eventual IOCP event owner will implement equivalent policy using Win32 waitable timers/timer queue or the project's existing timer abstraction, after an owned timer API is selected and documented. No timer implementation was added in this slice.
-
+- The new managed ingress owner uses one monotonic `GetTickCount64()` deadline per phase and a borrowed manual-reset event. It does not copy NGINX's event API or Tomcat's Java socket wrappers; the existing Winsock/IOCP/TLS transport remains the sole encrypted-I/O owner.
+- BODY_IDLE is active only while waiting for peer body bytes and is suspended while a BODY span is borrowed under downstream backpressure. BODY_TOTAL's treatment of that backpressure is an explicit caller policy. The exact timeout durations and body ceiling are not selected as public configuration defaults.
+- The 128 KiB reservation is exactly the two fixed buffers (TLS plaintext ring + HTTP staging). It does not include OpenSSL/runtime/OVERLAPPED/connection/metadata allocations and is not a complete process-wide memory bound.
+- Content-Length is checked before exposing headers; chunked quota uses cumulative decoded body octets, not framing. The exact byte limit is accepted. Reuse is gated on a response-drained callback, HTTP/1.1 Connection: close state, and a still-open TLS transport.
+- These references are design/review evidence, not evidence that Ckarta has the same vulnerabilities or should copy upstream defaults. No Java/JNI/JVM source changed in this slice, so no HotSpot trace is required.
 
 ### Nginx security-advisory history
 

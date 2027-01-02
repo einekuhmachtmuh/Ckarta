@@ -13,7 +13,8 @@ static void ck_net_tls_transport_signal_locked(
 {
 	if (transport->plaintext_size != 0
 			|| transport->state == CK_NET_TLS_TRANSPORT_PEER_CLOSED
-			|| transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+			|| transport->state == CK_NET_TLS_TRANSPORT_FAILED
+		|| transport->handshake_complete_pending)
 	{
 		(void)SetEvent(transport->plaintext_event);
 	}
@@ -149,6 +150,7 @@ static void ck_net_tls_transport_pump_locked(
 			if (tls_result == CK_TLS_COMPLETE)
 			{
 				transport->state = CK_NET_TLS_TRANSPORT_OPEN;
+				transport->handshake_complete_pending = 1;
 				transport->want_read = 0;
 				progressed = 1;
 			}
@@ -693,6 +695,8 @@ int ck_net_iocp_tls_transport_read_plaintext(
 		return 0;
 	}
 	EnterCriticalSection(&transport->lock);
+	/* A read attempt acknowledges the one-shot handshake transition event. */
+	transport->handshake_complete_pending = 0;
 	if (transport->plaintext_size != 0)
 	{
 		size_t amount = capacity < transport->plaintext_size

@@ -1,12 +1,46 @@
 #ifndef CKARTA_NET_IOCP_TLS_HTTP_INGRESS_H
 #define CKARTA_NET_IOCP_TLS_HTTP_INGRESS_H
 
+#include <stdint.h>
+
 #include "ck_iocp_connection_consumer.h"
 #include "ck_iocp_tls_transport.h"
 #include "../http/ck_http_input.h"
 #include "../http/ck_http_tls_authority.h"
 
 #define CK_NET_TLS_HTTP_STAGING_CAPACITY (64U * 1024U)
+#define CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES \
+	((uint64_t)CK_NET_TLS_HTTP_STAGING_CAPACITY \
+		+ (uint64_t)CK_NET_TLS_PLAINTEXT_CAPACITY)
+
+typedef enum ck_net_tls_http_deadline_phase
+{
+	CK_NET_TLS_HTTP_DEADLINE_NONE = 0,
+	CK_NET_TLS_HTTP_DEADLINE_HANDSHAKE = 1,
+	CK_NET_TLS_HTTP_DEADLINE_HEADERS = 2,
+	CK_NET_TLS_HTTP_DEADLINE_BODY_TOTAL = 3,
+	CK_NET_TLS_HTTP_DEADLINE_BODY_IDLE = 4,
+	CK_NET_TLS_HTTP_DEADLINE_KEEP_ALIVE = 5
+} ck_net_tls_http_deadline_phase_t;
+
+typedef struct ck_net_tls_http_ingress_policy
+{
+	uint64_t handshake_timeout_ms;
+	uint64_t header_timeout_ms;
+	uint64_t body_total_timeout_ms;
+	uint64_t body_idle_timeout_ms;
+	uint64_t keep_alive_timeout_ms;
+	uint64_t maximum_request_body_bytes;
+	/* Zero pauses body-total time while a BODY span is borrowed. */
+	int body_total_counts_backpressure;
+} ck_net_tls_http_ingress_policy_t;
+
+typedef struct ck_net_tls_http_memory_budget
+{
+	volatile LONG64 reserved_bytes;
+	uint64_t maximum_bytes;
+	int initialized;
+} ck_net_tls_http_memory_budget_t;
 
 typedef enum ck_net_tls_http_ingress_event
 {
@@ -17,7 +51,9 @@ typedef enum ck_net_tls_http_ingress_event
 	CK_NET_TLS_HTTP_EVENT_PEER_EOF = 4,
 	CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR = 5,
 	CK_NET_TLS_HTTP_EVENT_AUTHORITY_REJECTED = 6,
-	CK_NET_TLS_HTTP_EVENT_TRANSPORT_ERROR = 7
+	CK_NET_TLS_HTTP_EVENT_TRANSPORT_ERROR = 7,
+	CK_NET_TLS_HTTP_EVENT_TIMEOUT = 8,
+	CK_NET_TLS_HTTP_EVENT_WAIT_ERROR = 9
 } ck_net_tls_http_ingress_event_t;
 
 /*
@@ -55,6 +91,23 @@ typedef struct ck_net_iocp_tls_http_ingress
 	int closing;
 	int protocol_failed;
 	int initialized;
+	ck_net_tls_http_ingress_policy_t policy;
+	ck_net_tls_http_memory_budget_t *memory_budget;
+	uint64_t memory_reservation_bytes;
+	uint64_t handshake_deadline_ms;
+	uint64_t header_deadline_ms;
+	uint64_t body_total_deadline_ms;
+	uint64_t body_idle_deadline_ms;
+	uint64_t keep_alive_deadline_ms;
+	uint64_t body_borrow_started_ms;
+	int managed;
+	int managed_started;
+	int memory_reserved;
+	int body_total_paused;
+	int timeout_pending;
+	ck_net_tls_http_deadline_phase_t pending_timeout_phase;
+	DWORD last_wait_error;
+	int response_pending;
 } ck_net_iocp_tls_http_ingress_t;
 
 /*
@@ -70,6 +123,28 @@ int ck_net_iocp_tls_http_ingress_init_from_consumer(
 
 int ck_net_iocp_tls_http_ingress_start(
 		ck_net_iocp_tls_http_ingress_t *owner);
+
+/*
+ * Managed owners reserve the fixed TLS-ring + HTTP-staging allocation before
+ * initialization. The budget must outlive every owner admitted through it.
+ * All timeout and byte limits are supplied by the caller; timeout durations
+ * must be positive, while a zero body-byte ceiling is valid. No defaults are
+ * selected by this component. Owner storage and budget storage are zeroed
+ * before their first initialization.
+ */
+int ck_net_tls_http_memory_budget_init(
+		ck_net_tls_http_memory_budget_t *budget, uint64_t maximum_bytes);
+int ck_net_tls_http_memory_budget_destroy(
+		ck_net_tls_http_memory_budget_t *budget);
+uint64_t ck_net_tls_http_memory_budget_reserved(
+		const ck_net_tls_http_memory_budget_t *budget);
+
+int ck_net_iocp_tls_http_ingress_init_managed_from_consumer(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_tls_context_set_t *context_set,
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_tls_http_ingress_policy_t *policy,
+		ck_net_tls_http_memory_budget_t *budget);
 
 /*
  * Advance one request. NEED_INPUT means wait on event() and call again.
@@ -88,12 +163,36 @@ int ck_net_iocp_tls_http_ingress_next_event(
 		unsigned *http_status,
 		DWORD *transport_error);
 
+/*
+ * Managed single-consumer operation. It drains events first and only waits
+ * after NEED_INPUT. TIMEOUT and WAIT_ERROR are returned as events; timeout_phase
+ * identifies the expired phase. A body/header quota rejection is PROTOCOL_ERROR
+ * with HTTP 413 before the offending body span is exposed.
+ */
+int ck_net_iocp_tls_http_ingress_next_event_wait(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_net_tls_http_ingress_event_t *event,
+		const ck_http_request_t **request,
+		const unsigned char **body_data,
+		size_t *body_length,
+		unsigned *http_status,
+		DWORD *transport_error,
+		ck_net_tls_http_deadline_phase_t *timeout_phase);
+
 int ck_net_iocp_tls_http_ingress_ack_body(
 		ck_net_iocp_tls_http_ingress_t *owner);
 
 /* Release the current completed request and advance to preserved pipeline bytes. */
 int ck_net_iocp_tls_http_ingress_next_request(
 		ck_net_iocp_tls_http_ingress_t *owner);
+
+/*
+ * Declare response completion only after all response bytes have drained.
+ * Returns 0 when keep-alive is admitted, 1 when the connection must close,
+ * or a negative Win32 error. Managed owners may advance only through this API.
+ */
+int ck_net_iocp_tls_http_ingress_response_drained(
+		ck_net_iocp_tls_http_ingress_t *owner, int allow_keep_alive);
 
 /*
  * Begin shutdown and release a request pointer after shutdown has returned

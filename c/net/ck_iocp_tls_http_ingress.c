@@ -4,6 +4,235 @@
 #include <stdlib.h>
 #include <string.h>
 
+
+static uint64_t ck_net_tls_http_deadline_add(uint64_t now, uint64_t duration)
+{
+	return duration > UINT64_MAX - now ? UINT64_MAX : now + duration;
+}
+
+static int ck_net_tls_http_memory_reserve(
+		ck_net_tls_http_memory_budget_t *budget, uint64_t bytes)
+{
+	LONG64 current;
+
+	if (budget == NULL || !budget->initialized || bytes == 0)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	current = InterlockedCompareExchange64(&budget->reserved_bytes, 0, 0);
+	for (;;)
+	{
+		uint64_t used;
+		LONG64 observed;
+
+		if (current < 0)
+		{
+			return -ERROR_INVALID_DATA;
+		}
+		used = (uint64_t)current;
+		if (used > budget->maximum_bytes
+				|| bytes > budget->maximum_bytes - used)
+		{
+			return -ERROR_NOT_ENOUGH_MEMORY;
+		}
+		observed = InterlockedCompareExchange64(&budget->reserved_bytes,
+				(LONG64)(used + bytes), current);
+		if (observed == current)
+		{
+			return 0;
+		}
+		current = observed;
+	}
+}
+
+static int ck_net_tls_http_memory_release(
+		ck_net_tls_http_memory_budget_t *budget, uint64_t bytes)
+{
+	LONG64 current;
+
+	if (budget == NULL || !budget->initialized || bytes == 0)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	current = InterlockedCompareExchange64(&budget->reserved_bytes, 0, 0);
+	for (;;)
+	{
+		LONG64 observed;
+
+		if (current < 0 || (uint64_t)current < bytes)
+		{
+			return -ERROR_INVALID_DATA;
+		}
+		observed = InterlockedCompareExchange64(&budget->reserved_bytes,
+				current - (LONG64)bytes, current);
+		if (observed == current)
+		{
+			return 0;
+		}
+		current = observed;
+	}
+}
+
+int ck_net_tls_http_memory_budget_init(
+		ck_net_tls_http_memory_budget_t *budget, uint64_t maximum_bytes)
+{
+	if (budget == NULL || budget->initialized
+			|| maximum_bytes > (uint64_t)INT64_MAX)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	InterlockedExchange64(&budget->reserved_bytes, 0);
+	budget->maximum_bytes = maximum_bytes;
+	budget->initialized = 1;
+	return 0;
+}
+
+int ck_net_tls_http_memory_budget_destroy(
+		ck_net_tls_http_memory_budget_t *budget)
+{
+	if (budget == NULL || !budget->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (InterlockedCompareExchange64(&budget->reserved_bytes, 0, 0) != 0)
+	{
+		return -ERROR_BUSY;
+	}
+	memset(budget, 0, sizeof(*budget));
+	return 0;
+}
+
+uint64_t ck_net_tls_http_memory_budget_reserved(
+		const ck_net_tls_http_memory_budget_t *budget)
+{
+	LONG64 value;
+
+	if (budget == NULL || !budget->initialized)
+	{
+		return 0;
+	}
+	value = InterlockedCompareExchange64(
+			(volatile LONG64 *)&budget->reserved_bytes, 0, 0);
+	return value < 0 ? UINT64_MAX : (uint64_t)value;
+}
+
+int ck_net_iocp_tls_http_ingress_init_managed_from_consumer(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_tls_context_set_t *context_set,
+		ck_net_iocp_connection_consumer_t *consumer,
+		const ck_net_tls_http_ingress_policy_t *policy,
+		ck_net_tls_http_memory_budget_t *budget)
+{
+	int result;
+
+	if (owner == NULL || context_set == NULL || !context_set->initialized
+			|| consumer == NULL || !consumer->initialized
+			|| consumer->registry == NULL || !consumer->registry->initialized
+			|| policy == NULL || budget == NULL || !budget->initialized
+			|| policy->handshake_timeout_ms == 0
+			|| policy->header_timeout_ms == 0
+			|| policy->body_total_timeout_ms == 0
+			|| policy->body_idle_timeout_ms == 0
+			|| policy->keep_alive_timeout_ms == 0
+			|| (policy->body_total_counts_backpressure != 0
+					&& policy->body_total_counts_backpressure != 1)
+			|| owner->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	result = ck_net_tls_http_memory_reserve(budget,
+			CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES);
+	if (result != 0)
+	{
+		return result;
+	}
+
+	/* Reserve both allocations before the base initializer makes them visible. */
+	result = ck_net_iocp_tls_http_ingress_init_from_consumer(
+			owner, context_set, consumer);
+	if (!owner->initialized)
+	{
+		int release_result = ck_net_tls_http_memory_release(budget,
+				CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES);
+		return result != 0 ? result : release_result;
+	}
+
+	owner->managed = 1;
+	owner->policy = *policy;
+	owner->memory_budget = budget;
+	owner->memory_reservation_bytes =
+			CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES;
+	owner->memory_reserved = 1;
+	return result;
+}
+
+static void ck_net_tls_http_clear_deadlines(
+		ck_net_iocp_tls_http_ingress_t *owner)
+{
+	owner->handshake_deadline_ms = 0;
+	owner->header_deadline_ms = 0;
+	owner->body_total_deadline_ms = 0;
+	owner->body_idle_deadline_ms = 0;
+	owner->keep_alive_deadline_ms = 0;
+	owner->body_total_paused = 0;
+}
+
+static void ck_net_tls_http_observe_handshake(
+		ck_net_iocp_tls_http_ingress_t *owner, uint64_t now)
+{
+	if (owner->handshake_deadline_ms != 0
+			&& ck_net_iocp_tls_transport_state(&owner->transport)
+					== CK_NET_TLS_TRANSPORT_OPEN)
+	{
+		owner->handshake_deadline_ms = 0;
+		owner->header_deadline_ms = ck_net_tls_http_deadline_add(
+				now, owner->policy.header_timeout_ms);
+	}
+}
+
+static uint64_t ck_net_tls_http_nearest_deadline(
+		const ck_net_iocp_tls_http_ingress_t *owner,
+		ck_net_tls_http_deadline_phase_t *phase)
+{
+	uint64_t nearest = 0;
+	ck_net_tls_http_deadline_phase_t nearest_phase =
+			CK_NET_TLS_HTTP_DEADLINE_NONE;
+
+#define CK_NET_TLS_CONSIDER_DEADLINE(value, kind) \
+	do { \
+		if ((value) != 0 && (nearest == 0 || (value) < nearest)) \
+		{ \
+			nearest = (value); \
+			nearest_phase = (kind); \
+		} \
+	} while (0)
+
+	CK_NET_TLS_CONSIDER_DEADLINE(owner->handshake_deadline_ms,
+		CK_NET_TLS_HTTP_DEADLINE_HANDSHAKE);
+	CK_NET_TLS_CONSIDER_DEADLINE(owner->header_deadline_ms,
+		CK_NET_TLS_HTTP_DEADLINE_HEADERS);
+	if (!owner->body_total_paused)
+	{
+		CK_NET_TLS_CONSIDER_DEADLINE(owner->body_total_deadline_ms,
+				CK_NET_TLS_HTTP_DEADLINE_BODY_TOTAL);
+	}
+	CK_NET_TLS_CONSIDER_DEADLINE(owner->body_idle_deadline_ms,
+		CK_NET_TLS_HTTP_DEADLINE_BODY_IDLE);
+	CK_NET_TLS_CONSIDER_DEADLINE(owner->keep_alive_deadline_ms,
+		CK_NET_TLS_HTTP_DEADLINE_KEEP_ALIVE);
+#undef CK_NET_TLS_CONSIDER_DEADLINE
+
+	if (phase != NULL)
+	{
+		*phase = nearest_phase;
+	}
+	return nearest;
+}
+
+static int ck_net_tls_http_ingress_ack_body_internal(
+		ck_net_iocp_tls_http_ingress_t *owner);
+
 static void ck_net_tls_http_compact(
 		ck_net_iocp_tls_http_ingress_t *owner, size_t consumed)
 {
@@ -114,15 +343,25 @@ int ck_net_iocp_tls_http_ingress_init_from_consumer(
 int ck_net_iocp_tls_http_ingress_start(
 		ck_net_iocp_tls_http_ingress_t *owner)
 {
+	int result;
+
 	if (owner == NULL || !owner->initialized || owner->closing
-			|| !owner->transport.initialized)
+			|| !owner->transport.initialized
+			|| (owner->managed && owner->managed_started))
 	{
 		return -ERROR_INVALID_STATE;
 	}
-	return ck_net_iocp_tls_transport_start(&owner->transport);
+	result = ck_net_iocp_tls_transport_start(&owner->transport);
+	if (result == 0 && owner->managed)
+	{
+		owner->managed_started = 1;
+		owner->handshake_deadline_ms = ck_net_tls_http_deadline_add(
+				GetTickCount64(), owner->policy.handshake_timeout_ms);
+	}
+	return result;
 }
 
-int ck_net_iocp_tls_http_ingress_next_event(
+static int ck_net_tls_http_ingress_next_event_internal(
 		ck_net_iocp_tls_http_ingress_t *owner,
 		ck_net_tls_http_ingress_event_t *event,
 		const ck_http_request_t **request,
@@ -378,7 +617,259 @@ int ck_net_iocp_tls_http_ingress_next_event(
 	}
 }
 
-int ck_net_iocp_tls_http_ingress_ack_body(
+
+static int ck_net_tls_http_emit_timeout(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_net_tls_http_deadline_phase_t phase,
+		ck_net_tls_http_ingress_event_t *event,
+		unsigned *http_status, DWORD *transport_error,
+		ck_net_tls_http_deadline_phase_t *timeout_phase)
+{
+	if (owner->body_borrowed)
+	{
+		int ack_result = ck_net_tls_http_ingress_ack_body_internal(owner);
+		if (ack_result != 0) return ack_result;
+	}
+	owner->timeout_pending = 0;
+	owner->pending_timeout_phase = phase;
+	owner->closing = 1;
+	owner->protocol_failed = 1;
+	ck_net_tls_http_clear_deadlines(owner);
+	(void)ck_net_iocp_tls_transport_abort(&owner->transport,
+			ERROR_TIMEOUT, "TLS/HTTP phase deadline expired");
+	*event = CK_NET_TLS_HTTP_EVENT_TIMEOUT;
+	*http_status = phase == CK_NET_TLS_HTTP_DEADLINE_HEADERS
+			|| phase == CK_NET_TLS_HTTP_DEADLINE_BODY_TOTAL
+			|| phase == CK_NET_TLS_HTTP_DEADLINE_BODY_IDLE ? 408U : 0U;
+	*transport_error = ERROR_TIMEOUT;
+	*timeout_phase = phase;
+	return 0;
+}
+
+static int ck_net_tls_http_emit_wait_error(
+		ck_net_iocp_tls_http_ingress_t *owner, DWORD error,
+		ck_net_tls_http_ingress_event_t *event,
+		DWORD *transport_error,
+		ck_net_tls_http_deadline_phase_t *timeout_phase)
+{
+	if (error == ERROR_SUCCESS) error = ERROR_GEN_FAILURE;
+	owner->last_wait_error = error;
+	owner->closing = 1;
+	owner->protocol_failed = 1;
+	ck_net_tls_http_clear_deadlines(owner);
+	(void)ck_net_iocp_tls_transport_abort(&owner->transport, error,
+			"TLS/HTTP plaintext event wait failed");
+	*event = CK_NET_TLS_HTTP_EVENT_WAIT_ERROR;
+	*transport_error = error;
+	*timeout_phase = CK_NET_TLS_HTTP_DEADLINE_NONE;
+	return 0;
+}
+
+int ck_net_iocp_tls_http_ingress_next_event_wait(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_net_tls_http_ingress_event_t *event,
+		const ck_http_request_t **request,
+		const unsigned char **body_data,
+		size_t *body_length,
+		unsigned *http_status,
+		DWORD *transport_error,
+		ck_net_tls_http_deadline_phase_t *timeout_phase)
+{
+	if (event != NULL) *event = CK_NET_TLS_HTTP_EVENT_NEED_INPUT;
+	if (request != NULL) *request = NULL;
+	if (body_data != NULL) *body_data = NULL;
+	if (body_length != NULL) *body_length = 0;
+	if (http_status != NULL) *http_status = 0;
+	if (transport_error != NULL) *transport_error = ERROR_SUCCESS;
+	if (timeout_phase != NULL) *timeout_phase = CK_NET_TLS_HTTP_DEADLINE_NONE;
+	if (owner == NULL || !owner->initialized || !owner->managed
+			|| !owner->managed_started || owner->closing
+			|| event == NULL || request == NULL || body_data == NULL
+			|| body_length == NULL || http_status == NULL
+			|| transport_error == NULL || timeout_phase == NULL)
+	{
+		return -ERROR_INVALID_STATE;
+	}
+	if (owner->body_borrowed) return -ERROR_BUSY;
+	if (owner->response_pending) return -ERROR_BUSY;
+
+	for (;;)
+	{
+		uint64_t now = GetTickCount64();
+		uint64_t deadline;
+		ck_net_tls_http_deadline_phase_t phase;
+		int result;
+
+		ck_net_tls_http_observe_handshake(owner, now);
+		if (owner->timeout_pending)
+		{
+			return ck_net_tls_http_emit_timeout(owner,
+					owner->pending_timeout_phase, event, http_status,
+					transport_error, timeout_phase);
+		}
+
+		/* Drain already-signalled keep-alive input before expiring idle. */
+		if (owner->keep_alive_deadline_ms != 0)
+		{
+			DWORD ready = WaitForSingleObject(
+					ck_net_iocp_tls_http_ingress_event(owner), 0);
+			if (ready == WAIT_FAILED)
+			{
+				DWORD error = GetLastError();
+				return ck_net_tls_http_emit_wait_error(owner, error, event,
+						transport_error, timeout_phase);
+			}
+			if (ready == WAIT_OBJECT_0)
+			{
+				owner->keep_alive_deadline_ms = 0;
+				owner->header_deadline_ms = ck_net_tls_http_deadline_add(
+						now, owner->policy.header_timeout_ms);
+			}
+		}
+
+		deadline = ck_net_tls_http_nearest_deadline(owner, &phase);
+		if (deadline != 0 && now >= deadline)
+		{
+			return ck_net_tls_http_emit_timeout(owner, phase, event,
+					http_status, transport_error, timeout_phase);
+		}
+		result = ck_net_tls_http_ingress_next_event_internal(owner, event,
+				request, body_data, body_length, http_status, transport_error);
+		if (result != 0) return result;
+
+		now = GetTickCount64();
+		ck_net_tls_http_observe_handshake(owner, now);
+		switch (*event)
+		{
+		case CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS:
+			owner->keep_alive_deadline_ms = 0;
+			owner->header_deadline_ms = 0;
+			if (owner->input.request.body_mode != CK_HTTP_BODY_NONE
+					&& !owner->input.message_complete)
+			{
+				owner->body_total_deadline_ms = ck_net_tls_http_deadline_add(
+						now, owner->policy.body_total_timeout_ms);
+				owner->body_idle_deadline_ms = 0;
+			}
+			if (owner->input.request.body_mode == CK_HTTP_BODY_CONTENT_LENGTH
+					&& owner->input.request.content_length
+							> owner->policy.maximum_request_body_bytes)
+			{
+				owner->request_exposed = 0;
+				owner->protocol_failed = 1;
+				owner->closing = 1;
+				ck_net_tls_http_clear_deadlines(owner);
+				*request = NULL;
+				*event = CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR;
+				*http_status = 413U;
+			}
+			return 0;
+
+		case CK_NET_TLS_HTTP_EVENT_BODY:
+			if (owner->input.request.body_mode == CK_HTTP_BODY_CHUNKED
+					&& owner->input.chunked.total_decoded
+							> owner->policy.maximum_request_body_bytes)
+			{
+				int ack_result =
+						ck_net_tls_http_ingress_ack_body_internal(owner);
+				if (ack_result != 0) return ack_result;
+				owner->protocol_failed = 1;
+				owner->closing = 1;
+				ck_net_tls_http_clear_deadlines(owner);
+				*request = owner->request_exposed
+						? &owner->input.request : NULL;
+				*body_data = NULL;
+				*body_length = 0;
+				*event = CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR;
+				*http_status = 413U;
+				return 0;
+			}
+			owner->body_idle_deadline_ms = 0;
+			owner->body_borrow_started_ms = now;
+			if (!owner->policy.body_total_counts_backpressure)
+			{
+				owner->body_total_paused = 1;
+			}
+			return 0;
+
+		case CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE:
+			owner->body_total_deadline_ms = 0;
+			owner->body_idle_deadline_ms = 0;
+			owner->keep_alive_deadline_ms = 0;
+			owner->response_pending = 1;
+			return 0;
+
+		case CK_NET_TLS_HTTP_EVENT_NEED_INPUT:
+			if (owner->keep_alive_deadline_ms != 0
+					&& (owner->staging_size != 0
+						|| owner->input.parser.length != 0))
+			{
+				owner->keep_alive_deadline_ms = 0;
+				owner->header_deadline_ms = ck_net_tls_http_deadline_add(
+						now, owner->policy.header_timeout_ms);
+			}
+			if (owner->body_total_deadline_ms != 0
+					&& owner->body_idle_deadline_ms == 0
+					&& !owner->body_borrowed)
+			{
+				owner->body_idle_deadline_ms = ck_net_tls_http_deadline_add(
+						now, owner->policy.body_idle_timeout_ms);
+			}
+			break;
+
+		default:
+			ck_net_tls_http_clear_deadlines(owner);
+			return 0;
+		}
+
+		now = GetTickCount64();
+		deadline = ck_net_tls_http_nearest_deadline(owner, &phase);
+		if (deadline == 0) return -ERROR_INVALID_STATE;
+		if (now >= deadline)
+		{
+			return ck_net_tls_http_emit_timeout(owner, phase, event,
+					http_status, transport_error, timeout_phase);
+		}
+		{
+			uint64_t remaining = deadline - now;
+			DWORD wait_ms = remaining >= (uint64_t)(INFINITE - 1U)
+					? INFINITE - 1U : (DWORD)remaining;
+			DWORD wait_result = WaitForSingleObject(
+					ck_net_iocp_tls_http_ingress_event(owner), wait_ms);
+			if (wait_result == WAIT_OBJECT_0 || wait_result == WAIT_TIMEOUT)
+			{
+				continue;
+			}
+			if (wait_result == WAIT_FAILED)
+			{
+				DWORD error = GetLastError();
+				return ck_net_tls_http_emit_wait_error(owner, error, event,
+						transport_error, timeout_phase);
+			}
+			return ck_net_tls_http_emit_wait_error(owner, ERROR_GEN_FAILURE,
+					event, transport_error, timeout_phase);
+		}
+	}
+}
+
+int ck_net_iocp_tls_http_ingress_next_event(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_net_tls_http_ingress_event_t *event,
+		const ck_http_request_t **request,
+		const unsigned char **body_data,
+		size_t *body_length,
+		unsigned *http_status,
+		DWORD *transport_error)
+{
+	if (owner != NULL && owner->managed)
+	{
+		return -ERROR_INVALID_STATE;
+	}
+	return ck_net_tls_http_ingress_next_event_internal(owner, event,
+			request, body_data, body_length, http_status, transport_error);
+}
+
+static int ck_net_tls_http_ingress_ack_body_internal(
 		ck_net_iocp_tls_http_ingress_t *owner)
 {
 	size_t body_consumed = 0;
@@ -408,12 +899,61 @@ int ck_net_iocp_tls_http_ingress_ack_body(
 	return 0;
 }
 
+
+int ck_net_iocp_tls_http_ingress_ack_body(
+		ck_net_iocp_tls_http_ingress_t *owner)
+{
+	uint64_t now;
+	uint64_t paused;
+	int result;
+
+	if (owner == NULL || !owner->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	now = GetTickCount64();
+	result = ck_net_tls_http_ingress_ack_body_internal(owner);
+	if (result != 0 || !owner->managed)
+	{
+		return result;
+	}
+	if (owner->body_total_paused)
+	{
+		paused = now >= owner->body_borrow_started_ms
+				? now - owner->body_borrow_started_ms : 0;
+		owner->body_total_deadline_ms = ck_net_tls_http_deadline_add(
+				owner->body_total_deadline_ms, paused);
+		owner->body_total_paused = 0;
+	}
+	if (owner->policy.body_total_counts_backpressure
+			&& owner->body_total_deadline_ms != 0
+			&& now >= owner->body_total_deadline_ms)
+	{
+		owner->timeout_pending = 1;
+		owner->pending_timeout_phase =
+				CK_NET_TLS_HTTP_DEADLINE_BODY_TOTAL;
+	}
+	if (owner->input.message_complete && !owner->timeout_pending)
+	{
+		owner->body_total_deadline_ms = 0;
+		owner->body_idle_deadline_ms = 0;
+	}
+	else if (!owner->input.message_complete
+			&& owner->body_total_deadline_ms != 0)
+	{
+		owner->body_idle_deadline_ms = ck_net_tls_http_deadline_add(
+				now, owner->policy.body_idle_timeout_ms);
+	}
+	owner->body_borrow_started_ms = 0;
+	return 0;
+}
+
 int ck_net_iocp_tls_http_ingress_next_request(
 		ck_net_iocp_tls_http_ingress_t *owner)
 {
-	if (owner == NULL || !owner->initialized || owner->closing
-			|| !owner->input.message_complete || owner->body_borrowed
-			|| !owner->request_exposed)
+	if (owner == NULL || !owner->initialized || owner->managed
+			|| owner->closing || !owner->input.message_complete
+			|| owner->body_borrowed || !owner->request_exposed)
 	{
 		return -ERROR_INVALID_STATE;
 	}
@@ -422,6 +962,56 @@ int ck_net_iocp_tls_http_ingress_next_request(
 	owner->authority_checked = 0;
 	owner->headers_reported = 0;
 	owner->body_prefix_consumed = 0;
+	return 0;
+}
+
+
+int ck_net_iocp_tls_http_ingress_response_drained(
+		ck_net_iocp_tls_http_ingress_t *owner, int allow_keep_alive)
+{
+	uint64_t now;
+
+	if (owner == NULL || !owner->initialized || !owner->managed
+			|| owner->closing || (allow_keep_alive != 0 && allow_keep_alive != 1)
+			|| !owner->response_pending || !owner->input.message_complete
+			|| owner->body_borrowed || !owner->request_exposed)
+	{
+		return -ERROR_INVALID_STATE;
+	}
+	owner->response_pending = 0;
+	if (!allow_keep_alive || owner->input.request.connection_close_required
+			|| ck_net_iocp_tls_transport_state(&owner->transport)
+					!= CK_NET_TLS_TRANSPORT_OPEN)
+	{
+		owner->request_exposed = 0;
+		owner->closing = 1;
+		ck_net_tls_http_clear_deadlines(owner);
+		return 1;
+	}
+
+	/* Request storage is reset only after the caller confirms full response drain. */
+	ck_http_input_next_request(&owner->input);
+	owner->request_exposed = 0;
+	owner->authority_checked = 0;
+	owner->headers_reported = 0;
+	owner->body_prefix_consumed = 0;
+	owner->timeout_pending = 0;
+	owner->body_borrow_started_ms = 0;
+	owner->body_total_deadline_ms = 0;
+	owner->body_idle_deadline_ms = 0;
+	now = GetTickCount64();
+	if (owner->staging_size != 0)
+	{
+		owner->header_deadline_ms = ck_net_tls_http_deadline_add(
+				now, owner->policy.header_timeout_ms);
+		owner->keep_alive_deadline_ms = 0;
+	}
+	else
+	{
+		owner->header_deadline_ms = 0;
+		owner->keep_alive_deadline_ms = ck_net_tls_http_deadline_add(
+				now, owner->policy.keep_alive_timeout_ms);
+	}
 	return 0;
 }
 
@@ -520,6 +1110,17 @@ int ck_net_iocp_tls_http_ingress_shutdown(
 		owner->retired_connection = NULL;
 	}
 	free(owner->staging);
+	owner->staging = NULL;
+	if (owner->memory_reserved)
+	{
+		result = ck_net_tls_http_memory_release(owner->memory_budget,
+				owner->memory_reservation_bytes);
+		if (result != 0)
+		{
+			return result;
+		}
+		owner->memory_reserved = 0;
+	}
 	memset(owner, 0, sizeof(*owner));
 	return 0;
 }

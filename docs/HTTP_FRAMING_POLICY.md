@@ -89,14 +89,15 @@ effective_authority is a borrowed span into parser/input storage. The validator 
 
 ## TLS owner policy boundaries
 
-The 64 KiB staging allocation is a transient input-memory bound, not an aggregate request-body limit. The ingress owner does not cap a Content-Length declaration or cumulative decoded chunked bytes, and it does not own handshake, header, body-progress, body-idle or keep-alive timers. The production admission/event loop must apply request body byte quotas before or while streaming, maintain per-request and global resource budgets, enforce the appropriate deadlines, and stop acknowledging BODY spans when the downstream consumer is backpressured. It must also honor the parsed request's HTTP version and connection-close/keep-alive semantics; `next_request()` alone does not authorize connection reuse.
+The legacy TLS/HTTP ingress API remains a component parser adapter. The managed path adds caller-supplied phase deadlines, per-request decoded-body limits, fixed-buffer memory admission, BODY acknowledgement backpressure and response-drained reuse control. These controls do not create a public configuration contract: timeout durations, body ceilings and backpressure policy are supplied to the managed initializer; no product defaults or directives are selected.
 
-## 10. Production body quota and reuse integration plan
+## 10. Managed body quota and response-aware reuse
 
-The TLS/HTTP event-owner implementation plan and its acceptance tests are owned by CONNECTION_OWNERSHIP.md (“Production TLS/HTTP event owner”). The parser/input layer remains transport-independent.
+The implementation and loopback acceptance details are canonical in CONNECTION_OWNERSHIP.md. The parser/input layer remains transport-independent.
 
-- Content-Length is checked against the configured request-body ceiling before the request-header event is exposed; an excessive declaration maps to 413.
-- Chunked requests are limited by cumulative decoded body octets across all BODY spans. Chunk syntax, extensions, CRLF and trailers do not contribute to the decoded-body count. The exact ceiling is accepted; the first octet beyond it is rejected as 413 and the connection is closed rather than reused.
-- Decoded bytes are counted once when a new BODY span is published, not again during acknowledgement or a repeated event call. BODY storage remains borrowed until acknowledgement; no additional plaintext is read/compacted while that borrow remains outstanding.
-- connection_close_required remains independent of framing. HTTP/1.1 reuse is only eligible when it is absent, the response has been completely drained, and the connection has no terminal condition. Parser advancement alone is not response completion or reuse permission.
-- Production quota values and timeout defaults are not yet committed configuration. CORE_CONFIGURATION_CANDIDATES.md remains a candidate inventory; do not add arbitrary hard-coded defaults to parser or ingress code.
+- Content-Length above the configured request ceiling is rejected with PROTOCOL_ERROR/413 before REQUEST_HEADERS exposure.
+- Chunked input is limited by cumulative decoded BODY octets. Chunk-size lines, extensions, CRLF and trailers do not contribute. The exact ceiling is accepted; the first excess decoded span is rejected before it is exposed. The event/status result is not an HTTP response: the current owner does not serialize or send the 413.
+- A BODY span remains borrowed until acknowledgement. No additional plaintext is read or staging compacted during that borrow. BODY_IDLE is suspended during downstream backpressure; BODY_TOTAL either continues or pauses according to the explicit policy flag.
+- A MESSAGE_COMPLETE event must be followed by response-drained notification. Managed parser advancement is only permitted through that response-aware transition. `Connection: close`, caller-denied reuse or a terminal TLS transport close the owner; KEEP_ALIVE starts only after response drain and explicit permission.
+- Managed memory admission reserves the fixed TLS plaintext ring plus HTTP staging allocation (128 KiB per owner) using atomic overflow-safe accounting. It is not a whole-process memory budget and excludes OpenSSL/runtime/operation/metadata allocations.
+- Timeout/body configuration values remain caller-supplied. CORE_CONFIGURATION_CANDIDATES.md remains a candidate inventory; parser and ingress code do not invent defaults.

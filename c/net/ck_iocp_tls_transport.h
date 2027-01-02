@@ -39,6 +39,7 @@ typedef struct ck_net_iocp_tls_transport
 	DWORD last_error;
 	ck_net_tls_transport_state_t state;
 	int receive_pending;
+	int handshake_complete_pending;
 	int send_pending;
 	int want_read;
 	int transport_eof_pending;

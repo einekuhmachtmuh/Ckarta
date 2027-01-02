@@ -37,7 +37,7 @@ Rechecked pinned NGINX 1.30.4 TLS shutdown and lingering-read code, and pinned T
 ## Live baseline and verification
 
 - Branch: `UCRT64-dev`; source/test commit: `7fc59adac1a0d0507b2207612fc4f4cbb7e6f428`.
-- Workflow #1600 / ID `53313085288` is IN_PROGRESS: UCRT64 Build and test and CLANG64 ASan/UBSan test stages have started. No pass/fail conclusion is claimed yet.
+- Exact-head workflow #1600 / ID `53313085288` PASSED for source/test commit `7fc59adac1a0d0507b2207612fc4f4cbb7e6f428`. UCRT64/OpenJDK 21 Debug build/tests, Release build and cleanup succeeded; CLANG64 ASan/UBSan passed all 25 instrumented native executables. Both logs contain `CKARTA_TLS_HTTP_DRAIN_POLICY_BUDGET_OK`; CLANG64 emitted `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. The logged injected Java task exception is part of the expected JNI failure-to-503 regression, followed by its success marker; both jobs concluded SUCCESS.
 - Previous exact source/test HEAD `745aae03670a534edd4b58604ae1ec12605a4608` passed workflow #1599 / ID `53311481754`.
 - No open PR targets the repository; branch protection is disabled. The GitHub integration cannot inspect the user's local working tree.
 - No local MSYS2/UCRT64 or CLANG64 tests were run.

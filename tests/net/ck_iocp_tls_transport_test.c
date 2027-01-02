@@ -533,6 +533,7 @@ static uint64_t test_tls_transport_write_fence(
 	unsigned retry_count = 0;
 	ck_tls_result_t tls_result;
 	uint64_t rejected_fence = 0;
+	int fence_released = 0;
 
 	assert(transport != NULL && connection != NULL && client_ssl != NULL);
 	assert(expected != NULL && expected_size != 0U);
@@ -589,25 +590,42 @@ static uint64_t test_tls_transport_write_fence(
 				transport, fence, &drained) == 0);
 		if (!drained)
 		{
-			assert(ck_net_iocp_tls_transport_release_outbound_fence(
-					transport, fence) == -ERROR_BUSY);
+			int release_result =
+					ck_net_iocp_tls_transport_release_outbound_fence(
+							transport, fence);
+			/*
+			 * SEND completion may win between the separate drained query
+			 * and release calls. BUSY is required only if the fence is
+			 * still pending when release takes the transport lock.
+			 */
+			if (release_result == 0)
+			{
+				fence_released = 1;
+			}
+			else
+			{
+				assert(release_result == -ERROR_BUSY);
+			}
 		}
 	}
 
-	for (;;)
+	if (!fence_released)
 	{
-		int drained = 0;
-		int status = ck_net_iocp_tls_transport_outbound_fence_drained(
-				transport, fence, &drained);
-		assert(status == 0);
-		if (drained)
+		for (;;)
 		{
-			break;
+			int drained = 0;
+			int status = ck_net_iocp_tls_transport_outbound_fence_drained(
+					transport, fence, &drained);
+			assert(status == 0);
+			if (drained)
+			{
+				break;
+			}
+			assert(WaitForSingleObject(write_event, 5000U) == WAIT_OBJECT_0);
 		}
-		assert(WaitForSingleObject(write_event, 5000U) == WAIT_OBJECT_0);
+		assert(ck_net_iocp_tls_transport_release_outbound_fence(
+				transport, fence) == 0);
 	}
-	assert(ck_net_iocp_tls_transport_release_outbound_fence(
-			transport, fence) == 0);
 	assert(WaitForSingleObject(read_thread, 5000U) == WAIT_OBJECT_0);
 	{
 		DWORD thread_result = 0;

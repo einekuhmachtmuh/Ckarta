@@ -2125,3 +2125,11 @@ Limits retained:
 - Persisted the implementation constraint and open event/wakeup design in `HTTP_RESPONSE_STATE.md` and `CONNECTION_OWNERSHIP.md`; added WORK_STATE §19. No source/runtime behavior or document ownership changed; `DOCUMENT_MAP.md` remains unchanged.
 - Event choice remains OPEN until all existing event consumers are audited. The next design must define reset/acknowledgement and lost-wakeup behavior, how retired raw RECEIVE outcomes reach the single consumer, how limited re-submission is admitted, and how cancellation/result/callback/lease retirement precedes drain-slot release.
 - Concurrent-admission source/test commit `f1f9a0402599017ae4261bbadec9eb99508e9998` is under hosted workflow #1601 / run `53314520078`; its result is still PENDING at this documentation update. This docs-only commit is excluded by the repository CI path filter and does not change the source/test inputs. No local tests were run.
+
+## 2027-01-02 — Correct a TLS fence test TOCTOU race exposed by CLANG64 CI
+
+- Hosted workflow #1601 / run `53314520078` on source commit `f1f9a0402599017ae4261bbadec9eb99508e9998` completed with UCRT64 SUCCESS and CLANG64 FAILURE.
+- UCRT64 log contains `CKARTA_TLS_HTTP_DRAIN_BUDGET_CONCURRENT_ADMISSION_OK`; Debug tests, Release build and cleanup succeeded.
+- CLANG64 log failed in the existing `test_tls_transport_write_fence()` at the assertion expecting `release_outbound_fence()` to return BUSY after a separate `outbound_fence_drained()` query returned false. The two calls lock independently; a successful SEND completion can happen between them, making release success valid. This is a test TOCTOU race, not an observed failure of the concurrent budget reserve operation.
+- Updated the test to accept BUSY only if still pending at release, or success if SEND completion wins before release. It tracks whether the fence has already been released to prevent duplicate release. No production code changed.
+- Updated `HTTP_RESPONSE_STATE.md`, `WORK_STATE.md`, and this log. The next exact-head CI result is pending. No local tests were run.

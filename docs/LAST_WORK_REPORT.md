@@ -2,34 +2,50 @@
 
 ## Slice
 
-Completed a bounded design and source review for the next production-response integration boundary. No C/Java/JNI source, tests, build files or manual logs were changed. No production response behavior is claimed.
-
-The existing `ck_net_http_output_t` is a plaintext Winsock adapter that calls `ck_net_connection_post_send()`. It cannot be reused on a TLS-owned connection: `ck_net_iocp_tls_transport_t` owns the only encrypted socket completion handler, and direct submission would put HTTP plaintext on the socket. The TLS engine's `ck_tls_session_write_plaintext()` also requires the exact same immutable buffer pointer, size and bytes while WANT_READ/WANT_WRITE retries remain pending. The transport has no public application-write API and no outbound ciphertext-drain fence.
+Implemented the TLS transport's serialized application plaintext-write operation and a single-active cumulative ciphertext outbound fence. The new path stays inside the existing per-connection TLS transport; it does not install a second socket reader, sender or IOCP completion handler.
 
 ## Baseline and mandatory startup
 
-- Branch: `UCRT64-dev`; task-start remote HEAD: `262a0169fd9104be18e4c0adbdd0572b7367c950`.
-- Completed MANDATORY STARTUP in order: root no-extension `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/HEAD/tree/PR/CI checks, routed canonical owners, and relevant source/test/log inspection.
-- Recursive tree: 292 entries, not truncated. No open PRs were returned. The latest workflow #1533 / ID 53248714610 completed successfully on this exact docs HEAD, with UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan jobs both successful. The source/test evidence remains #1531 on `ecb9a4886f9c483ba15f9fec046fa7d9bebfcf94`; #1533 did not contain a source/test change.
-- The user reports Git Desktop is synchronized; that assertion is accepted. The GitHub connector cannot independently inspect the local working tree, so no local status or local build/test is claimed.
+- Branch: `UCRT64-dev`; starting remote HEAD: `52b195ef6025fe5ab4c1adb0d1d18e06079b1f54`; recursive tree: 292 entries, not truncated.
+- Completed MANDATORY STARTUP in order: no-extension root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/tree/PR/CI checks, routed canonical owners, relevant source/tests and prior verification logs.
+- No open PRs were returned. Workflow #1534 / ID 53251015565 passed on the starting HEAD. It predates this source/test change and is not evidence for the new code.
+- The user's statement that Git Desktop/local clone was synchronized at task start is accepted. The GitHub connector does not expose the local checkout or Windows MSYS2 environment; no local status/build/test is claimed.
 
-## Design and source review
+## Implementation
 
-- Read the current TLS transport, TLS engine write API, managed ingress response-pending gate, plaintext IOCP output adapter and its request/connection identity contract.
-- Reviewed pinned NGINX 1.30.4 `ngx_http_header_filter()` and `ngx_http_write_filter()`, plus Tomcat 11.0.25 `Http11OutputBuffer.doWrite()`, `flush()`, `end()`, `writeHeaders()` and `Http11Processor.service()/endRequest()`. These paths keep serialization, output acceptance, physical send completion, request finalization and next-request reuse distinct. They are reference patterns only; no upstream code or platform abstraction was copied.
-- Recorded the necessary implementation order: (1) one serialized plaintext-write path inside the existing TLS transport, retaining stable bytes across WANT_READ/WANT_WRITE; (2) overflow-safe outbound ciphertext accounting/fence that includes in-flight WSASend; (3) a TLS-aware response adapter bound to connection generation and request identity; (4) client-side TLS wire-order tests for pipelined requests/responses; and (5) explicit 408/413 response-or-close behavior. Only after the response fence drains may managed ingress `response_drained()` release the next pipelined request.
-- No OpenJDK/HotSpot trace was needed because this slice changes no Java/JNI/JVM behavior.
+- Added `ck_net_iocp_tls_transport_write_plaintext()`, `ck_net_iocp_tls_transport_write_event()`, `ck_net_iocp_tls_transport_outbound_fence_drained()` and `ck_net_iocp_tls_transport_release_outbound_fence()`.
+- One TLS application write and one unreleased fence are permitted per session. WANT_READ/WANT_WRITE requires the exact same immutable pointer, size and bytes; the separate write event signals retry progress. The transport suppresses interleaved SSL_read_ex while an application write retry is pending.
+- The fence accounts for ciphertext already submitted plus the remaining TLS BIO bytes. The completed counter advances only when the connection owner retires the final whole logical SEND result, after any physical partial WSASend continuation. Overflow, mismatched byte count, synchronous submission failure and terminal I/O error fail the transport closed.
+- Local fence drain means successful Winsock/IOCP logical SEND completion only. It does not prove peer receipt or peer-application processing. The source buffer is borrowed only while WANT retry is pending and is no longer needed after CK_TLS_OK.
+- Moved the existing 16 MiB TLS write limit into the public engine header.
+
+## Test coverage added
+
+Extended the existing `iocp-tls-transport` loopback source:
+- Two sequential HTTP response byte blocks are sent through TLS; the client verifies the exact decrypted bytes after each corresponding fence drains.
+- Fences must increase monotonically. Overlapping writes, an unknown/stale token and early release are rejected.
+- The TLS 1.2 path sends 128 KiB while the test sets a 1 KiB physical WSASend chunk cap; it requires at least one TLS write retry, records internal partial-send continuation and verifies the later fence is greater.
+
+These tests have not yet been built or run. Even when they pass, they establish the transport primitive only, not request-bound response ordering or managed ingress `response_drained()`.
+
+## Design and external-source review
+
+- OpenSSL 4.1 `SSL_write` documentation: successful writes are all-or-nothing unless `SSL_MODE_ENABLE_PARTIAL_WRITE` is enabled; WANT_READ/WANT_WRITE retry requires the same arguments. The current Ckarta context does not enable partial-write mode.
+- Microsoft Learn `WSASend`: overlapped operations may complete immediately or via `WSA_IO_PENDING`; send storage must remain valid; successful completion does not establish that the peer received the data.
+- Rechecked pinned NGINX 1.30.4 TLS write/retry handling and Tomcat 11.0.25 output/finalization. The applicable lifecycle distinction is retained; no Linux event API or Tomcat Java buffer abstraction was copied.
+- No Java/JNI/JVM behavior changed, so no OpenJDK/HotSpot trace was applicable.
 
 ## Documentation
 
-Updated `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `REFERENCE_SOURCES.md`, `ERROR_STATE_MATRIX.md`, `WORK_STATE.md` and `WORK_LOG.md`; replaced this report. `DOCUMENT_MAP.md` remains unchanged because ownership and routing did not change. No compile/sanitizer log was edited because no source/test or manual verification was performed.
+Updated `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `EVENT_BACKEND.md`, `THREAD_MODEL.md`, `ERROR_STATE_MATRIX.md`, `REFERENCE_SOURCES.md`, `WORK_STATE.md` and `WORK_LOG.md`. `DOCUMENT_MAP.md` remains unchanged because routing/ownership did not change. Manual build/sanitizer logs remain unchanged because no new test result exists.
 
 ## Verification
 
-- Readback of the changed documents and relevant source/API contracts was performed before commit.
-- Exact docs HEAD workflow #1533 / ID 53248714610 passed on the starting HEAD. It verifies that baseline only, not changes from this documentation slice.
-- No new source build, unit/integration test, sanitizer run, runtime test or local MSYS2 verification was performed in this slice.
+- Source blobs were reviewed after creation; test-only instrumentation is guarded by `CKARTA_TEST_BUILD`, which `scripts/build.sh` supplies to each native test compile.
+- Starting-head workflow #1534 passed before these changes; it does not verify this slice.
+- No new compile, test, hosted CI, local UCRT64/CLANG64, sanitizer, fuzz, TSan, peer-delivery or benchmark result is claimed. Exact-head UCRT64 and CLANG64 verification is pending.
+- Production listener admission remains disabled. The request-bound TLS HTTP response adapter, generation/request identity, managed pipeline release, 408/413 response-or-close policy, response headers, Servlet facade and production request dispatch remain unimplemented.
 
-## Remaining work
+## Next work
 
-Implement the TLS transport's serialized plaintext-write operation and outbound ciphertext-drain fence first. Then add a TLS-aware response adapter and real client-side decrypted wire-order tests. Decide whether 408/413 are serialized with close-after-drain or handled by close-without-response before wiring those outcomes. Keep production listener admission disabled until the response path, request/Servlet dispatch, startup rollback and their exact-head UCRT64 gates are complete.
+First obtain exact-head UCRT64 Debug/test + Release/clean and CLANG64 ASan/UBSan results for this source/test slice and correct any failures. Then implement the TLS-aware response adapter that owns serialized response bytes, binds request/connection identity, waits for the matching local fence and calls managed ingress `response_drained()`. Add two-pipelined-request/two-response wire-order tests and the explicit 408/413 policy before integrating production request/Servlet dispatch.

@@ -198,7 +198,7 @@ Pinned Apache Tomcat 11.0.25 (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`):
 - `java/org/apache/coyote/http11/Http11Processor.java`, `service()` and `endRequest()`: request completion and output finalization precede input/output buffer reuse and the next keep-alive cycle; I/O errors prevent normal reuse.
 - Fixed sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11OutputBuffer.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java
 
-Applicability: these paths support keeping response serialization, output acceptance, physical send completion and parser/request reuse as separate lifecycle milestones. They do not supply a Ckarta TLS write contract. NGINX's chain writer and Tomcat's SocketWrapper/ByteBuffer abstractions are not copied. Ckarta's immediate blocker is concrete: `ck_net_http_output` submits plaintext directly to the connection, while the TLS transport owns the only socket completion handler and the TLS engine requires a stable source buffer across WANT_READ/WANT_WRITE retries. The planned Ckarta solution is one transport-owned TLS plaintext-write path plus an outbound ciphertext-drain fence before managed ingress may call `response_drained()`. No Java/JNI/JVM behavior is changed by this design review, so no OpenJDK/HotSpot trace is applicable.
+Applicability: these paths support keeping response serialization, TLS plaintext acceptance, local socket completion and parser/request reuse as separate lifecycle milestones. They do not supply a Ckarta TLS write contract. NGINX's chain writer and Tomcat's SocketWrapper/ByteBuffer abstractions are not copied. Ckarta now implements the transport-owned plaintext-write path and outbound ciphertext fence described below; the request-bound HTTP response adapter and managed ingress `response_drained()` handoff remain pending. No Java/JNI/JVM behavior is changed, so no OpenJDK/HotSpot trace is applicable.
 
 ### OpenJDK 21u / HotSpot
 
@@ -905,3 +905,19 @@ Microsoft Learn, WaitForSingleObject function (synchapi.h):
 https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject
 
 These primary Win32 references define manual-reset event persistence, explicit reset, the wait result values, and retrieval of extended error information with GetLastError after WAIT_FAILED. Ckarta's borrowed plaintext event is a one-consumer state notification, not an I/O completion counter. The application must drain owner state after each wake and must not reset the borrowed event independently of the transport's synchronized predicate update.
+
+
+### OpenSSL application-write retry and Windows overlapped-send contract (2027-01-02)
+
+OpenSSL 4.1 documentation, **SSL_write**:
+https://docs.openssl.org/4.1/man3/SSL_write/
+
+The documented default is all-or-nothing application-write acceptance: successful `SSL_write_ex()` means all requested application bytes were written to the SSL connection unless `SSL_MODE_ENABLE_PARTIAL_WRITE` is enabled. If `SSL_get_error()` returns `SSL_ERROR_WANT_READ` or `SSL_ERROR_WANT_WRITE`, the write must be repeated with the same arguments; unless `SSL_MODE_ACCEPT_MOVING_WRITE_BUFFER` is enabled, that includes the same pointer. Ckarta's current TLS context does not enable partial-write or moving-write-buffer mode, and its engine/transport contract deliberately requires the same pointer, size and unchanged bytes for retries. Source locations: `c/tls/ck_tls_engine.c`, `ck_tls_session_write_plaintext()` and TLS context initialization.
+
+Microsoft Learn, **WSASend function (winsock2.h)**:
+https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-wsasend
+
+The official API documentation states that the WSABUF storage must remain valid for the send operation; overlapped submission may complete immediately or return `WSA_IO_PENDING` and complete later; the eventual completion reports transferred bytes. It also explicitly warns that successful WSASend completion does not establish successful delivery. Ckarta's connection owner retains copied SEND storage and internally continues a logical send after partial physical completions; the TLS fence counts only the final logical IOCP result. Accordingly, Ckarta's `outbound_fence_drained` means **local Winsock/IOCP completion through a byte boundary**, not peer receipt or peer-application processing.
+
+Source-level comparison remains limited to the fixed NGINX 1.30.4 and Tomcat 11.0.25 output paths above. NGINX's `ngx_ssl_write()`/`ngx_ssl_send_chain()` preserve the TLS operation's retry buffer and readiness state; Tomcat's `Http11OutputBuffer.doWrite()/flush()/end()` separates output acceptance/finalization from next-request buffer reuse. Their event-loop and Java buffer abstractions are not copied into Ckarta's Win32/IOCP implementation.
+

@@ -25,6 +25,19 @@ static void ck_net_tls_transport_signal_locked(
 	}
 }
 
+static void ck_net_tls_transport_signal_write_locked(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	if (transport->write_event != NULL
+			&& (transport->state == CK_NET_TLS_TRANSPORT_FAILED
+				|| (transport->outbound_fence_pending
+					&& transport->ciphertext_completed_bytes
+						>= transport->outbound_fence)))
+	{
+		(void)SetEvent(transport->write_event);
+	}
+}
+
 static void ck_net_tls_transport_fail_locked(
 		ck_net_iocp_tls_transport_t *transport, DWORD error,
 		const char *detail)
@@ -44,6 +57,11 @@ static void ck_net_tls_transport_fail_locked(
 				"%s (Win32 error %lu)", detail == NULL
 				? "TLS transport failed" : detail, (unsigned long)error);
 	}
+	transport->application_write_retry_pending = 0;
+	transport->application_write_buffer = NULL;
+	transport->application_write_size = 0;
+	transport->outbound_fence_pending = 0;
+	transport->outbound_fence = 0;
 	if (!transport->socket_close_started)
 	{
 		close_result = ck_net_connection_close(transport->lease.connection);
@@ -62,6 +80,7 @@ static void ck_net_tls_transport_fail_locked(
 		}
 	}
 	ck_net_tls_transport_signal_locked(transport);
+	ck_net_tls_transport_signal_write_locked(transport);
 }
 
 static void ck_net_tls_transport_append_plaintext_locked(
@@ -173,8 +192,9 @@ static void ck_net_tls_transport_pump_locked(
 
 		if (transport->state == CK_NET_TLS_TRANSPORT_OPEN)
 		{
-			while (transport->plaintext_size
-					< CK_NET_TLS_PLAINTEXT_CAPACITY)
+			while (!transport->application_write_retry_pending
+					&& transport->plaintext_size
+						< CK_NET_TLS_PLAINTEXT_CAPACITY)
 			{
 				unsigned char plaintext[CK_NET_TLS_PLAINTEXT_CHUNK];
 				size_t capacity = CK_NET_TLS_PLAINTEXT_CAPACITY
@@ -271,7 +291,16 @@ static void ck_net_tls_transport_pump_locked(
 						ck_tls_session_error(&transport->session));
 				break;
 			}
+			if (transport->ciphertext_submitted_bytes
+					> UINT64_MAX - (uint64_t)produced)
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_ARITHMETIC_OVERFLOW,
+						"encrypted send byte counter overflow");
+				break;
+			}
 			transport->send_pending = 1;
+			transport->send_pending_size = (DWORD)produced;
 			{
 				int submit_result = ck_net_connection_post_send(
 						transport->lease.connection, NULL,
@@ -279,12 +308,14 @@ static void ck_net_tls_transport_pump_locked(
 				if (submit_result < 0)
 				{
 					transport->send_pending = 0;
+					transport->send_pending_size = 0;
 					ck_net_tls_transport_fail_locked(transport,
 							(DWORD)(-submit_result),
 							"WSASend submission failed");
 					break;
 				}
 			}
+			transport->ciphertext_submitted_bytes += (uint64_t)produced;
 			progressed = 1;
 		}
 
@@ -331,6 +362,7 @@ static void ck_net_tls_transport_pump_locked(
 		}
 
 		ck_net_tls_transport_signal_locked(transport);
+		ck_net_tls_transport_signal_write_locked(transport);
 		if (!progressed)
 		{
 			break;
@@ -413,9 +445,20 @@ static int ck_net_iocp_tls_transport_init_with_session(
 		memset(transport, 0, sizeof(*transport));
 		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
 	}
+	transport->write_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	if (transport->write_event == NULL)
+	{
+		error = GetLastError();
+		CloseHandle(transport->plaintext_event);
+		free(transport->plaintext);
+		DeleteCriticalSection(&transport->lock);
+		memset(transport, 0, sizeof(*transport));
+		return -(int)(error == ERROR_SUCCESS ? ERROR_GEN_FAILURE : error);
+	}
 	tls_result = session_init(&transport->session, session_context);
 	if (tls_result != CK_TLS_OK)
 	{
+		CloseHandle(transport->write_event);
 		CloseHandle(transport->plaintext_event);
 		free(transport->plaintext);
 		DeleteCriticalSection(&transport->lock);
@@ -427,6 +470,7 @@ static int ck_net_iocp_tls_transport_init_with_session(
 	if (result != 0)
 	{
 		(void)ck_tls_session_destroy(&transport->session);
+		CloseHandle(transport->write_event);
 		CloseHandle(transport->plaintext_event);
 		free(transport->plaintext);
 		DeleteCriticalSection(&transport->lock);
@@ -592,6 +636,7 @@ int ck_net_iocp_tls_transport_completion(
 	ck_net_operation_kind_t kind;
 	int retire_result;
 	int callback_result = 0;
+	int write_progress = 0;
 
 	if (transport == NULL || !transport->initialized
 			|| completion == NULL || completion->overlapped == NULL)
@@ -631,6 +676,7 @@ int ck_net_iocp_tls_transport_completion(
 		transport->send_pending = 0;
 		if (io_result.error != ERROR_SUCCESS)
 		{
+			transport->send_pending_size = 0;
 			if (!(io_result.cancelled_by_close
 					&& transport->state == CK_NET_TLS_TRANSPORT_FAILED))
 			{
@@ -638,6 +684,31 @@ int ck_net_iocp_tls_transport_completion(
 						"encrypted socket send failed");
 				callback_result = -(int)io_result.error;
 			}
+		}
+		else if (io_result.bytes_transferred != transport->send_pending_size
+				|| transport->ciphertext_completed_bytes
+					> transport->ciphertext_submitted_bytes
+				|| (uint64_t)io_result.bytes_transferred
+					> transport->ciphertext_submitted_bytes
+						- transport->ciphertext_completed_bytes
+				|| transport->ciphertext_completed_bytes
+					> UINT64_MAX - (uint64_t)io_result.bytes_transferred)
+		{
+			transport->send_pending_size = 0;
+			ck_net_tls_transport_fail_locked(transport, ERROR_INVALID_DATA,
+					"encrypted SEND completion byte count mismatch");
+			callback_result = -ERROR_INVALID_DATA;
+		}
+		else
+		{
+			transport->ciphertext_completed_bytes +=
+					(uint64_t)io_result.bytes_transferred;
+			transport->send_pending_size = 0;
+			write_progress = 1;
+#if defined(CKARTA_TEST_BUILD)
+			transport->test_partial_send_completions +=
+					io_result.partial_completions;
+#endif
 		}
 	}
 	else
@@ -657,6 +728,7 @@ int ck_net_iocp_tls_transport_completion(
 		{
 			transport->transport_eof_pending = 1;
 			transport->want_read = 0;
+			write_progress = 1;
 		}
 		else if (io_result.bytes_transferred != 0)
 		{
@@ -680,6 +752,7 @@ int ck_net_iocp_tls_transport_completion(
 				transport->ciphertext_size =
 						io_result.bytes_transferred;
 				transport->want_read = 0;
+				write_progress = 1;
 			}
 		}
 	}
@@ -688,6 +761,11 @@ int ck_net_iocp_tls_transport_completion(
 	{
 		ck_net_tls_transport_pump_locked(transport);
 	}
+	if (write_progress && transport->application_write_retry_pending)
+	{
+		(void)SetEvent(transport->write_event);
+	}
+	ck_net_tls_transport_signal_write_locked(transport);
 	LeaveCriticalSection(&transport->lock);
 
 callback_exit:
@@ -746,6 +824,215 @@ int ck_net_iocp_tls_transport_read_plaintext(
 				? ERROR_GEN_FAILURE : transport->last_error);
 	}
 	ck_net_tls_transport_signal_locked(transport);
+	LeaveCriticalSection(&transport->lock);
+	return result;
+}
+
+
+ck_tls_result_t ck_net_iocp_tls_transport_write_plaintext(
+		ck_net_iocp_tls_transport_t *transport,
+		const void *buffer, size_t size, uint64_t *outbound_fence)
+{
+	size_t bytes_written = 0;
+	size_t pending_ciphertext;
+	uint64_t fence;
+	ck_tls_result_t tls_result;
+
+	if (outbound_fence != NULL)
+	{
+		*outbound_fence = 0;
+	}
+	if (transport == NULL || !transport->initialized
+			|| buffer == NULL || size == 0
+			|| size > CK_TLS_MAX_WRITE_SIZE || outbound_fence == NULL)
+	{
+		return CK_TLS_INVALID;
+	}
+
+	EnterCriticalSection(&transport->lock);
+	if (transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return CK_TLS_ERROR;
+	}
+	if (transport->state != CK_NET_TLS_TRANSPORT_OPEN)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return CK_TLS_INVALID;
+	}
+	if (transport->outbound_fence_pending)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return CK_TLS_BUSY;
+	}
+	if (transport->application_write_retry_pending
+			&& (transport->application_write_buffer != buffer
+				|| transport->application_write_size != size))
+	{
+		LeaveCriticalSection(&transport->lock);
+		return CK_TLS_BUSY;
+	}
+
+	(void)ResetEvent(transport->write_event);
+	tls_result = ck_tls_session_write_plaintext(&transport->session,
+			buffer, size, &bytes_written);
+	if (tls_result == CK_TLS_WANT_READ || tls_result == CK_TLS_WANT_WRITE)
+	{
+		transport->application_write_retry_pending = 1;
+		transport->application_write_buffer = buffer;
+		transport->application_write_size = size;
+		transport->want_read = tls_result == CK_TLS_WANT_READ;
+		ck_net_tls_transport_pump_locked(transport);
+		if (transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+		{
+			tls_result = CK_TLS_ERROR;
+		}
+	}
+	else if (tls_result == CK_TLS_OK)
+	{
+		if (bytes_written != size)
+		{
+			ck_net_tls_transport_fail_locked(transport, ERROR_INVALID_DATA,
+					"OpenSSL accepted a partial application write unexpectedly");
+			tls_result = CK_TLS_ERROR;
+		}
+		else
+		{
+			transport->application_write_retry_pending = 0;
+			transport->application_write_buffer = NULL;
+			transport->application_write_size = 0;
+			transport->want_read = 0;
+			pending_ciphertext =
+					ck_tls_session_pending_ciphertext(&transport->session);
+			if ((uint64_t)pending_ciphertext
+						> UINT64_MAX - transport->ciphertext_submitted_bytes
+					|| transport->ciphertext_completed_bytes
+						> transport->ciphertext_submitted_bytes)
+			{
+				ck_net_tls_transport_fail_locked(transport,
+						ERROR_ARITHMETIC_OVERFLOW,
+						"outbound TLS fence counter overflow");
+				tls_result = CK_TLS_ERROR;
+			}
+			else
+			{
+				fence = transport->ciphertext_submitted_bytes
+						+ (uint64_t)pending_ciphertext;
+				if (fence == 0
+						|| fence < transport->ciphertext_completed_bytes)
+				{
+					ck_net_tls_transport_fail_locked(transport,
+							ERROR_INVALID_DATA,
+							"outbound TLS fence is outside submitted byte range");
+					tls_result = CK_TLS_ERROR;
+				}
+				else
+				{
+					transport->outbound_fence = fence;
+					transport->outbound_fence_pending = 1;
+					*outbound_fence = fence;
+					if (transport->ciphertext_completed_bytes >= fence)
+					{
+						(void)SetEvent(transport->write_event);
+					}
+					else
+					{
+						(void)ResetEvent(transport->write_event);
+					}
+					ck_net_tls_transport_pump_locked(transport);
+					if (transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+					{
+						*outbound_fence = 0;
+						tls_result = CK_TLS_ERROR;
+					}
+				}
+			}
+		}
+	}
+	else if (tls_result != CK_TLS_BUSY)
+	{
+		ck_net_tls_transport_fail_locked(transport, ERROR_INVALID_DATA,
+				ck_tls_session_error(&transport->session));
+		tls_result = CK_TLS_ERROR;
+	}
+
+	LeaveCriticalSection(&transport->lock);
+	return tls_result;
+}
+
+HANDLE ck_net_iocp_tls_transport_write_event(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	return transport == NULL || !transport->initialized
+			? NULL : transport->write_event;
+}
+
+int ck_net_iocp_tls_transport_outbound_fence_drained(
+		ck_net_iocp_tls_transport_t *transport,
+		uint64_t outbound_fence, int *is_drained)
+{
+	int result = 0;
+
+	if (is_drained != NULL)
+	{
+		*is_drained = 0;
+	}
+	if (transport == NULL || !transport->initialized
+			|| outbound_fence == 0 || is_drained == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&transport->lock);
+	if (transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+	{
+		result = -(int)(transport->last_error == ERROR_SUCCESS
+				? ERROR_GEN_FAILURE : transport->last_error);
+	}
+	else if (!transport->outbound_fence_pending
+			|| transport->outbound_fence != outbound_fence)
+	{
+		result = -ERROR_INVALID_DATA;
+	}
+	else
+	{
+		*is_drained = transport->ciphertext_completed_bytes
+				>= outbound_fence;
+	}
+	LeaveCriticalSection(&transport->lock);
+	return result;
+}
+
+int ck_net_iocp_tls_transport_release_outbound_fence(
+		ck_net_iocp_tls_transport_t *transport, uint64_t outbound_fence)
+{
+	int result = 0;
+
+	if (transport == NULL || !transport->initialized
+			|| outbound_fence == 0)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&transport->lock);
+	if (transport->state == CK_NET_TLS_TRANSPORT_FAILED)
+	{
+		result = -(int)(transport->last_error == ERROR_SUCCESS
+				? ERROR_GEN_FAILURE : transport->last_error);
+	}
+	else if (!transport->outbound_fence_pending
+			|| transport->outbound_fence != outbound_fence)
+	{
+		result = -ERROR_INVALID_DATA;
+	}
+	else if (transport->ciphertext_completed_bytes < outbound_fence)
+	{
+		result = -ERROR_BUSY;
+	}
+	else
+	{
+		transport->outbound_fence_pending = 0;
+		transport->outbound_fence = 0;
+		(void)ResetEvent(transport->write_event);
+	}
 	LeaveCriticalSection(&transport->lock);
 	return result;
 }
@@ -819,6 +1106,8 @@ int ck_net_iocp_tls_transport_destroy(
 	if ((transport->state != CK_NET_TLS_TRANSPORT_PEER_CLOSED
 			&& transport->state != CK_NET_TLS_TRANSPORT_FAILED)
 			|| transport->receive_pending || transport->send_pending
+			|| transport->application_write_retry_pending
+			|| transport->outbound_fence_pending
 			|| InterlockedCompareExchange(&transport->active_callbacks,
 					0, 0) != 0
 			|| InterlockedCompareExchange(
@@ -857,6 +1146,7 @@ int ck_net_iocp_tls_transport_destroy(
 		return result;
 	}
 	LeaveCriticalSection(&transport->lock);
+	(void)CloseHandle(transport->write_event);
 	(void)CloseHandle(transport->plaintext_event);
 	free(transport->plaintext);
 	DeleteCriticalSection(&transport->lock);

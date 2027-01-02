@@ -11,6 +11,7 @@
 #define CK_TLS_MAX_BIO_BUFFER_SIZE (1024U * 1024U)
 #define CK_TLS_SERVER_NAME_SIZE 256U
 #define CK_TLS_MAX_SERVER_DNS_NAMES 16U
+#define CK_TLS_MAX_WRITE_SIZE (16U * 1024U * 1024U)
 #define CK_TLS_ALPN_SIZE 32U
 
 typedef enum ck_tls_result

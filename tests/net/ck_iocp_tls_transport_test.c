@@ -486,6 +486,137 @@ static void test_http_tls_authority_binding(
 			CK_HTTP_TLS_AUTHORITY_INVALID_SESSION);
 }
 
+
+typedef struct ck_tls_client_read_test_context
+{
+	SSL *ssl;
+	unsigned char *buffer;
+	size_t length;
+	int result;
+} ck_tls_client_read_test_context_t;
+
+static DWORD WINAPI tls_client_read_exact_thread(void *opaque)
+{
+	ck_tls_client_read_test_context_t *context =
+			(ck_tls_client_read_test_context_t *)opaque;
+	size_t offset = 0;
+
+	while (offset < context->length)
+	{
+		size_t remaining = context->length - offset;
+		int capacity = remaining > 4096U ? 4096 : (int)remaining;
+		int received = SSL_read(context->ssl, context->buffer + offset,
+				capacity);
+		if (received <= 0)
+		{
+			context->result = -SSL_get_error(context->ssl, received);
+			return 1U;
+		}
+		offset += (size_t)received;
+	}
+	context->result = 0;
+	return 0U;
+}
+
+static uint64_t test_tls_transport_write_fence(
+		ck_net_iocp_tls_transport_t *transport,
+		ck_net_connection_t *connection, SSL *client_ssl,
+		const unsigned char *expected, size_t expected_size,
+		unsigned minimum_retry_count)
+{
+	ck_tls_client_read_test_context_t read_context;
+	HANDLE read_thread;
+	HANDLE write_event;
+	uint64_t fence = 0;
+	unsigned retry_count = 0;
+	ck_tls_result_t tls_result;
+	uint64_t rejected_fence = 0;
+
+	assert(transport != NULL && connection != NULL && client_ssl != NULL);
+	assert(expected != NULL && expected_size != 0U);
+	memset(&read_context, 0, sizeof(read_context));
+	read_context.ssl = client_ssl;
+	read_context.length = expected_size;
+	read_context.buffer = (unsigned char *)malloc(expected_size);
+	assert(read_context.buffer != NULL);
+	read_thread = CreateThread(NULL, 0, tls_client_read_exact_thread,
+			&read_context, 0, NULL);
+	assert(read_thread != NULL);
+	write_event = ck_net_iocp_tls_transport_write_event(transport);
+	assert(write_event != NULL);
+
+	for (;;)
+	{
+		tls_result = ck_net_iocp_tls_transport_write_plaintext(
+				transport, expected, expected_size, &fence);
+		if (tls_result != CK_TLS_WANT_READ
+				&& tls_result != CK_TLS_WANT_WRITE)
+		{
+			break;
+		}
+		retry_count++;
+		assert(retry_count < 512U);
+		assert(WaitForSingleObject(write_event, 5000U) == WAIT_OBJECT_0);
+	}
+	if (tls_result != CK_TLS_OK)
+	{
+		char diagnostic[256];
+		(void)ck_net_iocp_tls_transport_get_error(
+				transport, diagnostic, sizeof(diagnostic));
+		(void)fprintf(stderr,
+				"TLS application write failed: result=%d error=%s\n",
+				(int)tls_result, diagnostic);
+	}
+	assert(tls_result == CK_TLS_OK);
+	assert(fence != 0U);
+	assert(retry_count >= minimum_retry_count);
+	assert(ck_net_iocp_tls_transport_write_plaintext(transport,
+			expected, expected_size, &rejected_fence) == CK_TLS_BUSY);
+	assert(rejected_fence == 0U);
+	if (fence != UINT64_MAX)
+	{
+		int ignored_drained = 0;
+		assert(ck_net_iocp_tls_transport_outbound_fence_drained(
+				transport, fence + 1U, &ignored_drained) == -ERROR_INVALID_DATA);
+	}
+	{
+		int drained = 0;
+		assert(ck_net_iocp_tls_transport_outbound_fence_drained(
+				transport, fence, &drained) == 0);
+		if (!drained)
+		{
+			assert(ck_net_iocp_tls_transport_release_outbound_fence(
+					transport, fence) == -ERROR_BUSY);
+		}
+	}
+
+	for (;;)
+	{
+		int drained = 0;
+		int status = ck_net_iocp_tls_transport_outbound_fence_drained(
+				transport, fence, &drained);
+		assert(status == 0);
+		if (drained)
+		{
+			break;
+		}
+		assert(WaitForSingleObject(write_event, 5000U) == WAIT_OBJECT_0);
+	}
+	assert(ck_net_iocp_tls_transport_release_outbound_fence(
+			transport, fence) == 0);
+	assert(WaitForSingleObject(read_thread, 5000U) == WAIT_OBJECT_0);
+	{
+		DWORD thread_result = 0;
+		assert(GetExitCodeThread(read_thread, &thread_result));
+		assert(thread_result == 0U);
+	}
+	assert(read_context.result == 0);
+	assert(memcmp(read_context.buffer, expected, expected_size) == 0);
+	assert(CloseHandle(read_thread));
+	free(read_context.buffer);
+	return fence;
+}
+
 static void run_tls_transport_loopback(int protocol_version,
 		const char *server_name, const char *ip_address, int address_family,
 		size_t expected_host_index, const char *origin_host,
@@ -717,6 +848,47 @@ static void run_tls_transport_loopback(int protocol_version,
 				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE,
 				&parsed_request, &body_data, &body_length);
 		assert(ck_net_iocp_tls_http_ingress_next_request(&ingress) == 0);
+	}
+	{
+		static const unsigned char response_one[] =
+				"HTTP/1.1 204 No Content\r\n\r\n";
+		static const unsigned char response_two[] =
+				"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nok!";
+		uint64_t response_one_fence;
+		uint64_t response_two_fence;
+		response_one_fence = test_tls_transport_write_fence(
+				&ingress.transport, connection, client_ssl,
+				response_one, sizeof(response_one) - 1U, 0U);
+		response_two_fence = test_tls_transport_write_fence(
+				&ingress.transport, connection, client_ssl,
+				response_two, sizeof(response_two) - 1U, 0U);
+		assert(response_two_fence > response_one_fence);
+		if (expected_host_index == 1U)
+		{
+			size_t large_size = 128U * 1024U;
+			unsigned char *large_response =
+					(unsigned char *)malloc(large_size);
+			size_t index;
+			assert(large_response != NULL);
+			for (index = 0; index < large_size; index++)
+			{
+				large_response[index] =
+						(unsigned char)('a' + (index % 23U));
+			}
+			assert(ck_net_connection_test_set_max_send_chunk_size(
+					connection, 1024U) == 0);
+			{
+				uint64_t large_fence = test_tls_transport_write_fence(
+						&ingress.transport, connection, client_ssl,
+						large_response, large_size, 1U);
+				assert(large_fence > response_two_fence);
+			}
+			assert(ingress.transport.test_partial_send_completions != 0U);
+			assert(ck_net_connection_test_set_max_send_chunk_size(
+					connection, 0U) == 0);
+			free(large_response);
+			printf("CKARTA_IOCP_TLS_TRANSPORT_WRITE_FENCE_OK\n");
+		}
 	}
 	if (expected_host_index == 1U)
 	{

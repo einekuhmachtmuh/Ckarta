@@ -5,6 +5,7 @@
 #include "../tls/ck_tls_context_set.h"
 
 #include <stddef.h>
+#include <stdint.h>
 
 #define CK_NET_TLS_PLAINTEXT_CAPACITY (64U * 1024U)
 
@@ -29,6 +30,7 @@ typedef struct ck_net_iocp_tls_transport
 	ck_tls_session_t session;
 	CRITICAL_SECTION lock;
 	HANDLE plaintext_event;
+	HANDLE write_event;
 	unsigned char *plaintext;
 	size_t plaintext_head;
 	size_t plaintext_size;
@@ -42,6 +44,17 @@ typedef struct ck_net_iocp_tls_transport
 	int handshake_complete_pending;
 	int handshake_event_enabled;
 	int send_pending;
+	DWORD send_pending_size;
+	uint64_t ciphertext_submitted_bytes;
+	uint64_t ciphertext_completed_bytes;
+	uint64_t outbound_fence;
+	const void *application_write_buffer;
+	size_t application_write_size;
+	int application_write_retry_pending;
+	int outbound_fence_pending;
+#if defined(CKARTA_TEST_BUILD)
+	DWORD test_partial_send_completions;
+#endif
 	int want_read;
 	int transport_eof_pending;
 	int transport_eof_signalled;
@@ -124,6 +137,39 @@ int ck_net_iocp_tls_transport_completion(
 int ck_net_iocp_tls_transport_read_plaintext(
 		ck_net_iocp_tls_transport_t *transport,
 		void *buffer, size_t capacity, size_t *bytes_read);
+
+/*
+ * Submit one serialized application plaintext write after the TLS transport
+ * reaches OPEN. The caller owns buffer and must keep the exact same pointer,
+ * size and unchanged bytes alive while WANT_READ/WANT_WRITE is returned; wait
+ * on write_event() and retry this function with that exact tuple. CK_TLS_OK
+ * means OpenSSL accepted the complete plaintext block, not that local
+ * Winsock send completion or peer receipt has occurred. The returned fence is
+ * the cumulative ciphertext byte
+ * boundary that must complete before the response is wire-drained. A single
+ * fence must be released before another application write can begin.
+ */
+ck_tls_result_t ck_net_iocp_tls_transport_write_plaintext(
+		ck_net_iocp_tls_transport_t *transport,
+		const void *buffer, size_t size, uint64_t *outbound_fence);
+
+/* Borrowed manual-reset event for WANT retry progress or fence drain. */
+HANDLE ck_net_iocp_tls_transport_write_event(
+		ck_net_iocp_tls_transport_t *transport);
+
+/*
+ * Query the exact active fence. is_drained is true only after every logical
+ * encrypted SEND through its boundary has completed successfully through
+ * local Winsock/IOCP retirement; this does not prove peer receipt. Returns a
+ * negative Win32 error after terminal transport failure.
+ */
+int ck_net_iocp_tls_transport_outbound_fence_drained(
+		ck_net_iocp_tls_transport_t *transport,
+		uint64_t outbound_fence, int *is_drained);
+
+/* Acknowledge a drained fence and permit the next application write. */
+int ck_net_iocp_tls_transport_release_outbound_fence(
+		ck_net_iocp_tls_transport_t *transport, uint64_t outbound_fence);
 
 /* Borrowed manual-reset event; it remains valid until transport_destroy. */
 HANDLE ck_net_iocp_tls_transport_event(

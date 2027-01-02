@@ -8,7 +8,6 @@
 #include <stdio.h>
 #include <string.h>
 
-#define CK_TLS_MAX_WRITE_SIZE (16U * 1024U * 1024U)
 #define CK_TLS_HTTP11_ALPN "http/1.1"
 #define CK_TLS_HTTP11_ALPN_SIZE (sizeof(CK_TLS_HTTP11_ALPN) - 1U)
 

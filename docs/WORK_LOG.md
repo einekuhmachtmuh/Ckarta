@@ -1988,3 +1988,10 @@ Limits retained:
 - Both native build scripts pass `-D_WIN32_WINNT=0x0602`. Pinned MinGW-w64 `mstcpip.h` guards `SIO_TCP_INFO` and `TCP_INFO_v0` with `NTDDI_VERSION >= NTDDI_WIN10_RS2`; pinned `sdkddkver.h` maps the current pre-Windows-10 target to a lower `NTDDI_VERSION`. Direct use of these declarations therefore does not compile under the current target.
 - Investigated the older `GetPerTcpConnectionEStats` alternative. It requires extended statistics to be enabled by `SetPerTcpConnectionEStats`, which Microsoft restricts to Administrators-group callers; the IPv4/IPv6 APIs are separate. It is not an appropriate default for an ordinary Ckarta server process.
 - Updated the staged-close gate: explicitly decide whether to preserve the current Windows 8 API target or raise it to Windows 10 1703+, and define the fallback/UNCONFIRMED behavior before implementing ACK polling. No build target or runtime compatibility promise was changed.
+
+
+## 2027-01-02 — Connection-owned TCP SEND half-close gate
+
+- Added `ck_net_connection_t.send_shutdown` and `ck_net_connection_shutdown_send()`. The API enters the runtime submission gate, takes the existing connection lock, requires no active logical SEND, closes future SEND admission before calling Winsock `shutdown(SD_SEND)`, and leaves RECEIVE admission unchanged. A repeated transition returns `-ERROR_INVALID_STATE`; a concurrent active SEND returns `-ERROR_BUSY`; a later SEND returns `-WSAESHUTDOWN`. No new worker, socket, IOCP chain or lock was added.
+- Extended `ck_iocp_connection_handler_test` to force partial WSASend chunks, prove half-close remains BUSY through partial completions, then verify exact response bytes followed by peer EOF and a subsequent RECEIVE after local SD_SEND. Existing completion-handler lifetime coverage remains in the same test.
+- This is a connection-layer primitive only. It is not yet called by the TLS transport or response owner; TCP ACK evidence and the read-drain policy remain blocked on the Windows API target and bounded resource decisions.

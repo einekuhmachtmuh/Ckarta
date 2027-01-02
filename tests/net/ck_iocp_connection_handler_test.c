@@ -86,6 +86,7 @@ int main(void)
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
 	ck_net_connection_t connection;
+	ck_net_io_result_t io_result;
 	ck_net_accept_operation_t *accept_operation;
 	ck_net_iocp_completion_t completion;
 	ck_net_operation_kind_t kind;
@@ -97,6 +98,11 @@ int main(void)
 	SOCKET unclosed_accept_socket = INVALID_SOCKET;
 	HANDLE dispatch_thread = NULL;
 	unsigned int thread_id = 0;
+	unsigned int send_completion_index;
+	int send_retired = 0;
+	int retire_result;
+	char response_bytes[8];
+	char extra_byte;
 
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
@@ -142,6 +148,65 @@ int main(void)
 			ck_net_connection_handler_gate, &context) == -ERROR_ALREADY_EXISTS);
 	assert(ck_net_connection_clear_completion_handler(&connection,
 			ck_net_connection_handler_gate, &context) == -ERROR_BUSY);
+
+	/* A half-close must wait for the entire partial-send chain to retire. */
+	assert(ck_net_connection_test_set_max_send_chunk_size(&connection, 2U)
+			== 0);
+	assert(ck_net_connection_post_send(&connection, NULL, "RESPONSE", 8U)
+			>= 0);
+	assert(ck_net_connection_shutdown_send(&connection) == -ERROR_BUSY);
+	for (send_completion_index = 0U; send_completion_index < 8U;
+			send_completion_index++)
+	{
+		assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+		assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+		assert(kind == CK_NET_OPERATION_SEND);
+		retire_result = ck_net_connection_retire(&completion, &io_result);
+		assert(retire_result == 0 || retire_result == 1);
+		if (retire_result == 1)
+		{
+			send_retired = 1;
+			break;
+		}
+		assert(ck_net_connection_shutdown_send(&connection) == -ERROR_BUSY);
+	}
+	assert(send_retired);
+	assert(io_result.kind == CK_NET_OPERATION_SEND
+			&& io_result.error == ERROR_SUCCESS
+			&& io_result.bytes_transferred == 8U
+			&& io_result.partial_completions > 0U);
+	ck_net_io_result_release(&io_result);
+	assert(ck_net_connection_shutdown_send(&connection) == 0);
+	assert(ck_net_connection_shutdown_send(&connection) == -ERROR_INVALID_STATE);
+	assert(ck_net_connection_post_send(&connection, NULL, "X", 1U)
+			== -WSAESHUTDOWN);
+
+	/* SD_SEND leaves the existing RECEIVE direction available. */
+	assert(ck_net_connection_post_receive(&connection) >= 0);
+	{
+		size_t response_length = 0U;
+		while (response_length < sizeof(response_bytes))
+		{
+			int received = recv(client_socket,
+					response_bytes + response_length,
+					(int)(sizeof(response_bytes) - response_length), 0);
+			assert(received > 0);
+			response_length += (size_t)received;
+		}
+	}
+	assert(memcmp(response_bytes, "RESPONSE", sizeof(response_bytes)) == 0);
+	assert(recv(client_socket, &extra_byte, 1, 0) == 0);
+	assert(send(client_socket, "LATE", 4, 0) == 4);
+	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);
+	assert(ck_net_iocp_completion_kind(&completion, &kind) == 0);
+	assert(kind == CK_NET_OPERATION_RECEIVE);
+	assert(ck_net_connection_retire(&completion, &io_result) == 1);
+	assert(io_result.kind == CK_NET_OPERATION_RECEIVE
+			&& io_result.error == ERROR_SUCCESS
+			&& io_result.bytes_transferred == 4U
+			&& memcmp(io_result.buffer, "LATE", 4U) == 0);
+	ck_net_io_result_release(&io_result);
+
 	assert(ck_net_connection_post_receive(&connection) >= 0);
 	assert(send(client_socket, "PINOK", 5, 0) == 5);
 	assert(ck_net_iocp_wait(&runtime, 5000, &completion) == 1);

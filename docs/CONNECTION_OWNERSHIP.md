@@ -294,7 +294,7 @@ The current connection object owns one serialized logical SEND chain and one REC
 
 Required connection contract:
 
-- Add a `send_shutdown` admission gate under the existing connection lock. The operation equivalent to `ck_net_connection_shutdown_send()` must share the runtime submission gate and connection lock with `post_send`, require `send_active == 0`, set the gate before calling Winsock `shutdown(SD_SEND)`, and make every later SEND fail. RECEIVE submission remains legal.
+- Implemented: `ck_net_connection_t.send_shutdown` and `ck_net_connection_shutdown_send()` share the runtime submission gate and connection lock with `post_send`, require `send_active == 0`, set the gate before Winsock `shutdown(SD_SEND)`, reject every later SEND with `WSAESHUTDOWN`, and leave RECEIVE submission legal. The connection-handler loopback forces partial WSASend and verifies the half-close gate and post-half-close RECEIVE. This API is not yet wired into the TLS transport.
 - Add a connection-owned TCP-info query that serializes socket-handle access with close and returns `TCP_INFO_v0.BytesInFlight`; do not expose or infer remote receipt from the existing IOCP SEND completion/fence.
 - Preserve the current lock order (transport owner → connection owner). Never wait while either lock is held. Keep the lease, completion context, RECEIVE buffer and operation/result storage alive through half-close, drain, final close and every cancellation completion.
 - Do not call `shutdown(SD_RECEIVE)`: Windows documents that queued or subsequently arriving receive data can reset the TCP connection. Do not use nonblocking `SO_LINGER` as a hidden wait/close mechanism.

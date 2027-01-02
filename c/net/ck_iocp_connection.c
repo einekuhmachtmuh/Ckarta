@@ -415,6 +415,12 @@ static int ck_net_connection_post_send_admitted(ck_net_connection_t *connection,
 		ck_net_io_operation_free(operation);
 		return -WSAESHUTDOWN;
 	}
+	if (connection->send_shutdown)
+	{
+		LeaveCriticalSection(&connection->lock);
+		ck_net_io_operation_free(operation);
+		return -WSAESHUTDOWN;
+	}
 	if (connection->send_active)
 	{
 		LeaveCriticalSection(&connection->lock);
@@ -458,6 +464,53 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
 	}
 	result = ck_net_connection_post_send_admitted(connection, request_identity,
 			data, length);
+	ck_net_runtime_submission_leave(connection->runtime);
+	return result;
+}
+
+int ck_net_connection_shutdown_send(ck_net_connection_t *connection)
+{
+	int result;
+	int error;
+
+	if (connection == NULL || !connection->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	result = ck_net_runtime_submission_enter(connection->runtime);
+	if (result != 0)
+	{
+		return result;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	if (connection->closing || connection->socket == INVALID_SOCKET)
+	{
+		result = -WSAESHUTDOWN;
+	}
+	else if (connection->send_shutdown)
+	{
+		result = -ERROR_INVALID_STATE;
+	}
+	else if (connection->send_active)
+	{
+		result = -ERROR_BUSY;
+	}
+	else
+	{
+		/* Keep SEND admission closed if Winsock reports a failure. */
+		connection->send_shutdown = 1;
+		if (shutdown(connection->socket, SD_SEND) == SOCKET_ERROR)
+		{
+			error = WSAGetLastError();
+			result = -(error == 0 ? WSAESHUTDOWN : error);
+		}
+		else
+		{
+			result = 0;
+		}
+	}
+	LeaveCriticalSection(&connection->lock);
 	ck_net_runtime_submission_leave(connection->runtime);
 	return result;
 }

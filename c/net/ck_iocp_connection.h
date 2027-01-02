@@ -29,6 +29,7 @@ typedef struct ck_net_connection
 	int closing;
 	int receive_active;
 	int send_active;
+	int send_shutdown;
 #if defined(CKARTA_TEST_BUILD)
 	DWORD test_max_send_chunk_size;
 #endif
@@ -91,6 +92,13 @@ int ck_net_connection_post_receive(ck_net_connection_t *connection);
 int ck_net_connection_post_send(ck_net_connection_t *connection,
 		const ck_net_request_identity_t *request_identity,
 		const void *data, size_t length);
+/*
+ * Half-close only the TCP send direction after the current logical SEND has
+ * retired. Future SEND submissions are rejected; RECEIVE remains available.
+ * Returns ERROR_BUSY while a SEND chain is active and INVALID_STATE if the
+ * send direction was already shut down.
+ */
+int ck_net_connection_shutdown_send(ck_net_connection_t *connection);
 
 #if defined(CKARTA_TEST_BUILD)
 /* Limit each real WSASend submission in tests; zero disables the limit. */

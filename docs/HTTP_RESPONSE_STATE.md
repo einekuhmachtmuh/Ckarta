@@ -107,6 +107,22 @@ The current `CK_NET_TLS_TRANSPORT_LOCAL_CLOSING` path is a TLS fast-close: it ge
 - Microsoft `TCP_INFO_v0.BytesInFlight` is the current number of sent bytes that have not been acknowledged. After all response and TLS-alert SENDs have retired, and after `SD_SEND` permanently closes SEND admission, a successful snapshot with `BytesInFlight == 0` is a candidate early-stop condition for the RFC ACK branch. It is TCP-layer evidence only; it does not prove remote HTTP parsing or application consumption. A positive count, failed query, or incomplete structure is not ACK confirmation. This predicate still needs Windows loopback verification around TLS records, retransmission, FIN and peer EOF. The `TCPSTATE` field is available for diagnostics; no state value is adopted as an ACK predicate in this slice.
 - `SIO_TCP_INFO` / `TCP_INFO_v0` requires Windows 10 version 1703 / Windows Server 2016 or later. Both native build profiles already define `_WIN32_WINNT=0x0A00` and `NTDDI_VERSION=0x0A000003` (`NTDDI_WIN10_RS2`). `ck_net_connection_query_tcp_info()` returns a caller-owned structure under the existing runtime submission gate and connection lock; it is permitted after `SD_SEND` and serializes with socket close.
 
+#### Pre-response TCP EOF — separate implementation gate
+
+RFC 9112 §9.3.2 warns that a client TCP half-close does not delimit an HTTP request and does not mean the client no longer wants the response. TCP receive-side EOF and TLS `close_notify` are different events. A FIN received before the final response is complete must not, by itself, suppress a response to an otherwise complete and accepted HTTP message. This requirement precedes the post-response staged-drain state below.
+
+The current Ckarta path does not yet demonstrate that behavior. In `ck_net_iocp_tls_transport_completion()`, a successful zero-byte RECEIVE sets `transport_eof_pending`. `ck_net_tls_transport_pump_locked()` then calls `ck_tls_session_notify_transport_eof()` when its ciphertext staging buffer is empty; that engine call performs `BIO_shutdown_wr()`. The existing TLS-engine regression `unexpected_transport_eof_rejected()` confirms that a subsequent `SSL_read_ex()` with transport EOF but without a TLS close alert returns `CK_TLS_ERROR`. There is no regression showing that a fully framed HTTP request remains eligible for its final response when the client has TCP-half-closed, nor one defining incomplete-request behavior in that condition.
+
+Do not simply ignore unexpected TLS EOF or relabel TCP FIN as TLS `close_notify`. Before implementing the post-response raw-discard phase, define how the transport preserves and exposes already-buffered TLS plaintext, distinguishes TCP EOF from TLS closure, and classifies EOF when HTTP framing is incomplete. Keep the existing close-without-response policy for terminal 408/413 outcomes; do not hold an already-rejected request in an unbounded drain.
+
+Required regressions before closing this gate:
+
+- Deliver a complete, valid HTTP request over TLS, then have the client half-close its TCP send direction before the server response. Verify the exact final TLS/HTTP response is still emitted and that the server does not classify the TCP FIN as a received TLS `close_notify`.
+- Deliver only incomplete headers or an incomplete body, then TCP FIN without TLS `close_notify`. Verify that no incomplete request is exposed or dispatched, the connection fails closed, and no synthetic 408/413 response is emitted.
+- Deliver a complete current request with already-buffered pipelined bytes and then FIN. Verify response completion for the current request, no parsing/exposure of a subsequent request after close intent, and exactly-once completion/buffer retirement.
+
+The protocol semantics and tests belong to this document; `CONNECTION_OWNERSHIP.md` remains authoritative for the RECEIVE operation, callback, connection lease and reclamation lifetimes.
+
 #### Proposed single-owner transition
 
 `RESPONSE_FENCE_DRAINED → TLS_CLOSE_NOTIFY_PENDING → TLS_CLOSE_NOTIFY_SENT → TCP_SEND_HALF_CLOSED → TCP_READ_DRAIN → {PEER_EOF | ACK_CONFIRMED | DRAIN_LIMIT | DEADLINE | IO_ERROR} → SOCKET_CLOSED → IOCP_RETIRED`

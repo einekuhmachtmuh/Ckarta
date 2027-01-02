@@ -967,7 +967,16 @@ RFC 9112 describes the risk that fully closing TCP while unread inbound data rem
 Normative protocol sources:
 
 - IETF RFC 9112, R. Fielding, M. Nottingham and J. Reschke, **HTTP/1.1**, June 2022, §§9.6 and 9.8: https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6 ; https://www.rfc-editor.org/rfc/rfc9112.html#section-9.8
-- IETF RFC 8446, E. Rescorla, **The Transport Layer Security (TLS) Protocol Version 1.3**, August 2018, §6.1: https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
+
+- RFC 9112 §9.3.2 also discusses client TCP half-close: a client that has closed its sending direction may still be waiting for the server response. This is distinct from the TLS closure-alert rules in §9.8: https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3.2
+
+Ckarta source/test cross-check for that distinction (inspected 2027-01-02):
+
+- `c/net/ck_iocp_tls_transport.c`: the RECEIVE completion path records `peer_eof` as `transport_eof_pending`; the transport pump forwards it to `ck_tls_session_notify_transport_eof()` when staged ciphertext is empty.
+- `c/tls/ck_tls_engine.c`: `ck_tls_session_notify_transport_eof()` calls `BIO_shutdown_wr()` on the transport BIO; it does not represent receipt of TLS `close_notify`.
+- `tests/tls/ck_tls_engine_test.c`: `unexpected_transport_eof_rejected()` expects `CK_TLS_ERROR` from a subsequent `SSL_read_ex()` after transport EOF without a TLS close alert. This is evidence for the tested TLS-engine case only; it is not a test of a fully framed HTTP request followed by TCP FIN and a still-required response.
+
+The missing integration regressions are owned by `HTTP_RESPONSE_STATE.md`. Do not infer that the current transport necessarily loses every already-buffered application byte; the verified gap is that pre-response half-close behavior is not established and that a later TLS read after this EOF notification is an error.- IETF RFC 8446, E. Rescorla, **The Transport Layer Security (TLS) Protocol Version 1.3**, August 2018, §6.1: https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
 
 Microsoft Winsock platform sources:
 

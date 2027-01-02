@@ -303,6 +303,8 @@ Proposed transport states: TLS local alert pending/sent, TCP send half-closed, r
 
 The platform decision is resolved: both build profiles expose the Windows 10 1703 API surface, and the runtime minimum is Windows 10 version 1703 (desktop) / Windows Server 2016. The remaining staged-close product decisions are the total and idle drain deadlines, discarded-byte cap, concurrent-drain budget, and behavior when ACK remains unconfirmed at the deadline. A failed/short `SIO_TCP_INFO` query is an error, never an implicit zero-byte ACK. Do not copy NGINX/Tomcat defaults or invent these values.
 
+A separate prerequisite concerns peer TCP EOF before response completion. The current TLS completion callback records a zero-byte RECEIVE as `transport_eof_pending`; the transport pump forwards it to the TLS BIO through `ck_tls_session_notify_transport_eof()`. The existing TLS-engine test verifies that a subsequent TLS read reports an error when transport EOF arrives without `close_notify`. No current test proves that an already complete HTTP request can still produce its final response after the client TCP send-side half-close. Do not treat this as a connection-retirement detail or connect response-owner `CLOSE_REQUIRED` to the fast-close path while it is unresolved. `HTTP_RESPONSE_STATE.md` owns the protocol behavior and regression matrix; this document owns the existing RECEIVE result, callback pin, buffer, lease and retirement contract.
+
 
 ### Existing Windows API target and TCP ACK evidence compatibility
 

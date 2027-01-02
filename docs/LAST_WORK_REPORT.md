@@ -2,41 +2,35 @@
 
 ## Slice delivered
 
-Refined and persisted the RFC 9112 §9.6 staged TCP close/read-drain design gate. This was a documentation/research slice; no source or test code changed because the close-policy values and timer/admission ownership are still undefined.
+Completed a focused pre-response TCP half-close investigation and persisted the additional implementation gate. This is a research/documentation slice; no C source or test code changed because current TLS EOF handling does not establish the required HTTP response behavior after client TCP half-close.
 
 ## Verified current implementation boundary
 
-- `ck_net_connection_shutdown_send()` owns TCP `SD_SEND` through the existing runtime submission gate and connection lock. It requires no active logical SEND, rejects later SEND submissions and leaves RECEIVE admission available.
-- `ck_net_connection_query_tcp_info()` is a synchronous connection-owned `SIO_TCP_INFO` / `TCP_INFO_v0` query. It can be called after `SD_SEND`, serializes with socket close, validates output length, clears output on failure and preserves the Winsock error.
-- `ck_net_iocp_tls_transport_graceful_close()` remains a local TLS fast-close: generate `close_notify`, complete the existing local SEND path, then full `closesocket`. It does not half-close TCP and continue read-drain.
-- The response owner stops at terminal `CLOSE_REQUIRED`. Do not wire it to the current fast-close API.
+- `ck_net_connection_shutdown_send()` owns TCP `SD_SEND` through the existing runtime submission gate and connection lock. It requires the logical SEND chain to be idle, rejects later SENDs and leaves RECEIVE available.
+- `ck_net_connection_query_tcp_info()` stores a synchronous, connection-owned `SIO_TCP_INFO` / `TCP_INFO_v0` query. It serializes with socket close and clears the output on failure.
+- `ck_net_iocp_tls_transport_graceful_close()` remains a TLS fast-close: it generates `close_notify`, completes its local SEND path, then fully closes the SOCKET. There is no staged raw TCP read-drain state.
+- Response-owner `CLOSE_REQUIRED` remains terminal and disconnected from both the fast-close and any staged drain.
+- **Additional pre-response gap:** the TLS RECEIVE callback records a zero-byte RECEIVE as `transport_eof_pending`; the transport pump forwards it to `ck_tls_session_notify_transport_eof()`, which calls `BIO_shutdown_wr()`. The existing TLS-engine test `unexpected_transport_eof_rejected()` expects a later `SSL_read_ex()` to fail with `CK_TLS_ERROR` when no TLS `close_notify` was received. No current regression proves that a complete HTTP request can still receive its final response after the client TCP send-side half-close.
 
-## Research refinements recorded
+## Research and design consequence
 
-- RFC 9112 §9.6 permits staged close by write-side half-close followed by continued reads until peer close or reasonable TCP acknowledgement evidence. §9.8 concerns TLS closure alerts, a separate layer.
-- Microsoft Winsock documents the direct peer-EOF sequence: `shutdown(SD_SEND)`, continue `WSARecv` until zero-byte EOF, then `closesocket`. `SD_RECEIVE` is unsuitable because queued or subsequently arriving data can cause reset.
-- A successful `TCP_INFO_v0` snapshot with `BytesInFlight == 0`, after all final response/TLS-alert SENDs have retired and further SENDs are forbidden, remains an optional ACK-branch candidate. It is TCP-layer evidence only and is not proof that the remote application read the response.
-- Pinned NGINX 1.30.4 establishes a useful ordering: TLS shutdown first, raw socket receive restored for bounded lingering discard, then write-side shutdown and fixed-buffer drain under absolute and idle deadlines. Tomcat 11.0.25's `maxSwallowSize` is HTTP request-body policy, not a TCP drain cap. NGINX security advisories are test inspiration, not evidence of Ckarta exposure.
+RFC 9112 §9.3.2 says client TCP half-close does not imply that the client no longer wants the response; TLS `close_notify` is a separate TLS-layer event. Before implementing post-response drain, Ckarta must define how already-buffered TLS plaintext is preserved, how TCP EOF is distinguished from TLS closure, and how incomplete HTTP framing fails closed. Do not ignore TLS truncation or synthesize a TLS close alert from TCP FIN.
+
+Required pre-response tests are: (1) complete TLS/HTTP request then peer TCP half-close, with exact final response; (2) incomplete headers/body then TCP EOF, with no request exposure or synthetic 408/413; and (3) pipelined bytes plus EOF, with the current response preserved but no later request exposed after close intent.
+
+The separate staged-close policy is still unresolved: total and idle deadlines, maximum discarded bytes, concurrent-drain admission, ACK-poll owner/interval if the ACK branch is retained, and the unconfirmed-ACK exhaustion outcome. A strict byte cap also requires receive-length control or a documented one-buffer overshoot. Do not adopt NGINX/Tomcat defaults.
 
 ## Canonical documents updated
 
-- `HTTP_RESPONSE_STATE.md`: normative/Windows contract, proposed single-owner transition, EOF-vs-ACK conditions, resource-policy gate, upstream findings and regression/implementation order.
-- `CONNECTION_OWNERSHIP.md`: clarifies that response/close policy is owned by `HTTP_RESPONSE_STATE.md`, while this document owns connection, receive-buffer, callback and lease retirement.
-- `REFERENCE_SOURCES.md`: canonical Microsoft shutdown URL and documented EOF sequence, `TCPSTATE`, more exact NGINX TLS/raw-receive behavior and ACK caveats.
-- `WORK_STATE.md`: current state and remaining gates.
-- `WORK_LOG.md`: append-only record for this slice.
-- `DOCUMENT_MAP.md`: unchanged; no ownership or task-routing change.
+- `HTTP_RESPONSE_STATE.md`: added pre-response TCP EOF gate and required regression matrix before the staged-close transition.
+- `CONNECTION_OWNERSHIP.md`: linked the EOF behavior gate to the existing RECEIVE result, callback, connection lease and retirement ownership.
+- `REFERENCE_SOURCES.md`: recorded RFC 9112 §9.3.2 and the exact Ckarta EOF code/test evidence.
+- `WORK_STATE.md`: marked the prerequisite BLOCKED and reordered the next implementation steps.
+- `WORK_LOG.md`: appended this investigation.
+- `DOCUMENT_MAP.md`: unchanged; canonical ownership and task routing did not move.
 
-## Remaining gates — do not bypass
+## Verification and limitations
 
-Before implementing transport drain, decide the canonical owner and validated values/ranges for the absolute total deadline, per-read idle deadline, raw discarded-byte cap, process-wide simultaneous-drain budget, ACK poll interval/timer ownership, and fallback when a limit is reached before ACK confirmation. A strict byte cap also requires limiting the next RECEIVE to remaining allowance or explicitly specifying bounded one-buffer overshoot.
+At task start, branch `UCRT64-dev` was at `0351f8867e34b2273eae1f0657d9e3e2a67b4b51`; its exact-head push workflow #? / ID `53304351591` completed successfully. This verifies the task-start HEAD only, not the documentation commit created in this slice. The new commit's exact-head workflow must be checked before claiming its CI gate passed.
 
-The transport should then switch the existing RECEIVE completion path to raw byte discard after local TLS `close_notify` and TCP `SD_SEND`; no further TLS engine, HTTP parser or Java/Servlet processing may occur. Keep the same IOCP receive chain and retain buffers, callbacks and registry lease through final retirement. Required tests include pipelined bytes, pre-response peer half-close, peer EOF, `BytesInFlight` positive/zero/error, caps/deadlines, drain admission exhaustion, outstanding-RECEIVE cancellation and exactly-once release.
-
-Do not adopt NGINX/Tomcat defaults. Do not connect `CLOSE_REQUIRED` to transport close until this acceptance passes. Production listener admission remains disabled.
-
-## Verification
-
-At task start, exact branch HEAD was `74e72445c6d5401503b0f7d5abd943dc45264c6b`; hosted workflow #1589 / ID `53301188849` succeeded for UCRT64/OpenJDK 21 Debug build/test, Release build and cleanup, and CLANG64 ASan/UBSan (25 test executables). That verifies the task-start HEAD, not the documentation commit produced by this slice.
-
-No local MSYS2/UCRT64 or local CLANG64 build/test was run. `log/compile.log` and `log/sanitizer.log` were read and not rewritten with hosted output. Check the push-triggered workflow for the resulting documentation commit before treating that commit as exact-head CI-verified.
+No local MSYS2/UCRT64 or local CLANG64 build/test was run. `log/compile.log` and `log/sanitizer.log` were read but not rewritten with hosted output.

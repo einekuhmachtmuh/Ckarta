@@ -64,7 +64,7 @@ Use one caller-serialized response owner per managed TLS/HTTP ingress connection
 
 The adapter drives `ck_net_iocp_tls_transport_write_plaintext()`. On WANT_READ/WANT_WRITE it keeps the exact immutable serialized buffer and waits on the separate write-progress event without holding locks. On CK_TLS_OK it records the returned fence and retains its response-owner storage until that exact fence reports locally drained. It then releases the exact fence and calls `ck_net_iocp_tls_http_ingress_response_drained()` exactly once with the computed reuse decision. No next request may be exposed before this transition. A failed write, fence query or terminal transport error must not advance the parser; abort/cancellation must first clear the transport's borrowed retry state and quiesce callbacks before the response buffer is reclaimed.
 
-### Graceful close prerequisite
+### Server-initiated TLS local close — transport prerequisite implemented
 
 The TLS engine and existing IOCP transport now expose a separate server-initiated local-close path: `ck_tls_session_shutdown_local()` and `ck_net_iocp_tls_transport_graceful_close()`. It does not change the peer-initiated, two-direction `ck_tls_session_shutdown()` path.
 

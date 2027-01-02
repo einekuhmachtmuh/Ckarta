@@ -422,6 +422,7 @@ int ck_net_iocp_network_shutdown_register_tls_http_ingress(
 	ck_net_connection_t *connection;
 	ck_net_iocp_tls_transport_t *transport;
 	DWORD index;
+	DWORD slot_index;
 	int valid;
 
 	if (shutdown == NULL || owner == NULL)
@@ -437,7 +438,7 @@ int ck_net_iocp_network_shutdown_register_tls_http_ingress(
 			|| shutdown->acceptors_drained || shutdown->protocol_owners_drained
 			|| shutdown->complete || shutdown->protocol_owners == NULL
 			|| shutdown->protocol_owner_count
-					>= shutdown->protocol_owner_capacity
+					> shutdown->protocol_owner_capacity
 			|| !owner->initialized || owner->closing
 			|| owner->registry != shutdown->registry
 			|| !owner->transport.initialized)
@@ -474,12 +475,12 @@ int ck_net_iocp_network_shutdown_register_tls_http_ingress(
 		{
 			ck_net_iocp_network_shutdown_protocol_owner_t *existing =
 					&shutdown->protocol_owners[index];
-			if (existing->owner == owner
-					|| (existing->owner != NULL
-					&& existing->owner->handle.slot_index
+			if (existing->owner != NULL
+					&& (existing->owner == owner
+					|| (existing->owner->handle.slot_index
 							== owner->handle.slot_index
 					&& existing->owner->handle.generation
-							== owner->handle.generation))
+							== owner->handle.generation)))
 			{
 				valid = 0;
 				break;
@@ -501,16 +502,106 @@ int ck_net_iocp_network_shutdown_register_tls_http_ingress(
 			}
 		}
 	}
+	slot_index = shutdown->protocol_owner_count;
+	if (valid)
+	{
+		for (index = 0; index < shutdown->protocol_owner_count; index++)
+		{
+			if (shutdown->protocol_owners[index].owner == NULL)
+			{
+				slot_index = index;
+				break;
+			}
+		}
+		if (slot_index == shutdown->protocol_owner_count)
+		{
+			if (shutdown->protocol_owner_count
+					>= shutdown->protocol_owner_capacity)
+			{
+				valid = 0;
+			}
+			else
+			{
+				shutdown->protocol_owner_count++;
+			}
+		}
+	}
 	if (valid)
 	{
 		ck_net_iocp_network_shutdown_protocol_owner_t *entry =
-				&shutdown->protocol_owners[shutdown->protocol_owner_count++];
+				&shutdown->protocol_owners[slot_index];
 		memset(entry, 0, sizeof(*entry));
 		entry->owner = owner;
 	}
 	LeaveCriticalSection(&transport->lock);
 	InterlockedExchange(&shutdown->active_calls, 0);
 	return valid ? 0 : -ERROR_INVALID_STATE;
+}
+
+int ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+		ck_net_iocp_network_shutdown_t *shutdown,
+		ck_net_iocp_tls_http_ingress_t *owner)
+{
+	ck_net_iocp_network_shutdown_protocol_owner_t *entry = NULL;
+	DWORD index;
+	int result;
+
+	if (shutdown == NULL || owner == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (InterlockedCompareExchange(&shutdown->active_calls, 1, 0) != 0)
+	{
+		return -ERROR_BUSY;
+	}
+	if (!shutdown->initialized || shutdown->run_started
+			|| shutdown->acceptors_stopped || shutdown->admission_closed
+			|| shutdown->acceptors_drained || shutdown->protocol_owners_drained
+			|| shutdown->complete || shutdown->protocol_owners == NULL)
+	{
+		result = -ERROR_INVALID_STATE;
+		goto unregister_exit;
+	}
+
+	/*
+	 * Compare the supplied address before dereferencing it. A pointer whose
+	 * storage was reclaimed after a prior successful unregister is simply
+	 * not a member of this table.
+	 */
+	for (index = 0; index < shutdown->protocol_owner_count; index++)
+	{
+		if (shutdown->protocol_owners[index].owner == owner)
+		{
+			entry = &shutdown->protocol_owners[index];
+			break;
+		}
+	}
+	if (entry == NULL)
+	{
+		result = -ERROR_NOT_FOUND;
+		goto unregister_exit;
+	}
+
+	/*
+	 * The exclusive coordinator gate excludes run/register/destroy. BUSY and
+	 * all other errors retain the pointer; only success zeroes the owner.
+	 */
+	result = ck_net_iocp_tls_http_ingress_shutdown(entry->owner);
+	if (result == 0)
+	{
+		entry->owner = NULL;
+		entry->shutdown_complete = 1;
+		while (shutdown->protocol_owner_count > 0
+				&& shutdown->protocol_owners[
+						shutdown->protocol_owner_count - 1U].owner == NULL)
+		{
+			shutdown->protocol_owner_count--;
+		}
+	}
+
+unregister_exit:
+	InterlockedExchange(&shutdown->active_calls, 0);
+	return result;
 }
 
 static int ck_net_network_shutdown_drain_protocol_owners(
@@ -525,7 +616,7 @@ static int ck_net_network_shutdown_drain_protocol_owners(
 				&shutdown->protocol_owners[index];
 		int result;
 
-		if (entry->shutdown_complete)
+		if (entry->owner == NULL || entry->shutdown_complete)
 		{
 			continue;
 		}
@@ -541,6 +632,7 @@ static int ck_net_network_shutdown_drain_protocol_owners(
 					(DWORD)(-result));
 			return result;
 		}
+		entry->owner = NULL;
 		entry->shutdown_complete = 1;
 	}
 	if (pending)

@@ -39,6 +39,34 @@ static void ck_net_network_shutdown_open_listener(
 	assert(ck_net_listener_get_local_address(listener, local_address) == 0);
 }
 
+static void ck_net_network_shutdown_open_protocol_owner(
+		ck_net_iocp_connection_consumer_t *consumer,
+		ck_net_connection_registry_t *registry,
+		ck_tls_server_t *tls_server,
+		const SOCKADDR_IN *address,
+		ck_net_iocp_tls_http_ingress_t *owner,
+		ck_net_connection_handle_t *handle,
+		ck_net_connection_lease_t *lease,
+		SOCKET *client)
+{
+	assert(!owner->initialized);
+	memset(handle, 0, sizeof(*handle));
+	memset(lease, 0, sizeof(*lease));
+	*client = ck_net_network_shutdown_connect(address);
+	assert(ck_net_iocp_connection_consumer_wait_queued(consumer, 5000) == 1);
+	assert(ck_net_iocp_connection_consumer_take_next(
+			consumer, handle, lease) == 1);
+	assert(lease->active);
+	assert(ck_net_iocp_tls_transport_init_with_lease(
+			&owner->transport, tls_server, lease) == 0);
+	assert(!lease->active);
+	assert(ck_net_iocp_tls_transport_start(&owner->transport) == 0);
+	owner->registry = registry;
+	owner->handle = *handle;
+	owner->initialized = 1;
+}
+
+
 static int ck_net_network_shutdown_send_fallback(
 		void *context, const ck_net_iocp_completion_t *completion)
 {
@@ -141,11 +169,14 @@ static void ck_net_network_shutdown_global_drain(void)
 	ck_net_iocp_network_shutdown_t shutdown;
 	ck_net_iocp_tls_transport_t tls_transport;
 	ck_net_iocp_tls_http_ingress_t protocol_ingress;
+	ck_net_iocp_tls_http_ingress_t protocol_ingress_two;
 	ck_tls_server_t tls_server;
 	ck_net_connection_lease_t tls_lease;
 	ck_net_connection_lease_t protocol_lease;
+	ck_net_connection_lease_t protocol_lease_two;
 	ck_net_connection_handle_t tls_handle;
 	ck_net_connection_handle_t protocol_handle;
+	ck_net_connection_handle_t protocol_handle_two;
 	ck_net_connection_handle_t handle_one;
 	ck_net_connection_handle_t handle_two;
 	SOCKADDR_IN address_one;
@@ -154,6 +185,8 @@ static void ck_net_network_shutdown_global_drain(void)
 	SOCKET client_two = INVALID_SOCKET;
 	SOCKET tls_client = INVALID_SOCKET;
 	SOCKET client_four = INVALID_SOCKET;
+	SOCKET client_five = INVALID_SOCKET;
+	SOCKET client_six = INVALID_SOCKET;
 	SSL_CTX *tls_client_context = NULL;
 	SSL *tls_client_ssl = NULL;
 	static const char tls_request[] =
@@ -180,18 +213,21 @@ static void ck_net_network_shutdown_global_drain(void)
 	memset(&shutdown, 0, sizeof(shutdown));
 	memset(&tls_transport, 0, sizeof(tls_transport));
 	memset(&protocol_ingress, 0, sizeof(protocol_ingress));
+	memset(&protocol_ingress_two, 0, sizeof(protocol_ingress_two));
 	memset(&tls_server, 0, sizeof(tls_server));
 	memset(&tls_lease, 0, sizeof(tls_lease));
 	memset(&protocol_lease, 0, sizeof(protocol_lease));
+	memset(&protocol_lease_two, 0, sizeof(protocol_lease_two));
 	memset(&tls_handle, 0, sizeof(tls_handle));
 	memset(&protocol_handle, 0, sizeof(protocol_handle));
+	memset(&protocol_handle_two, 0, sizeof(protocol_handle_two));
 	memset(&handle_one, 0, sizeof(handle_one));
 	memset(&handle_two, 0, sizeof(handle_two));
 	memset(&address_one, 0, sizeof(address_one));
 	memset(&address_two, 0, sizeof(address_two));
 
 	assert(ck_net_runtime_init(&runtime) == 0);
-	assert(ck_net_connection_registry_init(&registry, &runtime, 4) == 0);
+	assert(ck_net_connection_registry_init(&registry, &runtime, 6) == 0);
 	assert(ck_tls_server_init(&tls_server, TEST_CERTIFICATE,
 			TEST_PRIVATE_KEY, CK_TLS_DEFAULT_BIO_BUFFER_SIZE) == CK_TLS_OK);
 	assert(ck_net_iocp_connection_consumer_init(&consumer, &registry,
@@ -309,36 +345,24 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(tls_transport.receive_pending);
 	LeaveCriticalSection(&tls_transport.lock);
 
-	/* Keep a fourth accepted connection lease queued but not dequeued. */
-	client_four = ck_net_network_shutdown_connect(&address_one);
-	for (attempt = 0; attempt < 5000U; attempt++)
-	{
-		if (ck_net_network_shutdown_queue_count(&consumer) == 1U)
-		{
-			break;
-		}
-		(void)ck_net_iocp_connection_consumer_wait_queued(&consumer, 1);
-		Sleep(1);
-	}
-	assert(ck_net_network_shutdown_queue_count(&consumer) == 1U);
+	/*
+	 * Transfer a fourth accepted connection into the first TLS/HTTP protocol
+	 * owner. A synthetic request borrow exercises BUSY/retry without retaining
+	 * a parser pointer outside the owner.
+	 */
+	ck_net_network_shutdown_open_protocol_owner(&consumer, &registry,
+			&tls_server, &address_one, &protocol_ingress,
+			&protocol_handle, &protocol_lease, &client_four);
+	protocol_ingress.request_exposed = 1;
 
 	/*
-	 * Move the fourth queued lease into a TLS/HTTP protocol owner. A synthetic
-	 * exposed request borrow exercises the coordinator's close-then-release
-	 * handshake without relying on a parser pointer surviving this test setup.
+	 * A fifth accepted connection occupies a second owner-table slot so the
+	 * first slot can be retired and reused without growing the high-water mark.
 	 */
-	assert(ck_net_iocp_connection_consumer_take_next(
-			&consumer, &protocol_handle, &protocol_lease) == 1);
-	assert(protocol_lease.active);
-	assert(ck_net_iocp_tls_transport_init_with_lease(
-			&protocol_ingress.transport, &tls_server, &protocol_lease) == 0);
-	assert(!protocol_lease.active);
-	assert(ck_net_iocp_tls_transport_start(
-			&protocol_ingress.transport) == 0);
-	protocol_ingress.registry = &registry;
-	protocol_ingress.handle = protocol_handle;
-	protocol_ingress.initialized = 1;
-	protocol_ingress.request_exposed = 1;
+	ck_net_network_shutdown_open_protocol_owner(&consumer, &registry,
+			&tls_server, &address_two, &protocol_ingress_two,
+			&protocol_handle_two, &protocol_lease_two, &client_five);
+	protocol_ingress_two.request_exposed = 1;
 
 	assert(ck_net_iocp_network_shutdown_init(&shutdown, &runtime, &workers,
 			&router, &consumer, &registry) == 0);
@@ -350,27 +374,112 @@ static void ck_net_network_shutdown_global_drain(void)
 			&shutdown, &protocol_ingress) == 0);
 	assert(ck_net_iocp_network_shutdown_register_tls_http_ingress(
 			&shutdown, &protocol_ingress) == -ERROR_INVALID_STATE);
+	assert(ck_net_iocp_network_shutdown_register_tls_http_ingress(
+			&shutdown, &protocol_ingress_two) == 0);
+	assert(ck_net_iocp_network_shutdown_register_tls_http_ingress(
+			&shutdown, &protocol_ingress_two) == -ERROR_INVALID_STATE);
 	assert(ck_net_iocp_network_shutdown_register_tls_transport(
 			&shutdown, &protocol_ingress.transport) == -ERROR_INVALID_STATE);
 
+	assert(shutdown.protocol_owner_count == 2U);
+	assert(shutdown.protocol_owners[0].owner == &protocol_ingress);
+	assert(shutdown.protocol_owners[1].owner == &protocol_ingress_two);
+
+	/* The coordinator's existing active_calls gate also serializes unregister. */
+	assert(InterlockedCompareExchange(&shutdown.active_calls, 1, 0) == 0);
+	assert(ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+			&shutdown, &protocol_ingress) == -ERROR_BUSY);
+	InterlockedExchange(&shutdown.active_calls, 0);
+
+	/* A non-BUSY teardown error must leave the exact registration intact. */
+	protocol_ingress.registry = NULL;
+	assert(ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+			&shutdown, &protocol_ingress) == -ERROR_INVALID_PARAMETER);
+	assert(shutdown.protocol_owners[0].owner == &protocol_ingress);
+	protocol_ingress.registry = &registry;
+
+	/* An exposed request closes admission but retains the owner table entry. */
+	assert(ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+			&shutdown, &protocol_ingress) == -ERROR_BUSY);
+	assert(protocol_ingress.closing);
+	assert(shutdown.protocol_owners[0].owner == &protocol_ingress);
+	assert(!shutdown.protocol_owners[0].shutdown_complete);
+	assert(ck_net_iocp_tls_http_ingress_release_request_for_shutdown(
+			&protocol_ingress) == 0);
+	for (attempt = 0; attempt < 5000U; attempt++)
+	{
+		result = ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+				&shutdown, &protocol_ingress);
+		if (result == 0)
+		{
+			break;
+		}
+		assert(result == -ERROR_BUSY);
+		Sleep(1);
+	}
+	assert(result == 0);
+	assert(!protocol_ingress.initialized);
+	assert(shutdown.protocol_owners[0].owner == NULL);
+	assert(shutdown.protocol_owners[0].shutdown_complete);
+	assert(shutdown.protocol_owner_count == 2U);
+	assert(ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+			&shutdown, &protocol_ingress) == -ERROR_NOT_FOUND);
+
 	/*
-	 * The first coordinator pass closes protocol admission on the registered
-	 * ingress owner, then waits for its exposed request borrow to be released.
+	 * Reuse the cleared hole for a new connection lifetime. The high-water
+	 * count must stay fixed while the second owner remains registered.
+	 */
+	ck_net_network_shutdown_open_protocol_owner(&consumer, &registry,
+			&tls_server, &address_one, &protocol_ingress,
+			&protocol_handle, &protocol_lease, &client_six);
+	assert(ck_net_iocp_network_shutdown_register_tls_http_ingress(
+			&shutdown, &protocol_ingress) == 0);
+	assert(shutdown.protocol_owner_count == 2U);
+	assert(shutdown.protocol_owners[0].owner == &protocol_ingress);
+	assert(shutdown.protocol_owners[1].owner == &protocol_ingress_two);
+	assert(ck_net_iocp_network_shutdown_register_tls_http_ingress(
+			&shutdown, &protocol_ingress) == -ERROR_INVALID_STATE);
+
+	for (attempt = 0; attempt < 5000U; attempt++)
+	{
+		result = ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+				&shutdown, &protocol_ingress);
+		if (result == 0)
+		{
+			break;
+		}
+		assert(result == -ERROR_BUSY);
+		Sleep(1);
+	}
+	assert(result == 0);
+	assert(!protocol_ingress.initialized);
+	assert(shutdown.protocol_owners[0].owner == NULL);
+	assert(shutdown.protocol_owners[0].shutdown_complete);
+	assert(shutdown.protocol_owners[1].owner == &protocol_ingress_two);
+	assert(shutdown.protocol_owner_count == 2U);
+
+
+	/*
+	 * Process-wide run wins against the second owner's unregister attempt.
+	 * Its BUSY borrow keeps the exact pointer registered for global drain.
 	 */
 	for (attempt = 0; attempt < 5000U; attempt++)
 	{
 		result = ck_net_iocp_network_shutdown_run(&shutdown);
 		assert(result == -ERROR_BUSY);
-		if (protocol_ingress.closing)
+		if (protocol_ingress_two.closing)
 		{
 			break;
 		}
 		Sleep(1);
 	}
-	assert(protocol_ingress.closing);
+	assert(protocol_ingress_two.closing);
 	assert(!shutdown.protocol_owners_drained);
+	assert(ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+			&shutdown, &protocol_ingress_two) == -ERROR_INVALID_STATE);
+	assert(shutdown.protocol_owners[1].owner == &protocol_ingress_two);
 	assert(ck_net_iocp_tls_http_ingress_release_request_for_shutdown(
-			&protocol_ingress) == 0);
+			&protocol_ingress_two) == 0);
 
 	/*
 	 * After the borrow is released, protocol teardown may still wait for TLS
@@ -390,14 +499,18 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(result == -ERROR_BUSY);
 	assert(shutdown.protocol_owners_drained);
 	assert(shutdown.protocol_owners[0].shutdown_complete);
+	assert(shutdown.protocol_owners[0].owner == NULL);
+	assert(shutdown.protocol_owners[1].shutdown_complete);
+	assert(shutdown.protocol_owners[1].owner == NULL);
 	assert(!protocol_ingress.initialized);
+	assert(!protocol_ingress_two.initialized);
 	assert(ck_net_network_shutdown_consumer_is_draining(&consumer));
 	assert(shutdown.acceptors_drained);
 	assert(workers.initialized);
 	assert(InterlockedCompareExchange(&runtime.active_workers, 0, 0) == 2);
 	assert(ck_net_network_shutdown_queue_count(&consumer) == 0);
 	assert(shutdown.tls_owner_count == 1U);
-	assert(shutdown.protocol_owner_count == 1U);
+	assert(shutdown.protocol_owner_count == 2U);
 
 	/* Existing body borrowers may acknowledge after drain admission closes. */
 	assert(ck_net_iocp_connection_consumer_ack_body(
@@ -416,9 +529,13 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(closesocket(client_one) == 0);
 	assert(closesocket(client_two) == 0);
 	assert(closesocket(client_four) == 0);
+	assert(closesocket(client_five) == 0);
+	assert(closesocket(client_six) == 0);
 	client_one = INVALID_SOCKET;
 	client_two = INVALID_SOCKET;
 	client_four = INVALID_SOCKET;
+	client_five = INVALID_SOCKET;
+	client_six = INVALID_SOCKET;
 
 	for (attempt = 0; attempt < 5000U; attempt++)
 	{
@@ -435,8 +552,13 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(shutdown.tls_transports_drained);
 	assert(shutdown.protocol_owners_drained);
 	assert(shutdown.protocol_owners[0].shutdown_complete);
+	assert(shutdown.protocol_owners[0].owner == NULL);
+	assert(shutdown.protocol_owners[1].shutdown_complete);
+	assert(shutdown.protocol_owners[1].owner == NULL);
 	assert(!protocol_ingress.initialized);
+	assert(!protocol_ingress_two.initialized);
 	assert(!protocol_lease.active);
+	assert(!protocol_lease_two.active);
 	assert(shutdown.tls_owner_count == 1U);
 	assert(shutdown.tls_owners[0].abort_requested);
 	assert(shutdown.tls_owners[0].transport_destroyed);
@@ -454,6 +576,9 @@ static void ck_net_network_shutdown_global_drain(void)
 	assert(!listener_one.initialized && !listener_two.initialized);
 	assert(ck_tls_server_destroy(&tls_server) == CK_TLS_OK);
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_HTTP_PROTOCOL_OWNER_DRAIN_OK");
+	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_PROTOCOL_OWNER_UNREGISTER_OK");
+	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_PROTOCOL_OWNER_SLOT_REUSE_OK");
+	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_RUN_UNREGISTER_ORDER_OK");
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_TLS_TRANSPORT_DRAIN_OK");
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_ACTIVE_DRAIN_RETRY_OK");
 	puts("CKARTA_IOCP_NETWORK_SHUTDOWN_GLOBAL_DRAIN_OK");

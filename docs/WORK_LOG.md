@@ -1703,3 +1703,14 @@ Limits retained:
 - Completed the bounded pinned upstream review of Nginx request/body/TLS event paths and Tomcat HTTP input/processor/endpoint lifecycle paths. Reviewed the official Nginx advisory index for body-discard lifetime, TLS 1.3 body progress, TLS keep-alive and session-ticket regression prompts; no Ckarta vulnerability or equivalence is inferred. No Java/JNI/JVM behavior changed, so no HotSpot trace was required.
 - Timeout durations/ranges, body-total behavior under server-side backpressure, request-body ceiling, global memory budget and public configuration defaults remain unresolved; no values were invented. Updated WORK_STATE and this handoff. DOCUMENT_MAP remains unchanged because ownership/routing did not change.
 - No source or test files changed in this slice. No local UCRT64/CLANG64 build, fuzz campaign, TSan, Servlet 6.1 TCK, clean-machine deployment or benchmark is claimed.
+
+
+## 2027-01-02 — Implement coordinator per-owner unregister and table-slot reuse
+
+- Re-established the live UCRT64-dev baseline at task-start HEAD `9f299625d286b51a650a83d9e399997854dff783` (292-entry recursive tree; no open PRs). Exact-head workflow #1507 passed on that parent baseline; it is not evidence for this implementation.
+- Added `ck_net_iocp_network_shutdown_unregister_tls_http_ingress()` using the existing `active_calls` gate. It performs exact pointer lookup before dereference, returns NOT_FOUND for an absent entry, retains the entry on BUSY/error, clears it only after successful ingress shutdown, and trims trailing empty high-water slots.
+- Protocol-owner registration now reuses the first empty slot and preserves duplicate pointer/handle checks. Process-wide drain skips empty slots and clears pointers after successful owner shutdown, preventing stale raw pointers to zeroed ingress objects.
+- Extended the existing `iocp-network-shutdown` executable with gate-contention, BUSY/retry, injected non-BUSY failure retention, NOT_FOUND, slot reuse, duplicate registration, unregister-first/run-first ordering and global-drain pointer-clearing assertions. No new executable or build target was introduced.
+- Updated CONNECTION_OWNERSHIP, EVENT_BACKEND and BUILD_SYSTEM to record the implemented contract and test inventory. WORK_STATE reflects the next event-owner slice; DOCUMENT_MAP is unchanged because canonical ownership and routing did not change.
+- Exact-head UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan CI for this implementation commit was pending when this entry was prepared. No CI pass is claimed here. No local MSYS2 build, fuzzing, TSan, Servlet TCK, deployment qualification or benchmark is claimed.
+- This is a native C ownership change; no Java/JNI/JVM behavior or HTTP framing policy changed. Timeout/body/memory policy remains unresolved and no defaults were invented.

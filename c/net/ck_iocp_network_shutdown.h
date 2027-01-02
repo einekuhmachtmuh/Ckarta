@@ -114,6 +114,19 @@ int ck_net_iocp_network_shutdown_register_tls_http_ingress(
 		ck_net_iocp_tls_http_ingress_t *owner);
 
 /*
+ * Retire one registered TLS/HTTP ingress owner while the process-wide
+ * coordinator remains active. The caller must stop the owner's protocol loop
+ * and quiesce its event waiters/API entrants before calling. BUSY and other
+ * errors retain the table entry. Success shuts down and zeroes the owner,
+ * clears its table slot, and transfers storage reclamation to the caller.
+ * NOT_FOUND means this exact pointer is not registered. INVALID_STATE means
+ * process-wide run() has already started.
+ */
+int ck_net_iocp_network_shutdown_unregister_tls_http_ingress(
+		ck_net_iocp_network_shutdown_t *shutdown,
+		ck_net_iocp_tls_http_ingress_t *owner);
+
+/*
  * Advances the shutdown state machine. Returns 0 only after every listener,
  * dispatcher, registered TLS transport/connection, queued/active consumer
  * connection, consumer, registry, worker and runtime has been retired.

@@ -1725,3 +1725,10 @@ Limits retained:
 - Extended the existing `iocp-tls-transport` executable with nine managed Winsock/TLS loopback scenarios plus a below-budget pre-handoff rejection check. No new target or production listener integration was introduced.
 - Updated CONNECTION_OWNERSHIP, THREAD_MODEL, EVENT_BACKEND, HTTP_FRAMING_POLICY, SECURITY_BASELINE, CANCELLATION_MODEL, REFERENCE_SOURCES, BUILD_SYSTEM, WORK_STATE and this report. DOCUMENT_MAP remains unchanged because no canonical owner or document route changed.
 - Exact-head CI for this source/test/documentation commit is pending. No local UCRT64/CLANG64 build, fuzz campaign, TSan, Servlet 6.1 TCK, clean-machine deployment or benchmark is claimed. No public timeout/body defaults were invented; production listener admission remains disabled.
+
+## 2027-01-02 — Preserve legacy TLS event timing while opting managed ingress into handshake notification
+
+- Exact-head workflow #1510 / ID 53233783806 showed CLANG64 ASan/UBSan success (25 tests; all nine new managed ingress scenarios passed) and UCRT64 failure in the pre-existing `iocp-network-shutdown` assertion at `tests/net/ck_iocp_network_shutdown_test.c:342`.
+- Root cause: the first implementation made HANDSHAKING-to-OPEN signal the shared TLS transport event for every consumer. A legacy test waits for that event after sending TLS application data; the handshake event could win the wait before the request bytes became plaintext, so its immediate read returned zero. This changed the established plaintext/terminal-only event timing.
+- Corrected the design to make handshake notification explicit opt-in. Added `handshake_event_enabled` transport state and `ck_net_iocp_tls_transport_enable_handshake_event()`, which is valid only before start. Managed ingress calls it before starting TLS; legacy transports keep the original signal predicate. The managed header-timeout loopback remains the regression for handshake success with no immediate application bytes.
+- Updated CONNECTION_OWNERSHIP, THREAD_MODEL, EVENT_BACKEND and WORK_STATE to document the opt-in compatibility boundary. Exact-head CI for this follow-up is pending.

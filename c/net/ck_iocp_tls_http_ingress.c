@@ -351,6 +351,15 @@ int ck_net_iocp_tls_http_ingress_start(
 	{
 		return -ERROR_INVALID_STATE;
 	}
+	if (owner->managed)
+	{
+		result = ck_net_iocp_tls_transport_enable_handshake_event(
+				&owner->transport);
+		if (result != 0)
+		{
+			return result;
+		}
+	}
 	result = ck_net_iocp_tls_transport_start(&owner->transport);
 	if (result == 0 && owner->managed)
 	{

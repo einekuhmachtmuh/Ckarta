@@ -14,7 +14,8 @@ static void ck_net_tls_transport_signal_locked(
 	if (transport->plaintext_size != 0
 			|| transport->state == CK_NET_TLS_TRANSPORT_PEER_CLOSED
 			|| transport->state == CK_NET_TLS_TRANSPORT_FAILED
-		|| transport->handshake_complete_pending)
+		|| (transport->handshake_event_enabled
+				&& transport->handshake_complete_pending))
 	{
 		(void)SetEvent(transport->plaintext_event);
 	}
@@ -536,6 +537,26 @@ int ck_net_iocp_tls_transport_init_for_listener(
 		}
 	}
 	return result;
+}
+
+
+int ck_net_iocp_tls_transport_enable_handshake_event(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	if (transport == NULL || !transport->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&transport->lock);
+	if (transport->state != CK_NET_TLS_TRANSPORT_READY)
+	{
+		LeaveCriticalSection(&transport->lock);
+		return -ERROR_INVALID_STATE;
+	}
+	transport->handshake_event_enabled = 1;
+	ck_net_tls_transport_signal_locked(transport);
+	LeaveCriticalSection(&transport->lock);
+	return 0;
 }
 
 int ck_net_iocp_tls_transport_start(

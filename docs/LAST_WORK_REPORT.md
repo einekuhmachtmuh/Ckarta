@@ -21,6 +21,7 @@ Implemented the managed single-consumer TLS/HTTP ingress event owner: monotonic 
 - Added early Content-Length 413 and cumulative decoded chunked-body 413 outcomes; BODY spans remain borrowed until acknowledgement.
 - Added an Interlocked 128 KiB per-owner reservation for the existing 64 KiB TLS plaintext ring and 64 KiB HTTP staging allocation. The reservation does not account for OpenSSL, connection/OVERLAPPED, metadata, future body buffers or total process RSS.
 - Added a response-drained gate. Managed parser advancement is only permitted after the response owner confirms all bytes have drained; Connection: close, caller-denied keep-alive and terminal TLS state refuse reuse.
+- Handshake-complete event notification is opt-in for managed ingress; legacy transport consumers preserve plaintext/terminal-only event semantics.
 - Added nine scenarios to the existing `iocp-tls-transport` loopback and verified the test diff statically. No new test executable or product entry point was added.
 
 ## Documentation
@@ -29,7 +30,7 @@ Updated CONNECTION_OWNERSHIP, THREAD_MODEL, EVENT_BACKEND, HTTP_FRAMING_POLICY, 
 
 ## Verification
 
-- Exact-head UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan CI for this slice is pending; no pass is claimed until both jobs are read back.
+- Initial exact-head workflow #1510: CLANG64 ASan/UBSan passed all 25 tests, including nine managed loopbacks. UCRT64 exposed a legacy event-timing regression in `iocp-network-shutdown` at line 342. The fix scopes handshake-complete notification to managed ingress via explicit pre-start opt-in; follow-up exact-head CI is pending.
 - No local MSYS2 build/test was possible through the available GitHub integration. Hosted CI is the acceptance path.
 - No fuzz campaign, TSan, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.
 

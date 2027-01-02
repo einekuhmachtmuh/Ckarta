@@ -40,6 +40,7 @@ typedef struct ck_net_iocp_tls_transport
 	ck_net_tls_transport_state_t state;
 	int receive_pending;
 	int handshake_complete_pending;
+	int handshake_event_enabled;
 	int send_pending;
 	int want_read;
 	int transport_eof_pending;
@@ -94,6 +95,14 @@ int ck_net_iocp_tls_transport_init_for_listener_with_lease(
 		ck_net_connection_lease_t *lease);
 
 /* Start the TLS handshake and submit the first tracked WSARecv as required. */
+/*
+ * Opt in to receiving the one-shot HANDSHAKING-to-OPEN notification on the
+ * borrowed plaintext event. Call before start; legacy transport consumers
+ * retain the plaintext/terminal-only event contract by default.
+ */
+int ck_net_iocp_tls_transport_enable_handshake_event(
+		ck_net_iocp_tls_transport_t *transport);
+
 int ck_net_iocp_tls_transport_start(
 		ck_net_iocp_tls_transport_t *transport);
 

@@ -151,6 +151,19 @@ Validation ranges are explicit but deliberately do not invent operational defaul
 6. A successful zero-byte RECEIVE ends the drain as `PEER_EOF`. The exact byte ceiling, idle deadline or absolute deadline ends it as `UNCONFIRMED` with the specific terminal reason recorded. A terminal I/O failure is `IO_ERROR`. All terminal paths close exactly once; any pending RECEIVE cancellation must retire normally before owner reclamation.
 7. The single protocol consumer remains the only wait/deadline driver. Add an explicit drain progression/wait API; do not repurpose HTTP `next_event_wait()` after `CLOSE_REQUIRED`, do not parse discarded bytes, and do not add a per-connection timer thread. Use `GetTickCount64()`; calculate waits outside transport/connection/registry locks. The total deadline is never refreshed, and idle time advances only on positive raw bytes.
 
+#### Existing transport seam — source-traced integration constraint
+
+The current code is not yet a staged-drain implementation, and its close event cannot be treated as a raw-drain progress event:
+
+- In `ck_net_iocp_tls_transport_completion()`, a successful RECEIVE retired after the transport enters `CK_NET_TLS_TRANSPORT_LOCAL_CLOSING` is discarded. It is not counted as raw bytes and does not re-arm the RECEIVE chain.
+- The transport pump closes the SOCKET after local TLS shutdown completes, pending SEND is gone, and no TLS ciphertext remains. It does not perform `shutdown(SD_SEND)` and retain the SOCKET for raw discard.
+- `ck_net_tls_transport_signal_locked()` includes `LOCAL_CLOSING` in the condition that keeps the existing plaintext/terminal event signalled. That event is therefore sticky in the local-close state; using it as the drain's per-completion wake without changing its contract could cause a busy loop.
+- `ck_net_iocp_tls_http_ingress_response_drained(owner, 0)` sets `owner->closing` and returns `CLOSE_REQUIRED` (1). The current `next_event_wait()` rejects a closing owner, and current ingress shutdown proceeds to transport destruction rather than a drain wait loop.
+
+Accordingly, do not connect `CLOSE_REQUIRED` to the current `LOCAL_CLOSING` path, and do not reuse `next_event_wait()` or the existing plaintext/terminal event as an assumed drain waiter. The next implementation design must trace every consumer of the transport events and the transport callback, then define an explicit drain-phase wake/reset contract. Whether that requires a separate event or a carefully revised state-dependent event contract remains OPEN; do not decide it from this one call path.
+
+Before source implementation, make the ownership boundary explicit: ingress owns the immutable policy, active-drain admission and absolute/idle deadline decisions; the connection/transport path owns the sole RECEIVE chain, operation/result/callback lifetime and SOCKET transition. Specify how each retired raw RECEIVE publishes its byte count/EOF/error to the single protocol consumer, how the consumer can request the next exact bounded receive without racing completion, and how close cancellation is retired before exactly-once slot release. Keep waits outside locks and preserve existing legacy transport-event behavior unless all callers have been audited.
+
 #### ACK policy
 
 Version 1 deliberately has **no ACK polling and no ACK-based early stop**. `TCP_INFO_v0.BytesInFlight` is a TCP-layer snapshot, not proof of peer-application consumption; periodic polling adds timer/wakeup work without removing the need to bound unread inbound data. Peer EOF, the strict byte ceiling and the two deadlines are the only normal drain stop conditions. A peer EOF does not assert that the remote HTTP application consumed the response. `ck_net_connection_query_tcp_info()` remains an independent diagnostic primitive and is not called by this staged-close path. No state named `ACK_CONFIRMED` is exposed.

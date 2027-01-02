@@ -2,38 +2,45 @@
 
 ## Slice delivered
 
-Added concurrent admission coverage for the staged TCP-drain budget before attaching that budget to the ingress owner. This is a test and evidence slice; it does not implement raw TCP discard or connect `CLOSE_REQUIRED`.
+Added concurrent admission coverage for the staged TCP-drain budget, then persisted a source-traced integration constraint for the next raw-drain implementation. This does not implement raw TCP discard or connect `CLOSE_REQUIRED`.
 
-## Implementation and regression
+## Test implementation
 
 - Added an event-gated Windows worker test in `tests/net/ck_iocp_tls_transport_test.c`.
-- Sixteen workers are all created before the start event is signalled. They contend for a budget with capacity four.
-- The test asserts exactly four successful reservations, twelve `ERROR_NOT_ENOUGH_MEMORY` outcomes, zero unexpected results, and an active count of four. The main thread releases the four acquired slots and destroys the budget.
+- Sixteen workers are created before one manual-reset event releases them to contend for a budget with capacity four.
+- The test asserts exactly four successful reservations, twelve `ERROR_NOT_ENOUGH_MEMORY` outcomes, zero unexpected outcomes, and an active count of four. The main thread releases the four acquired slots after every worker exits, then destroys the budget.
 - Marker: `CKARTA_TLS_HTTP_DRAIN_BUDGET_CONCURRENT_ADMISSION_OK`.
-- The test covers concurrent Interlocked reservation admission. It does not test concurrent release, init/destroy races, owner retirement, no-slot fallback, raw discard, deadline/cap outcomes, or IOCP drain completion.
+- The test covers concurrent Interlocked reservation admission only. It does not test concurrent release, init/destroy races, ingress-owner lifetime, fallback, raw discard, deadline/cap outcomes, or IOCP drain completion.
+
+## Source-traced planning gate
+
+Read the current transport completion, pump, event signal, ingress response-drained, managed wait and shutdown paths. The source confirms:
+
+- A successful RECEIVE retired after transport enters `LOCAL_CLOSING` is discarded without raw-byte accounting or rearming another RECEIVE.
+- The TLS pump closes the SOCKET after local TLS shutdown completes and pending SEND/ciphertext retires; it does not call `shutdown(SD_SEND)` and preserve the socket for raw discard.
+- The existing plaintext/terminal event remains signalled in `LOCAL_CLOSING`.
+- Ingress `response_drained(owner, 0)` marks the owner closing, and current `next_event_wait()` rejects further calls after that transition.
+
+The next slice must therefore define an explicit drain-phase event/wakeup contract, audit all consumers of existing transport events, specify how raw RECEIVE outcomes are published to the single protocol consumer, define limited RECEIVE rearming, and order cancellation/result/callback/lease retirement before active-slot release. Whether to add a separate drain event or revise state-dependent event semantics remains OPEN. These constraints and design gates are recorded in `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, and WORK_STATE §19. `DOCUMENT_MAP.md` remains unchanged.
 
 ## Canonical documents
 
-- Updated `docs/CONNECTION_OWNERSHIP.md` with concurrent admission evidence and the remaining owner-lifetime boundary.
-- Updated `docs/HTTP_RESPONSE_STATE.md` with the completed concurrent-capacity test and remaining staged-drain gates.
-- Updated `docs/WORK_STATE.md` with section 18 and the current pending gates.
-- Appended this slice to `docs/WORK_LOG.md`.
+- Updated `docs/CONNECTION_OWNERSHIP.md` with the transport/event/retirement boundary.
+- Updated `docs/HTTP_RESPONSE_STATE.md` with the source-traced implementation seam and explicit open design decisions.
+- Updated `docs/WORK_STATE.md` with §19.
+- Appended this research/decision record to `docs/WORK_LOG.md`.
 - Replaced this handoff.
-- `docs/DOCUMENT_MAP.md` is unchanged; ownership and task routing remain stable.
-
-## Reference and lifecycle boundary
-
-Reused the existing bounded review of pinned NGINX 1.30.4 TLS shutdown/lingering-read paths and Tomcat 11.0.25 request-finalization/input-swallow paths. No HTTP, TLS, Java, JNI, or upstream-derived behavior was changed in this test-only slice. The current TLS transport's `LOCAL_CLOSING` path still closes the socket after its local TLS alert; it is not a staged raw-drain implementation. Keep `CLOSE_REQUIRED` disconnected until the separate drain progression, bounded stop conditions, and IOCP retirement are implemented and tested.
+- `docs/DOCUMENT_MAP.md` is unchanged; canonical ownership and routing remain stable.
 
 ## Live baseline and verification
 
 - Repository: `einekuhmachtmuh/Ckarta`; branch: `UCRT64-dev`.
-- Task-start HEAD: `eb291c2e99fe31c5432bd6dbbec198eec7cd0a53`.
-- Exact source/test parent: `7fc59adac1a0d0507b2207612fc4f4cbb7e6f428`.
-- Previous exact-head GitHub Actions workflow #1600 / run `53313085288` PASSED. UCRT64/OpenJDK 21 completed environment verification, Debug build/tests, Release build and cleanup. CLANG64 ASan/UBSan passed all 25 instrumented native executables.
-- The new commit changes test source; exact-head hosted CI is PENDING until the new run completes.
+- Source/test commit: `f1f9a0402599017ae4261bbadec9eb99508e9998`.
+- Exact-head GitHub Actions workflow #1601 / run `53314520078` was still IN PROGRESS at this handoff. The UCRT64 job had reached Build and test; CLANG64 had reached Build and run ASan/UBSan. A completed result has not yet been observed; do not claim success.
+- This follow-up commit changes documentation only and is excluded by the repository's documented CI path filter. The #1601 result, once complete, applies to the unchanged source/test commit above.
+- Previous exact-head workflow #1600 / run `53313085288` passed UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan (25 instrumented executables).
 - Local MSYS2/UCRT64 and CLANG64 tests were NOT RUN. The GitHub integration cannot inspect the user's local working tree.
 
 ## Next
 
-Integrate the immutable drain policy and active-budget reservation into managed ingress with retryable lifecycle semantics. Then add a distinct bounded drain wait/progression path, switch only the existing RECEIVE chain to opaque raw discard after local TLS `close_notify` and `shutdown(SD_SEND)`, test terminal conditions and operation/result/callback/lease retirement, and only then connect response-owner `CLOSE_REQUIRED`. Production listener admission remains disabled.
+Finalize the explicit drain event/reset/acknowledgement and transport-to-consumer ownership contract after auditing all event consumers. Then attach the immutable policy and active slot to managed ingress, implement bounded raw discard on the existing single RECEIVE chain, test terminal outcomes and full IOCP retirement, and only then connect `CLOSE_REQUIRED`. Production listener admission remains disabled.

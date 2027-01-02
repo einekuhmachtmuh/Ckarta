@@ -2115,3 +2115,13 @@ Limits retained:
 - Updated `CONNECTION_OWNERSHIP.md`, `HTTP_RESPONSE_STATE.md`, and `WORK_STATE.md`. `DOCUMENT_MAP.md` remains unchanged because canonical ownership did not move.
 - The task-start branch HEAD was `eb291c2e99fe31c5432bd6dbbec198eec7cd0a53`; compare against policy-primitive source/test commit `7fc59adac1a0d0507b2207612fc4f4cbb7e6f428` showed eight documentation-only commits and no code changes. Previous exact-head workflow #1600 / run `53313085288` passed both UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan jobs.
 - New source/test verification is PENDING until the exact pushed HEAD completes hosted CI. No local MSYS2/UCRT64 or CLANG64 tests were run. The GitHub integration cannot inspect the user's local working tree.
+
+
+## 2027-01-02 — Record the staged-drain transport event seam
+
+- Source-traced `ck_net_iocp_tls_transport_completion()`, the TLS transport pump and event signalling, ingress `response_drained()`, managed `next_event_wait()`, and ingress shutdown.
+- Verified that current `LOCAL_CLOSING` discards a successful already-pending RECEIVE without raw-byte accounting or RECEIVE rearm; the pump closes the SOCKET after local TLS shutdown and SEND/ciphertext retirement. Current code does not perform TCP send half-close plus raw discard.
+- Verified that the existing plaintext/terminal event remains signalled during `LOCAL_CLOSING`, while ingress `response_drained(owner, 0)` sets `closing` and the current managed wait API rejects further calls. These are concrete reasons not to connect `CLOSE_REQUIRED` to the current fast-close or reuse its event as a drain wake.
+- Persisted the implementation constraint and open event/wakeup design in `HTTP_RESPONSE_STATE.md` and `CONNECTION_OWNERSHIP.md`; added WORK_STATE §19. No source/runtime behavior or document ownership changed; `DOCUMENT_MAP.md` remains unchanged.
+- Event choice remains OPEN until all existing event consumers are audited. The next design must define reset/acknowledgement and lost-wakeup behavior, how retired raw RECEIVE outcomes reach the single consumer, how limited re-submission is admitted, and how cancellation/result/callback/lease retirement precedes drain-slot release.
+- Concurrent-admission source/test commit `f1f9a0402599017ae4261bbadec9eb99508e9998` is under hosted workflow #1601 / run `53314520078`; its result is still PENDING at this documentation update. This docs-only commit is excluded by the repository CI path filter and does not change the source/test inputs. No local tests were run.

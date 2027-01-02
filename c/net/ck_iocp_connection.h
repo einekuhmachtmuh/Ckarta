@@ -95,8 +95,10 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
 /*
  * Half-close only the TCP send direction after the current logical SEND has
  * retired. Future SEND submissions are rejected; RECEIVE remains available.
- * Returns ERROR_BUSY while a SEND chain is active and INVALID_STATE if the
- * send direction was already shut down.
+ * Returns -ERROR_BUSY while a SEND chain is active and -ERROR_INVALID_STATE
+ * if the send direction was already shut down. If Winsock fails, SEND
+ * admission remains closed and the caller must close the connection. This
+ * transition does not prove peer acknowledgement of previously sent bytes.
  */
 int ck_net_connection_shutdown_send(ck_net_connection_t *connection);
 

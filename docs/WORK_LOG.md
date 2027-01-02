@@ -1995,3 +1995,11 @@ Limits retained:
 - Added `ck_net_connection_t.send_shutdown` and `ck_net_connection_shutdown_send()`. The API enters the runtime submission gate, takes the existing connection lock, requires no active logical SEND, closes future SEND admission before calling Winsock `shutdown(SD_SEND)`, and leaves RECEIVE admission unchanged. A repeated transition returns `-ERROR_INVALID_STATE`; a concurrent active SEND returns `-ERROR_BUSY`; a later SEND returns `-WSAESHUTDOWN`. No new worker, socket, IOCP chain or lock was added.
 - Extended `ck_iocp_connection_handler_test` to force partial WSASend chunks, prove half-close remains BUSY through partial completions, then verify exact response bytes followed by peer EOF and a subsequent RECEIVE after local SD_SEND. Existing completion-handler lifetime coverage remains in the same test.
 - This is a connection-layer primitive only. It is not yet called by the TLS transport or response owner; TCP ACK evidence and the read-drain policy remain blocked on the Windows API target and bounded resource decisions.
+
+
+## 2027-01-02 — Exact-head verification of connection SEND half-close
+
+- Exact source/test HEAD `b5d2c3370a8c6de4c81426a4895ab2eb96c0c751` passed GitHub Actions workflow #1585 / ID `53296572648`.
+- UCRT64/OpenJDK 21: environment verification, Build and test, Release build and cleanup all succeeded. Log markers include `CKARTA_IOCP_CONNECTION_COMPLETION_HANDLER_PIN_OK`, `CKARTA_IOCP_TLS_HTTP_REQUEST_SEQUENCE_EXHAUSTION_OK` and `CKARTA_IOCP_TLS_HTTP_RESPONSE_OWNER_PIPELINE_OK`.
+- CLANG64/ASan+UBSan: native test job succeeded; log includes `CKARTA_IOCP_CONNECTION_COMPLETION_HANDLER_PIN_OK` and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
+- The test verifies the new partial-SEND half-close gate and post-half-close RECEIVE. It does not claim TLS staged close, peer ACK evidence, or production response-owner integration. Local MSYS2/UCRT64 testing remains NOT RUN.

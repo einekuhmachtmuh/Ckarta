@@ -24,7 +24,7 @@ The staged-close design, RFC 9112 §§9.6/9.8, RFC 8446 §6.1, Winsock contracts
 
 ## Current gates and verification
 
-- New connection SEND half-close source/test slice: exact-head CI PENDING.
+- Connection SEND half-close source/test HEAD `b5d2c3370a8c6de4c81426a4895ab2eb96c0c751` passed exact-head #1585 / ID `53296572648` in UCRT64 and CLANG64. This follow-up commit changes only the public header contract and documentation; source/test code is unchanged from the verified HEAD.
 - TCP ACK evidence: BLOCKED on whether to retain `_WIN32_WINNT=0x0602` or raise to Windows 10 1703+, plus the fallback policy.
 - Drain total/idle deadlines, byte cap, concurrent-drain budget and unconfirmed-ACK fallback: BLOCKED on explicit product policy.
 - Local MSYS2/UCRT64 build/test: NOT RUN. Hosted CI is not a substitute for the user's local verification.

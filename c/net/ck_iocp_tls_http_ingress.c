@@ -1,4 +1,5 @@
 #include "ck_iocp_tls_http_ingress.h"
+#include "../jni/ck_request.h"
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -439,6 +440,13 @@ static int ck_net_tls_http_ingress_next_event_internal(
 
 		if (owner->input.header_complete && !owner->headers_reported)
 		{
+			if (owner->request_sequence == UINT64_MAX)
+			{
+				owner->protocol_failed = 1;
+				owner->closing = 1;
+				return -ERROR_ARITHMETIC_OVERFLOW;
+			}
+			owner->request_sequence += 1U;
 			owner->headers_reported = 1;
 			owner->request_exposed = 1;
 			*request = &owner->input.request;
@@ -968,6 +976,103 @@ int ck_net_iocp_tls_http_ingress_ack_body(
 	return 0;
 }
 
+int ck_net_iocp_tls_http_ingress_bind_request(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		struct ck_request *request,
+		const unsigned char *body,
+		size_t body_length,
+		uint64_t request_id,
+		uint64_t owner_token,
+		uint64_t lifetime_token)
+{
+	ck_request_t *bound_request = (ck_request_t *)request;
+	const ck_net_connection_lease_t *lease;
+	uintptr_t body_begin;
+	uintptr_t body_end;
+	uintptr_t staging_begin;
+	uintptr_t staging_end;
+	int result;
+
+	if (owner == NULL || request == NULL
+			|| (body == NULL && body_length != 0)
+			|| body_length > (size_t)INT32_MAX
+			|| request_id == 0 || request_id > (uint64_t)INT64_MAX
+			|| owner_token == 0 || owner_token > (uint64_t)INT64_MAX
+			|| lifetime_token == 0 || lifetime_token > (uint64_t)INT64_MAX)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	if (!owner->initialized || !owner->managed || !owner->managed_started
+			|| owner->closing || owner->protocol_failed || owner->timeout_pending
+			|| owner->request_bound || !owner->request_exposed
+			|| !owner->authority_checked || !owner->headers_reported
+			|| !owner->input.header_complete || !owner->input.message_complete
+			|| !owner->response_pending || owner->body_borrowed
+			|| owner->input.pending_body_length != 0
+			|| owner->request_sequence == 0 || !owner->transport.initialized)
+	{
+		return -ERROR_INVALID_STATE;
+	}
+
+	if (ck_net_iocp_tls_transport_state(&owner->transport)
+			!= CK_NET_TLS_TRANSPORT_OPEN)
+	{
+		return -ERROR_INVALID_STATE;
+	}
+
+	lease = &owner->transport.lease;
+	if (owner->registry == NULL || !lease->active
+			|| lease->registry != owner->registry || lease->connection == NULL
+			|| lease->generation == 0
+			|| lease->generation != owner->handle.generation
+			|| lease->slot_index != owner->handle.slot_index
+			|| !lease->connection->initialized
+			|| lease->connection->generation <= 0
+			|| (uint64_t)lease->connection->generation != lease->generation)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+
+	/*
+	 * An ingress BODY span points into this reusable staging allocation.
+	 * Refuse any retained descriptor body that aliases it, even after ack.
+	 */
+	if (body_length != 0)
+	{
+		if (owner->staging == NULL || owner->staging_size == 0)
+		{
+			return -ERROR_INVALID_DATA;
+		}
+		body_begin = (uintptr_t)body;
+		staging_begin = (uintptr_t)owner->staging;
+		if ((uintptr_t)body_length > UINTPTR_MAX - body_begin
+				|| (uintptr_t)owner->staging_size
+						> UINTPTR_MAX - staging_begin)
+		{
+			return -ERROR_INVALID_PARAMETER;
+		}
+		body_end = body_begin + (uintptr_t)body_length;
+		staging_end = staging_begin + (uintptr_t)owner->staging_size;
+		if (body_begin < staging_end && staging_begin < body_end)
+		{
+			return -ERROR_INVALID_PARAMETER;
+		}
+	}
+
+	result = ck_request_init_http_for_connection(bound_request,
+			&owner->input.request, body, body_length, request_id, owner_token,
+			lifetime_token, lease->generation);
+	if (result != 0)
+	{
+		return -ERROR_INVALID_DATA;
+	}
+	bound_request->ingress_request_sequence = owner->request_sequence;
+	owner->request_bound = 1;
+	return 0;
+}
+
+
 int ck_net_iocp_tls_http_ingress_next_request(
 		ck_net_iocp_tls_http_ingress_t *owner)
 {
@@ -979,6 +1084,7 @@ int ck_net_iocp_tls_http_ingress_next_request(
 	}
 	ck_http_input_next_request(&owner->input);
 	owner->request_exposed = 0;
+	owner->request_bound = 0;
 	owner->authority_checked = 0;
 	owner->headers_reported = 0;
 	owner->body_prefix_consumed = 0;
@@ -1012,6 +1118,7 @@ int ck_net_iocp_tls_http_ingress_response_drained(
 	/* Request storage is reset only after the caller confirms full response drain. */
 	ck_http_input_next_request(&owner->input);
 	owner->request_exposed = 0;
+	owner->request_bound = 0;
 	owner->authority_checked = 0;
 	owner->headers_reported = 0;
 	owner->body_prefix_consumed = 0;

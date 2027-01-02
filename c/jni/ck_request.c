@@ -185,6 +185,7 @@ int ck_request_init(ck_request_t *request,
 
 	request->descriptor = *descriptor;
 	request->connection_generation = 0;
+	request->ingress_request_sequence = 0;
 	ck_error_init(&request->error);
 	atomic_init(&request->state, CK_REQUEST_PENDING);
 	return 0;

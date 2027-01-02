@@ -8,6 +8,8 @@
 #include "../http/ck_http_input.h"
 #include "../http/ck_http_tls_authority.h"
 
+struct ck_request;
+
 #define CK_NET_TLS_HTTP_STAGING_CAPACITY (64U * 1024U)
 #define CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES \
 	((uint64_t)CK_NET_TLS_HTTP_STAGING_CAPACITY \
@@ -85,6 +87,8 @@ typedef struct ck_net_iocp_tls_http_ingress
 	DWORD last_transport_error;
 	int body_borrowed;
 	int request_exposed;
+	int request_bound;
+	uint64_t request_sequence;
 	int authority_checked;
 	int headers_reported;
 	int registry_retired;
@@ -183,6 +187,23 @@ int ck_net_iocp_tls_http_ingress_next_event_wait(
 		unsigned *http_status,
 		DWORD *transport_error,
 		ck_net_tls_http_deadline_phase_t *timeout_phase);
+
+/*
+ * Build a caller-owned request from this managed owner's exact current parser
+ * request. The request storage must be fresh and exclusively owned by the
+ * caller. A nonempty body must be application-owned storage that remains
+ * valid for the complete request/Java borrow lifetime; ingress staging memory
+ * is rejected. Success leaves the request PENDING. No request/parser pointer
+ * is retained by this owner.
+ */
+int ck_net_iocp_tls_http_ingress_bind_request(
+		ck_net_iocp_tls_http_ingress_t *owner,
+		struct ck_request *request,
+		const unsigned char *body,
+		size_t body_length,
+		uint64_t request_id,
+		uint64_t owner_token,
+		uint64_t lifetime_token);
 
 int ck_net_iocp_tls_http_ingress_ack_body(
 		ck_net_iocp_tls_http_ingress_t *owner);

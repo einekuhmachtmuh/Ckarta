@@ -945,3 +945,18 @@ https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6
 https://www.rfc-editor.org/rfc/rfc9112.html#section-9.8
 
 RFC 9112 describes the risk that fully closing TCP while unread inbound data remains can cause a reset and obscure the final response; its staged-close guidance uses a write-side half-close and continued reading before final close. Its TLS discussion separately permits an incomplete close_notify exchange after the HTTP message boundary is known. Ckarta's new LOCAL_CLOSING path is a bounded TLS fast-close plus local full-socket close, not the full staged TCP procedure. A future HTTP response adapter must resolve the staged-close/read-drain policy when pipelined client bytes may already be in flight; no reset-avoidance or peer-ACK guarantee is claimed here.
+
+
+### Bounded upstream review for parser reuse and per-request identity (2027-01-02)
+
+- NGINX 1.30.4, pinned commit \x60017cf98dcce217946572a896f0992370475e189f\x60: \x60src/http/ngx_http_request.c\x60 separates \x60ngx_http_process_request()\x60, \x60ngx_http_set_keepalive()\x60 and \x60ngx_http_keepalive_handler()\x60. The keep-alive path explicitly detects already-buffered pipelined bytes before returning to request parsing. This confirms that buffered connection input and the current request lifecycle must be coordinated; it does not provide a durable Ckarta application-request identity or justify retaining a parser pointer.
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c#L2097-L2140
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c#L3264-L3313
+  - https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c#L3492-L3523
+- Apache Tomcat 11.0.25, pinned commit \x60cbe6e15ee81e2fc6232954292a80cca5d1e84009\x60: \x60Http11Processor.service()\x60 loops through request parsing on a keep-alive connection; \x60CoyoteAdapter.service()\x60 retrieves or creates and links protocol-side and Catalina request/response objects before invoking the Container Pipeline; \x60Request.recycle()\x60 resets reusable request state and advances its request ID after a started request. The inspected code supports the need for an internal protocol-to-application handoff and an identity distinct from a reused request object.
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java#L260-L350
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/Request.java#L1222-L1257
+  - https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/catalina/connector/CoyoteAdapter.java#L305-L347
+- Adopted: Ckarta's managed ingress owner assigns a monotonically increasing C-only sequence and constructs a fresh caller-owned \x60ck_request_t\x60 from its current authority-validated parser object. The sequence is paired with immutable connection generation and the existing application identity tuple; parser pointers are not retained.
+- Rejected: copying Tomcat's Java object-pool/type boundaries, its request-ID generator or NGINX's event/pool abstractions. Ckarta keeps its caller-serialized Win32/IOCP owner, existing parser slot and JNI descriptor v2; the sequence does not cross the JNI/Java wire boundary.
+- This is an implementation-reference comparison, not normative HTTP/Servlet evidence. No Java, JNI method, JVM or Servlet semantic behavior changed in this slice, so no OpenJDK/HotSpot execution-path change was required. The native API adds no Win32/Winsock call; existing RFC 9112 close semantics and TLS/IOCP ownership rules remain unchanged.

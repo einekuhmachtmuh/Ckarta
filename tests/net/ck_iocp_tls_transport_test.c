@@ -1,5 +1,6 @@
 #include "../../c/net/ck_iocp_tls_transport.h"
 #include "../../c/net/ck_iocp_tls_http_ingress.h"
+#include "../../c/jni/ck_request.h"
 #include "../../c/net/ck_iocp_completion_router.h"
 #include "../../c/net/ck_iocp_worker.h"
 #include "../../c/tls/ck_tls_context_set.h"
@@ -1207,7 +1208,8 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		MANAGED_EVENT_PEER_CLOSE = 15,
 		MANAGED_EVENT_PEER_RESET = 16,
 		MANAGED_WAIT_FAILED = 17,
-		MANAGED_RESPONSE_PIPELINE = 18
+		MANAGED_RESPONSE_PIPELINE = 18,
+		MANAGED_REQUEST_SEQUENCE_EXHAUSTION = 19
 	};
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -1243,7 +1245,7 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	int result;
 
 	assert(scenario >= MANAGED_HANDSHAKE_TIMEOUT
-			&& scenario <= MANAGED_RESPONSE_PIPELINE);
+			&& scenario <= MANAGED_REQUEST_SEQUENCE_EXHAUSTION);
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
 	memset(&registry, 0, sizeof(registry));
@@ -1707,12 +1709,18 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	case MANAGED_RESPONSE_PIPELINE:
 	{
 		static const char first_target[] = "/first";
-		static const char second_request[] =
-				"GET /second HTTP/1.1\r\nHost: localhost:8443\r\n\r\n";
 		static const char second_target[] = "/second";
+		static const unsigned char stable_body[] = { 'd', 'a', 't', 'a' };
 		static const char pipeline_request[] =
-				"GET /first HTTP/1.1\r\nHost: localhost:8443\r\n\r\n"
-				"GET /second HTTP/1.1\r\nHost: localhost:8443\r\n\r\n";
+				"POST /first HTTP/1.1\\r\\nHost: localhost:8443\\r\\n"
+				"Content-Length: 4\\r\\n\\r\\ndata"
+				"GET /second HTTP/1.1\\r\\nHost: localhost:8443\\r\\n\\r\\n";
+		ck_request_t first_request;
+		ck_request_t early_request;
+		ck_request_t duplicate_request;
+		ck_request_t second_bound_request;
+		const ck_http_request_t *first_parser_request;
+		uint64_t saved_generation;
 
 		assert(SSL_write(client_ssl, pipeline_request,
 				(int)(sizeof(pipeline_request) - 1U))
@@ -1725,22 +1733,63 @@ static void run_managed_tls_http_owner(unsigned scenario)
 				CK_NET_TLS_HTTP_DEADLINE_NONE,
 				&request, &body_data, &body_length);
 		assert(request != NULL);
+		assert(ingress.request_sequence == 1U);
+		first_parser_request = request;
 		assert(request->target.length == sizeof(first_target) - 1U);
 		assert(memcmp(request->target.data, first_target,
 				sizeof(first_target) - 1U) == 0);
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&early_request, stable_body, sizeof(stable_body), 101U, 102U,
+				103U) == -ERROR_INVALID_STATE);
+
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_BODY, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(body_length == sizeof(stable_body));
+		assert(memcmp(body_data, stable_body, sizeof(stable_body)) == 0);
+		assert(ingress.request_sequence == 1U);
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+		assert(ingress.request_sequence == 1U);
 		expect_managed_tls_http_event(&ingress,
 				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
 				CK_NET_TLS_HTTP_DEADLINE_NONE,
 				&request, &body_data, &body_length);
-		assert(ingress.response_pending);
-		assert(ingress.staging_size >= sizeof(second_request) - 1U);
-		assert(memcmp(ingress.staging, second_request,
-				sizeof(second_request) - 1U) == 0);
+		assert(ingress.response_pending && ingress.request_sequence == 1U);
 
-		/*
-		 * The next request must remain unavailable until the first response
-		 * has been completely drained by its caller.
-		 */
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&first_request, stable_body, sizeof(stable_body), 0U, 102U,
+				103U) == -ERROR_INVALID_PARAMETER);
+		assert(!ingress.request_bound);
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&first_request, ingress.staging, 1U, 101U, 102U,
+				103U) == -ERROR_INVALID_PARAMETER);
+		assert(!ingress.request_bound);
+
+		saved_generation = ingress.handle.generation;
+		ingress.handle.generation = saved_generation + 1U;
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&first_request, stable_body, sizeof(stable_body), 101U, 102U,
+				103U) == -ERROR_INVALID_DATA);
+		ingress.handle.generation = saved_generation;
+		assert(!ingress.request_bound);
+
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&first_request, stable_body, sizeof(stable_body), 101U, 102U,
+				103U) == 0);
+		assert(ck_request_state(&first_request) == CK_REQUEST_PENDING);
+		assert(first_request.connection_generation == saved_generation);
+		assert(first_request.ingress_request_sequence == 1U);
+		assert(first_request.descriptor.request_id == 101U);
+		assert(first_request.descriptor.owner_token == 102U);
+		assert(first_request.descriptor.lifetime_token == 103U);
+		assert(first_request.descriptor.body == stable_body);
+		assert(first_request.descriptor.body_length == sizeof(stable_body));
+		assert(ingress.request_bound);
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&duplicate_request, stable_body, sizeof(stable_body), 104U,
+				105U, 106U) == -ERROR_INVALID_STATE);
+
 		{
 			ck_net_tls_http_ingress_event_t blocked_event =
 					CK_NET_TLS_HTTP_EVENT_TIMEOUT;
@@ -1768,21 +1817,60 @@ static void run_managed_tls_http_owner(unsigned scenario)
 
 		assert(ck_net_iocp_tls_http_ingress_response_drained(
 				&ingress, 1) == 0);
+		assert(!ingress.request_bound);
 		expect_managed_tls_http_event(&ingress,
 				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
 				CK_NET_TLS_HTTP_DEADLINE_NONE,
 				&request, &body_data, &body_length);
-		assert(request != NULL);
+		assert(request == first_parser_request);
 		assert(request->target.length == sizeof(second_target) - 1U);
 		assert(memcmp(request->target.data, second_target,
 				sizeof(second_target) - 1U) == 0);
+		assert(ingress.request_sequence == 2U);
+		assert(first_request.ingress_request_sequence == 1U);
 		expect_managed_tls_http_event(&ingress,
 				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
 				CK_NET_TLS_HTTP_DEADLINE_NONE,
 				&request, &body_data, &body_length);
 		assert(ingress.response_pending);
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&second_bound_request, NULL, 0U, 201U, 202U, 203U) == 0);
+		assert(ck_request_state(&second_bound_request) == CK_REQUEST_PENDING);
+		assert(second_bound_request.connection_generation == saved_generation);
+		assert(second_bound_request.ingress_request_sequence == 2U);
+		assert(first_request.ingress_request_sequence == 1U);
 		assert(ck_net_iocp_tls_http_ingress_response_drained(
 				&ingress, 0) == 1);
+		printf("CKARTA_IOCP_TLS_HTTP_REQUEST_BINDING_OK\\n");
+		break;
+	}
+
+	case MANAGED_REQUEST_SEQUENCE_EXHAUSTION:
+	{
+		static const char sequence_request[] =
+				"GET /sequence HTTP/1.1\\r\\nHost: localhost:8443\\r\\n\\r\\n";
+
+		ingress.request_sequence = UINT64_MAX;
+		assert(SSL_write(client_ssl, sequence_request,
+				(int)(sizeof(sequence_request) - 1U))
+				== (int)(sizeof(sequence_request) - 1U));
+		observed_event = CK_NET_TLS_HTTP_EVENT_NEED_INPUT;
+		request = NULL;
+		body_data = NULL;
+		body_length = 0;
+		event_http_status = 0U;
+		event_transport_error = ERROR_SUCCESS;
+		event_timeout_phase = CK_NET_TLS_HTTP_DEADLINE_NONE;
+		result = ck_net_iocp_tls_http_ingress_next_event_wait(&ingress,
+				&observed_event, &request, &body_data, &body_length,
+				&event_http_status, &event_transport_error,
+				&event_timeout_phase);
+		assert(result == -ERROR_ARITHMETIC_OVERFLOW);
+		assert(ingress.request_sequence == UINT64_MAX);
+		assert(ingress.closing && ingress.protocol_failed);
+		assert(!ingress.request_exposed && !ingress.request_bound);
+		assert(request == NULL && body_data == NULL && body_length == 0U);
+		printf("CKARTA_IOCP_TLS_HTTP_REQUEST_SEQUENCE_EXHAUSTION_OK\\n");
 		break;
 	}
 
@@ -1877,6 +1965,7 @@ int main(void)
 	run_managed_tls_http_owner(16U);
 	run_managed_tls_http_owner(17U);
 	run_managed_tls_http_owner(18U);
+	run_managed_tls_http_owner(19U);
 	printf("CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");

@@ -1,36 +1,31 @@
-# Last work report
+# Latest Work Report — 2027-01-02
 
-## Result
+## Scope and baseline
 
-Implemented and hosted-CI-verified a bounded HTTP response-transaction slice on `UCRT64-dev`: HEAD finalization preserves a known selected-representation length, omits Content-Length when its length is unknown, exposes zero body length so copy adapters do not append staged HEAD bytes, and serializes caller-side close intent without mutating the transaction.
+Implemented the managed TLS HTTP ingress to \x60ck_request_t\x60 provenance bridge on \x60UCRT64-dev\x60.
 
-The next request-bound TLS response adapter is not yet implemented. Source inspection found a concrete request-provenance gap; its bridge contract and tests are now recorded in the canonical documents rather than introducing an unverified partial API.
+Task-start HEAD: \x60bd062637f19636176b2dcf807e27262e14a82bab\x60. The recursive tree contained 292 entries. No open PR targeted this branch. Baseline workflow #1565 / ID \x6053285259181\x60 succeeded on that exact SHA; it is not evidence for this change.
 
-## Source and tests
+## Implementation
 
-- `c/output/ck_http_response.h` / `.c`: added `ck_http_response_finish_head()` and `ck_http_response_serialize_headers_with_close()`, plus `head_response` transaction state. HEAD length is explicit or derived from non-empty staged representation bytes; unknown length is omitted; explicit zero denotes a known-empty representation; finalization sets public body length to zero while retaining fixed internal staging storage. The close override accepts only 0/1 and combines caller/response intent without mutation. The old serializer remains a compatibility wrapper.
-- `tests/output/ck_http_response_test.c`: covers explicit/derived/unknown HEAD length, explicit zero, body-length suppression, mismatch failure, 204/205/304 metadata and close-override behavior. The existing `scripts/build.sh` registers `http-response`, and its test runner executes `http-response.exe` from `make test`.
-- Existing plaintext `c/net/ck_iocp_http_output.c` reads body length through `ck_http_response_body_length()`, so after HEAD finalization it does not copy staged bytes. TLS-owned connections must not use this plaintext adapter.
+- Managed ingress issues a nonzero monotonic per-request sequence once after TLS authority validation and before first request exposure. It never resets across keep-alive parser reuse and fails closed at sequence exhaustion.
+- Added \x60ck_net_iocp_tls_http_ingress_bind_request()\x60. It obtains the parsed request internally and requires managed/started state, authority validation, exposed and complete request, response-pending state, no outstanding BODY borrow, an OPEN TLS transport and an exact active lease/handle/connection identity match.
+- The bridge initializes fresh caller-owned \x60ck_request_t\x60 storage, captures connection generation and ingress sequence in C-only fields, copies bounded request metadata, leaves the request PENDING and retains no request/parser pointer. Duplicate binding is rejected until the next permitted parser advance.
+- Nonempty request-body storage must be application-owned and stable. The bridge rejects ranges overlapping reusable ingress staging.
+- Added \x60ck_request_t.ingress_request_sequence\x60; descriptor v2, Java metadata and JNI method arguments remain unchanged.
+- Extended managed loopback scenario 18 with POST body acknowledgement, binding precondition/negative tests, duplicate rejection, same-parser-address pipeline reuse with distinct sequences and PENDING-state assertions. Added scenario 19 for sequence exhaustion. The existing TLS test target links real request/error code; no new executable was added.
 
-## Hosted verification
+## Documentation
 
-Exact-source workflow #1558 / ID `53277074818` for implementation commit `69d4f57697890998ef8fe7c79ce543b7fb8614f2` passed:
+Updated \x60HTTP_RESPONSE_STATE.md\x60, \x60REQUEST_HANDOFF.md\x60, \x60CONNECTION_OWNERSHIP.md\x60, \x60JNI_ABI.md\x60, \x60BUILD_SYSTEM.md\x60, \x60REFERENCE_SOURCES.md\x60, \x60WORK_STATE.md\x60 and appended \x60WORK_LOG.md\x60. \x60DOCUMENT_MAP.md\x60 remains unchanged because canonical ownership and routing did not change.
 
-- UCRT64/OpenJDK 21: `make test` (including `http-response.exe`), Release build and clean succeeded.
-- CLANG64 ASan/UBSan: success with `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
+## Verification and limits
 
-Later comment/documentation-only workflows #1559 / IDs `53277178768`, #1560 / `53277383976`, #1561 / `53277522298` and exact-current-head #1562 / `53277645061` also completed successfully. No executable C statement or test assertion changed after the source/test commit covered by #1558.
+- Post-commit source/diff readback and cross-document consistency: PENDING.
+- Exact-head UCRT64/OpenJDK 21 build/test and CLANG64 ASan/UBSan: PENDING.
+- Local MSYS2/UCRT64 test: NOT RUN. GitHub connector access does not expose the user's local working tree or shell.
+- No CI/sanitizer log was modified using unobserved output. Baseline workflow #1565 does not verify this slice.
 
-No local MSYS2/UCRT64 command was run; hosted CI is not a local checkout test. No unobserved output was written to `log/compile.log` or `log/sanitizer.log`.
+## Next slice
 
-## Request provenance research and next implementation boundary
-
-Managed `REQUEST_HEADERS` exposes a borrowed pointer to the ingress owner's inline `owner->input.request`. On permitted keep-alive, `response_drained()` calls `ck_http_input_next_request()`, which clears/reinitializes the input and reuses the same request address. Pointer equality therefore cannot distinguish consecutive pipelined requests. `ck_request_init_http_for_connection()` copies parsed metadata and connection generation, but `ck_request_t` has no per-ingress request sequence; the application request/owner/lifetime tuple is not currently minted by managed ingress. The existing standalone egress loopback proves request-to-SEND correlation, not exact managed parser provenance.
-
-The next source slice is a stateless network/request binding bridge. It must obtain the current parsed request internally, validate a managed response-pending request with no outstanding BODY borrow and an OPEN active transport lease, initialize the caller-owned `ck_request_t`, and stamp a nonzero monotonic per-ingress request sequence into a C-only request field. Request stays PENDING for normal dispatch. The response adapter later validates sequence, connection generation and request/owner/lifetime identity together. The sequence must not wrap; fail closed on exhaustion. Never retain the parser pointer or `ck_request_t *`; caller-supplied arbitrary parsed pointers/sequences are not accepted. Any body pointer must be independently owned and live across its descriptor/Java borrow lifetime.
-
-The plan and test requirements are recorded in `WORK_STATE.md`, `HTTP_RESPONSE_STATE.md`, `REQUEST_HANDOFF.md`, `CONNECTION_OWNERSHIP.md` and `JNI_ABI.md`. `DOCUMENT_MAP.md` remains unchanged because no new owner/domain was introduced.
-
-## Remaining integration gates
-
-After the binding bridge: implement one response owner per managed ingress connection with bounded immutable serialized storage; drive TLS WANT retry and exact fence lifecycle; call `response_drained()` exactly once only after the matching fence drains; add two pipelined requests/two client-decrypted responses in order; and cover HEAD/204/205/304, close convergence, cancellation and terminal SEND errors. Decide/test staged TCP close/read-drain for unread pipelined bytes before production close-after-response. Managed 408/413 remain close-without-response. Production listener admission remains disabled. Servlet 6.1 TCK, fuzzing, TSan, clean-machine deployment and benchmarks are not claimed.
+Implement the caller-serialized request-bound TLS HTTP response owner using the new binding identity. Preserve request/owner/lifetime tuple, connection generation and ingress sequence through serialization, WANT retries and the matching outbound fence; call managed \x60response_drained()\x60 exactly once only after local fence drain. Production request registration, Servlet dispatch and the RFC 9112 staged TCP close/read-drain decision remain separate gates. Production listener admission remains disabled.

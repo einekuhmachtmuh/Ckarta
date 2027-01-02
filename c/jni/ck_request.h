@@ -49,6 +49,8 @@ typedef struct ck_request
 	ck_request_descriptor_t descriptor;
 	/* Process-local routing identity; not part of the descriptor/JNI ABI. */
 	uint64_t connection_generation;
+	/* Per-managed-ingress request provenance; not part of the descriptor/JNI ABI. */
+	uint64_t ingress_request_sequence;
 	_Atomic uint32_t state;
 	ck_error_t error;
 	unsigned char metadata_storage[CK_REQUEST_METADATA_STORAGE_BYTES];

@@ -2419,9 +2419,115 @@ static void test_staged_drain_policy_and_budget(void)
 	printf("CKARTA_TLS_HTTP_DRAIN_POLICY_BUDGET_OK\n");
 }
 
+
+typedef struct ck_net_tls_http_drain_budget_test_context
+{
+	ck_net_tls_http_drain_budget_t *budget;
+	HANDLE start_event;
+	volatile LONG *reserved_count;
+	volatile LONG *exhausted_count;
+	volatile LONG *unexpected_count;
+} ck_net_tls_http_drain_budget_test_context_t;
+
+static DWORD WINAPI ck_net_tls_http_drain_budget_reserve_worker(
+		LPVOID opaque)
+{
+	ck_net_tls_http_drain_budget_test_context_t *context =
+			(ck_net_tls_http_drain_budget_test_context_t *)opaque;
+	DWORD wait_result;
+	int reserve_result;
+
+	wait_result = WaitForSingleObject(context->start_event, 5000U);
+	if (wait_result != WAIT_OBJECT_0)
+	{
+		InterlockedIncrement(context->unexpected_count);
+		return 1U;
+	}
+
+	reserve_result = ck_net_tls_http_drain_budget_reserve(context->budget);
+	if (reserve_result == 0)
+	{
+		InterlockedIncrement(context->reserved_count);
+	}
+	else if (reserve_result == -ERROR_NOT_ENOUGH_MEMORY)
+	{
+		InterlockedIncrement(context->exhausted_count);
+	}
+	else
+	{
+		InterlockedIncrement(context->unexpected_count);
+	}
+	return 0U;
+}
+
+static void test_staged_drain_budget_concurrent_admission(void)
+{
+	enum { worker_count = 16U, active_capacity = 4U };
+	ck_net_tls_http_drain_budget_t budget;
+	ck_net_tls_http_drain_budget_test_context_t contexts[worker_count];
+	HANDLE workers[worker_count];
+	HANDLE start_event;
+	LONG reserved_count = 0;
+	LONG exhausted_count = 0;
+	LONG unexpected_count = 0;
+	DWORD wait_result;
+	DWORD exit_code;
+	DWORD index;
+
+	memset(&budget, 0, sizeof(budget));
+	memset(contexts, 0, sizeof(contexts));
+	memset(workers, 0, sizeof(workers));
+	assert(ck_net_tls_http_drain_budget_init(
+			&budget, active_capacity) == 0);
+	start_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+	assert(start_event != NULL);
+
+	for (index = 0; index < worker_count; index++)
+	{
+		contexts[index].budget = &budget;
+		contexts[index].start_event = start_event;
+		contexts[index].reserved_count = &reserved_count;
+		contexts[index].exhausted_count = &exhausted_count;
+		contexts[index].unexpected_count = &unexpected_count;
+		workers[index] = CreateThread(NULL, 0,
+				ck_net_tls_http_drain_budget_reserve_worker,
+				&contexts[index], 0, NULL);
+		assert(workers[index] != NULL);
+	}
+
+	assert(SetEvent(start_event));
+	wait_result = WaitForMultipleObjects(worker_count, workers, TRUE,
+			10000U);
+	assert(wait_result == WAIT_OBJECT_0);
+	for (index = 0; index < worker_count; index++)
+	{
+		assert(GetExitCodeThread(workers[index], &exit_code));
+		assert(exit_code == 0U);
+		assert(CloseHandle(workers[index]));
+	}
+	assert(CloseHandle(start_event));
+
+	assert(InterlockedCompareExchange(&reserved_count, 0, 0)
+			== (LONG)active_capacity);
+	assert(InterlockedCompareExchange(&exhausted_count, 0, 0)
+			== (LONG)(worker_count - active_capacity));
+	assert(InterlockedCompareExchange(&unexpected_count, 0, 0) == 0);
+	assert(InterlockedCompareExchange(&budget.active_drains, 0, 0)
+			== (LONG)active_capacity);
+
+	for (index = 0; index < active_capacity; index++)
+	{
+		assert(ck_net_tls_http_drain_budget_release(&budget) == 0);
+	}
+	assert(ck_net_tls_http_drain_budget_destroy(&budget) == 0);
+	printf("CKARTA_TLS_HTTP_DRAIN_BUDGET_CONCURRENT_ADMISSION_OK\n");
+}
+
+
 int main(void)
 {
 	test_staged_drain_policy_and_budget();
+	test_staged_drain_budget_concurrent_admission();
 	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL,
 			AF_INET, 1U, 0, "LOCALHOST", "LOCALHOST:00008443",
 			"https://LOCALHOST:08443/path", "www.example.com");

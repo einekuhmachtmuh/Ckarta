@@ -2106,3 +2106,12 @@ Limits retained:
 - CLANG64 completed ASan/UBSan across all 25 instrumented native executables (24 standalone native C tests plus one native JNI integration); its log contains the new marker and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
 - The logs also contain the intentional injected Java task exception used by the JNI failure-to-503 regression, followed by `CKARTA_JNI_NATIVE_REJECTION_FAILED_RESOURCE_503_OK`; both jobs concluded SUCCESS. This is expected test output, not a CI failure.
 - No local MSYS2/UCRT64 or CLANG64 tests were run. The hosted results apply to the exact source/test commit above; subsequent commits in this slice update documentation only.
+
+## 2027-01-02 — Verify concurrent staged-drain admission capacity
+
+- Added a Windows event-gated test with 16 already-created worker threads contending for a process-wide active-drain budget of four slots.
+- The test requires exactly four successful Interlocked reservations, twelve capacity-exhaustion results, zero unexpected results, and an observed active count of four; the main test thread then releases all four slots and destroys the budget.
+- Marker: `CKARTA_TLS_HTTP_DRAIN_BUDGET_CONCURRENT_ADMISSION_OK`. This covers concurrent reserve contention only; it does not claim ingress-owner lifetime integration or a working raw-drain state machine.
+- Updated `CONNECTION_OWNERSHIP.md`, `HTTP_RESPONSE_STATE.md`, and `WORK_STATE.md`. `DOCUMENT_MAP.md` remains unchanged because canonical ownership did not move.
+- The task-start branch HEAD was `eb291c2e99fe31c5432bd6dbbec198eec7cd0a53`; compare against policy-primitive source/test commit `7fc59adac1a0d0507b2207612fc4f4cbb7e6f428` showed eight documentation-only commits and no code changes. Previous exact-head workflow #1600 / run `53313085288` passed both UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan jobs.
+- New source/test verification is PENDING until the exact pushed HEAD completes hosted CI. No local MSYS2/UCRT64 or CLANG64 tests were run. The GitHub integration cannot inspect the user's local working tree.

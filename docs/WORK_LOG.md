@@ -1958,3 +1958,11 @@ Limits retained:
 - Exact-head workflow #1578 / ID 53293609672 compiled on both UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan, reached scenario 20, then failed the close-after-response assertion because ingress set `closing` and cleared `request_exposed` but retained `request_bound`.
 - `request_bound` is the one-current-request binding gate. The keep-alive `response_drained()` branch already clears it before parser reset; the terminal close branch must also retire it when the current request stops being exposed. Added that reset before setting `closing`; parser terminality and no-reuse behavior are unchanged.
 - Updated `HTTP_RESPONSE_STATE.md`, `WORK_STATE.md` and this log. Exact-head rerun pending; local MSYS2/UCRT64 was not run.
+
+
+## 2027-01-02 — Correct response-owner memory reservation test lifetime
+
+- Exact-head workflow #1579 / ID 53294316132 on HEAD `ac2cdb9c85e92c177b88abfa1e7fe8dfa5bb5b92` passed UCRT64 toolchain/environment setup and compilation, then failed scenario 20 at `tests/net/ck_iocp_tls_transport_test.c:2144`.
+- The assertion expected only the ingress reservation while the response owner was still initialized in `CLOSE_REQUIRED`. The response-owner contract reserves its fixed inline serialization buffer for the full owner lifetime; response completion clears the serialized length but does not release the reservation. `ck_net_iocp_tls_http_response_owner_destroy()` is the release boundary.
+- Corrected the regression to expect ingress + response-owner reservations before destroy and the ingress-only reservation after successful destroy. No production allocation/release behavior changed.
+- Workflow #1579 UCRT64 failed at this assertion; CLANG64 was still running at the time of diagnosis. Corrected exact-head CI is pending. No local MSYS2/UCRT64 test is claimed.

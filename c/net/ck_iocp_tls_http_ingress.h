@@ -147,10 +147,6 @@ int ck_net_tls_http_memory_budget_destroy(
 		ck_net_tls_http_memory_budget_t *budget);
 uint64_t ck_net_tls_http_memory_budget_reserved(
 		const ck_net_tls_http_memory_budget_t *budget);
-int ck_net_tls_http_memory_budget_reserve(
-		ck_net_tls_http_memory_budget_t *budget, uint64_t bytes);
-int ck_net_tls_http_memory_budget_release(
-		ck_net_tls_http_memory_budget_t *budget, uint64_t bytes);
 
 int ck_net_iocp_tls_http_ingress_init_managed_from_consumer(
 		ck_net_iocp_tls_http_ingress_t *owner,

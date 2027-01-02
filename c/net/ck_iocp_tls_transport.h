@@ -184,9 +184,6 @@ ck_net_tls_transport_state_t ck_net_iocp_tls_transport_state(
 int ck_net_iocp_tls_transport_get_error(
 		ck_net_iocp_tls_transport_t *transport,
 		char *buffer, size_t capacity);
-/* Return the synchronized raw terminal Win32 status, or ERROR_SUCCESS. */
-DWORD ck_net_iocp_tls_transport_last_error(
-		ck_net_iocp_tls_transport_t *transport);
 
 /*
  * Initiate server-side close_notify after all application writes and outbound

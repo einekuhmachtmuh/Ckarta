@@ -2142,9 +2142,12 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		assert(ck_request_finish(&second_request) == 0);
 		read_tls_exact(client_ssl, get_response, sizeof(get_response) - 1U);
 		assert(ck_net_tls_http_memory_budget_reserved(&budget)
-				== CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES);
+				== CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES
+					+ CK_NET_TLS_HTTP_RESPONSE_OWNER_MEMORY_RESERVATION_BYTES);
 		assert(ck_net_iocp_tls_http_response_owner_destroy(
 				&response_owner, &ingress) == 0);
+		assert(ck_net_tls_http_memory_budget_reserved(&budget)
+				== CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES);
 		printf("CKARTA_IOCP_TLS_HTTP_RESPONSE_OWNER_PIPELINE_OK\n");
 		break;
 	}

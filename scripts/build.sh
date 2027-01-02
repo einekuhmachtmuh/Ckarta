@@ -167,6 +167,7 @@ PRODUCT_SOURCES=(
   c/net/ck_iocp_connection_consumer.c
   c/net/ck_iocp_tls_transport.c
   c/net/ck_iocp_tls_http_ingress.c
+  c/net/ck_iocp_tls_http_response_owner.c
   c/net/ck_iocp_completion_router.c
   c/net/ck_iocp_network_shutdown.c
   c/net/ck_iocp_http_input.c
@@ -318,7 +319,8 @@ if [[ "$MODE" == "debug" ]]; then
     c/http/ck_http_input.c c/http/ck_http_parser.c \
     c/http/ck_http_tls_authority.c c/http/ck_http_chunked.c \
     c/net/ck_iocp_tls_transport.c \
-    c/net/ck_iocp_tls_http_ingress.c c/tls/ck_tls_engine.c \
+    c/net/ck_iocp_tls_http_ingress.c c/net/ck_iocp_tls_http_response_owner.c \
+    c/output/ck_http_response.c c/tls/ck_tls_engine.c \
     c/jni/ck_request.c c/error/ck_error.c \
     c/tls/ck_tls_context_set.c c/config/ck_config.c
   compile_test iocp-listener tests/net/ck_iocp_listener_test.c \

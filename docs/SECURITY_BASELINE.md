@@ -372,3 +372,11 @@ The owner copies TLS plaintext into a fixed 64 KiB staging buffer. Parser/body p
 The loopback now exercises a matching request path, 421 rejection before request exposure, fragmented body acknowledgements, pipelined requests and incomplete HTTP input on TLS `close_notify`. No production listener is enabled; no response is serialized by this owner; SNI/authority binding still does not authenticate an application user or replace Servlet security.
 
 The ingress owner does not mitigate slow-request/slow-body attacks by itself: it has no handshake/header/body/keep-alive deadline and no aggregate body quota. Production admission must enforce deadline progression and cumulative Content-Length/chunked body limits, plus active-connection and aggregate-buffer budgets. A 64 KiB staging cap is not a substitute for these controls. The caller must also stop body acknowledgement while downstream processing is blocked and close rather than advance the parser when HTTP connection semantics require closure.
+
+## TLS/HTTP event, deadline and memory-admission gate
+
+The detailed implementation plan and regression matrix are canonical in CONNECTION_OWNERSHIP.md. The current 64 KiB TLS plaintext ring plus 64 KiB HTTP staging buffer bounds one connection's transient buffers only; it does not cap request-body bytes, total active connections, or aggregate process memory.
+
+Production admission must use monotonic, phase-owned handshake/header/body-total/body-idle/keep-alive deadlines; declared Content-Length and cumulative decoded-chunked-body limits; overflow-safe per-connection and global memory reservations; and acknowledgement backpressure. Timeout/cancellation must retire the affected connection without confusing a per-connection event with the process-wide network shutdown coordinator. The coordinator must never retain a pointer to an owner that has already been destroyed.
+
+Configuration values/defaults are unresolved candidates, not an implemented safety policy. Production listener admission stays blocked until the policy is committed, failure/rollback paths are tested, and the exact-head UCRT64 workflow passes.

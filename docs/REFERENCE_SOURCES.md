@@ -971,7 +971,7 @@ Normative protocol sources:
 
 Microsoft Winsock platform sources:
 
-- Microsoft Learn, **shutdown function (winsock.h)**: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-shutdown . `SD_SEND` disables subsequent sends and TCP sends FIN after all data is sent and acknowledged; `SD_RECEIVE` can cause reset when queued or subsequently arriving data cannot be delivered; `shutdown` does not free socket resources.
+- Microsoft Learn, **shutdown function (winsock2.h)**: https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-shutdown . `SD_SEND` disables subsequent sends and TCP sends FIN after all data is sent and acknowledged; `SD_RECEIVE` can cause reset when queued or subsequently arriving data cannot be delivered; `shutdown` does not free socket resources.
 - Microsoft Learn, **SIO_TCP_INFO Control Code**: https://learn.microsoft.com/en-us/windows/win32/winsock/sio-tcp-info . The control code retrieves per-socket TCP statistics; version 0 uses `TCP_INFO_v0`.
 - Microsoft Learn, **TCP_INFO_v0 structure (mstcpip.h)**: https://learn.microsoft.com/en-us/windows/win32/api/mstcpip/ns-mstcpip-tcp_info_v0 . `BytesInFlight` is the current number of sent bytes not yet acknowledged. Documented minimum support is Windows 10 version 1703 / Windows Server 2016.
 - Microsoft Learn, **closesocket function (winsock.h)**: https://learn.microsoft.com/en-us/windows/win32/api/winsock/nf-winsock-closesocket . Closing cancels pending overlapped I/O; operation storage must remain alive until completion. Nonzero linger timeout on a nonblocking socket can return WSAEWOULDBLOCK and is not a substitute for an IOCP-owned close state.

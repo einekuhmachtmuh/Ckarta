@@ -2,42 +2,34 @@
 
 ## Slice
 
-Added managed-owner scenario 18 to the existing \`iocp-tls-transport\` loopback test executable. No product source, public API/ABI, listener startup, response writer, build target or executable was changed.
+Completed a bounded design and source review for the next production-response integration boundary. No C/Java/JNI source, tests, build files or manual logs were changed. No production response behavior is claimed.
 
-- The client writes two complete HTTP/1.1 GET requests in one TLS plaintext sequence.
-- The managed owner exposes \`/first\` and then \`MESSAGE_COMPLETE\`; the test verifies that \`/second\` remains in the bounded staging tail while \`response_pending\` is set.
-- A direct \`next_event_wait()\` call during \`response_pending\` must return \`-ERROR_BUSY\` and reset all output parameters to their documented empty values.
-- After \`response_drained(..., 1)\`, the parser advances and exposes \`/second\`; its completion is then closed using the existing deny-keep-alive transition.
-- This tests parser/owner lifecycle and buffered pipeline preservation only. It does not exercise a production response writer, serialize response bytes, or establish wire-level response ordering.
+The existing `ck_net_http_output_t` is a plaintext Winsock adapter that calls `ck_net_connection_post_send()`. It cannot be reused on a TLS-owned connection: `ck_net_iocp_tls_transport_t` owns the only encrypted socket completion handler, and direct submission would put HTTP plaintext on the socket. The TLS engine's `ck_tls_session_write_plaintext()` also requires the exact same immutable buffer pointer, size and bytes while WANT_READ/WANT_WRITE retries remain pending. The transport has no public application-write API and no outbound ciphertext-drain fence.
 
 ## Baseline and mandatory startup
 
-- Branch: \`UCRT64-dev\`.
-- Task-start HEAD: \`1bc7723207d3a6309eec875afd43b096eca71a65\`; recursive tree: 292 entries, not truncated; no open PRs.
-- Completed MANDATORY STARTUP in order: the no-extension \`WORKING_RULES\`, \`docs/WORK_PROMPT.txt\`, \`docs/DOCUMENT_MAP.md\`, \`docs/WORK_STATE.md\`, live branch/tree/PR/CI checks, specialist owner documents and both existing build/sanitizer logs.
-- Compared the executable tree at task start with previously verified source/test commit \`7b1cb135349784b61a2cafba965d9d1084a11231\`; the intervening commits changed documentation and filtered logs only. That prior source/test commit passed workflow #1527 / ID 53245202211, but its test evidence did not cover scenario 18.
-- The GitHub integration does not expose a local checkout or local working-tree status; neither is claimed.
+- Branch: `UCRT64-dev`; task-start remote HEAD: `262a0169fd9104be18e4c0adbdd0572b7367c950`.
+- Completed MANDATORY STARTUP in order: root no-extension `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, live branch/HEAD/tree/PR/CI checks, routed canonical owners, and relevant source/test/log inspection.
+- Recursive tree: 292 entries, not truncated. No open PRs were returned. The latest workflow #1533 / ID 53248714610 completed successfully on this exact docs HEAD, with UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan jobs both successful. The source/test evidence remains #1531 on `ecb9a4886f9c483ba15f9fec046fa7d9bebfcf94`; #1533 did not contain a source/test change.
+- The user reports Git Desktop is synchronized; that assertion is accepted. The GitHub connector cannot independently inspect the local working tree, so no local status or local build/test is claimed.
 
 ## Design and source review
 
-- Normative HTTP basis: RFC 9112 §§9.3 and 9.3.2 (persistent connections and pipelining response order): https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3.2
-- Re-read pinned Nginx 1.30.4 request execution/finalization/keep-alive paths (\`ngx_http_process_request()\`, \`ngx_http_finalize_request()\`, \`ngx_http_set_keepalive()\`, \`ngx_http_keepalive_handler()\`) and \`ngx_http_copy_pipelined_header()\`.
-- Re-read pinned Tomcat 11.0.25 \`Http11Processor.service()\`, \`dispatchEndRequest()\`, \`endRequest()\` and \`Http11InputBuffer.nextRequest()\`. These implementations tie request completion, input-buffer reuse and persistence together; no Nginx event API or Tomcat Java buffer model was copied.
-- Static readback of \`ck_net_iocp_tls_http_ingress_next_event_wait()\` confirms outputs are initialized before the \`response_pending\` early return. \`response_drained()\` is the parser-advance boundary. The test waits for both requests to reach the TLS plaintext ring before draining, then checks the retained staging tail.
+- Read the current TLS transport, TLS engine write API, managed ingress response-pending gate, plaintext IOCP output adapter and its request/connection identity contract.
+- Reviewed pinned NGINX 1.30.4 `ngx_http_header_filter()` and `ngx_http_write_filter()`, plus Tomcat 11.0.25 `Http11OutputBuffer.doWrite()`, `flush()`, `end()`, `writeHeaders()` and `Http11Processor.service()/endRequest()`. These paths keep serialization, output acceptance, physical send completion, request finalization and next-request reuse distinct. They are reference patterns only; no upstream code or platform abstraction was copied.
+- Recorded the necessary implementation order: (1) one serialized plaintext-write path inside the existing TLS transport, retaining stable bytes across WANT_READ/WANT_WRITE; (2) overflow-safe outbound ciphertext accounting/fence that includes in-flight WSASend; (3) a TLS-aware response adapter bound to connection generation and request identity; (4) client-side TLS wire-order tests for pipelined requests/responses; and (5) explicit 408/413 response-or-close behavior. Only after the response fence drains may managed ingress `response_drained()` release the next pipelined request.
+- No OpenJDK/HotSpot trace was needed because this slice changes no Java/JNI/JVM behavior.
 
 ## Documentation
 
-Updated \`CONNECTION_OWNERSHIP.md\`, \`HTTP_FRAMING_POLICY.md\`, \`REFERENCE_SOURCES.md\`, \`BUILD_SYSTEM.md\`, \`WORK_STATE.md\`, \`WORK_LOG.md\`, \`log/compile.log\` and \`log/sanitizer.log\`. Replaced this report. \`DOCUMENT_MAP.md\` remains unchanged because canonical ownership and routing did not change.
+Updated `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `REFERENCE_SOURCES.md`, `ERROR_STATE_MATRIX.md`, `WORK_STATE.md` and `WORK_LOG.md`; replaced this report. `DOCUMENT_MAP.md` remains unchanged because ownership and routing did not change. No compile/sanitizer log was edited because no source/test or manual verification was performed.
 
 ## Verification
 
-- Source/test commit: \`ecb9a4886f9c483ba15f9fec046fa7d9bebfcf94\`.
-- Exact-head workflow #1531 / ID 53248213540 completed successfully: https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53248213540
-- UCRT64/OpenJDK 21 job 164899159877 passed environment verification, Debug \`Build and test\`, Release build and cleanup. Its exact job log contains \`CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_1_OK\` through \`_18_OK\`, including scenario 18.
-- CLANG64 ASan/UBSan job 164899159602 passed all 25 instrumented native/JNI integration tests and emitted \`CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25\`; its exact job log also contains scenario 18.
-- \`log/compile.log\` and \`log/sanitizer.log\` now contain filtered output from these exact jobs. These are hosted Windows CI results, not local MSYS2 runs.
-- No local UCRT64/CLANG64 build or test is claimed. Leak detection is disabled in the CLANG64 diagnostic profile; TSan, fuzzing, Servlet 6.1 TCK, clean-machine deployment and benchmark are not claimed.
+- Readback of the changed documents and relevant source/API contracts was performed before commit.
+- Exact docs HEAD workflow #1533 / ID 53248714610 passed on the starting HEAD. It verifies that baseline only, not changes from this documentation slice.
+- No new source build, unit/integration test, sanitizer run, runtime test or local MSYS2 verification was performed in this slice.
 
 ## Remaining work
 
-The next acceptance boundary is production integration, not another parser gate: connect a production response writer and HTTP response serialization/status mapping, verify wire-level response ordering, and decide/implement an explicit 408/413 serialization-or-close policy. Other open gates remain in \`CONNECTION_OWNERSHIP.md\`: deadline/acknowledgement/cancellation races, exactly-once decoded-byte retry/ack accounting, concurrent memory reservation and rollback, broader producer/read/reset schedules, and coordinator/event-loop quiescence. Production listener admission remains blocked; Servlet dispatch, request identity/BodySource lifetime, principal mapping and startup partial-failure rollback are not complete.
+Implement the TLS transport's serialized plaintext-write operation and outbound ciphertext-drain fence first. Then add a TLS-aware response adapter and real client-side decrypted wire-order tests. Decide whether 408/413 are serialized with close-after-drain or handled by close-without-response before wiring those outcomes. Keep production listener admission disabled until the response path, request/Servlet dispatch, startup rollback and their exact-head UCRT64 gates are complete.

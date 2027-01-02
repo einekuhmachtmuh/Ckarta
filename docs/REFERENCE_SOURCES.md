@@ -186,6 +186,20 @@ Design decision and applicability:
 - The managed response/pipeline scenario 18 confirms that Ckarta's `response_pending` state blocks `next_event_wait()` until the caller confirms `response_drained()`, after which the parser resets and consumes the preserved staging tail as the next request. It is an owner/parser sequencing test only; it does not exercise a production response writer or establish wire-level response ordering.
 - This slice is native C only and does not change JNI, Java executor, Servlet, or HotSpot interactions. No OpenJDK source-path review was necessary under PROJECT_CONTRACTS.md §21.2.
 
+### Bounded HTTP response-output and persistence review
+
+Pinned NGINX 1.30.4 (`017cf98dcce217946572a896f0992370475e189f`):
+- `src/http/ngx_http_header_filter_module.c`, `ngx_http_header_filter()`: constructs the protocol-owned status/header block and passes it into the HTTP output chain.
+- `src/http/ngx_http_write_filter_module.c`, `ngx_http_write_filter()`: retains unsent chain buffers, accounts their remaining size, distinguishes flush/last-buffer conditions, and does not mark a response sent until the output chain reaches its terminal state.
+- Fixed sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_header_filter_module.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_write_filter_module.c
+
+Pinned Apache Tomcat 11.0.25 (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`):
+- `java/org/apache/coyote/http11/Http11OutputBuffer.java`, `doWrite()`, `flush()`, `end()`, `commit()`, `writeHeaders()` and `nextRequest()`: response commit/header emission, body output and final output completion are distinct operations; output state is recycled only at the next-request boundary.
+- `java/org/apache/coyote/http11/Http11Processor.java`, `service()` and `endRequest()`: request completion and output finalization precede input/output buffer reuse and the next keep-alive cycle; I/O errors prevent normal reuse.
+- Fixed sources: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11OutputBuffer.java ; https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11Processor.java
+
+Applicability: these paths support keeping response serialization, output acceptance, physical send completion and parser/request reuse as separate lifecycle milestones. They do not supply a Ckarta TLS write contract. NGINX's chain writer and Tomcat's SocketWrapper/ByteBuffer abstractions are not copied. Ckarta's immediate blocker is concrete: `ck_net_http_output` submits plaintext directly to the connection, while the TLS transport owns the only socket completion handler and the TLS engine requires a stable source buffer across WANT_READ/WANT_WRITE retries. The planned Ckarta solution is one transport-owned TLS plaintext-write path plus an outbound ciphertext-drain fence before managed ingress may call `response_drained()`. No Java/JNI/JVM behavior is changed by this design review, so no OpenJDK/HotSpot trace is applicable.
+
 ### OpenJDK 21u / HotSpot
 
 目前 CI 的 Windows JDK baseline 為 Temurin HotSpot 21.0.13；OpenJDK upstream source review 使用下列固定 tag 作為可核對的 21u source baseline：

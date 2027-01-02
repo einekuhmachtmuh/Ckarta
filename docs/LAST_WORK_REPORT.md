@@ -24,7 +24,7 @@ Verified the protocol-owner shutdown integration at the current branch head and 
 - Added the canonical event-owner plan to CONNECTION_OWNERSHIP.md: single-consumer ownership; manual-reset transport event semantics; lock-free wait/recheck; monotonic phase deadlines; body quota accounting; global memory reservations; downstream backpressure; response-drain-aware HTTP/1.1 reuse; timeout/cancellation ownership; and the required regression matrix.
 - Cross-referenced the plan from HTTP_FRAMING_POLICY.md, SECURITY_BASELINE.md, THREAD_MODEL.md and EVENT_BACKEND.md.
 - Updated WORK_STATE.md with the exact-head #1492 result and the next-work gate. DOCUMENT_MAP.md was unchanged because existing ownership/routing is sufficient.
-- Two issues prevent responsible source implementation now: timeout/body/memory values in CORE_CONFIGURATION_CANDIDATES.md are not committed public configuration, and ck_net_iocp_network_shutdown_run() drains the whole process rather than one connection. A per-connection timeout must not invoke that global drain or destroy an owner while its pointer remains registered. These decisions must be settled before implementing the deadline callback/retirement path.
+- Two issues prevent responsible source implementation now: timeout/body/memory values in CORE_CONFIGURATION_CANDIDATES.md are not committed public configuration, and ck_net_iocp_network_shutdown_run() drains the whole process rather than one connection. The current coordinator stores raw owner pointers and has no per-owner unregister/drain API. A per-connection timeout must not invoke the global drain or destroy an owner while its pointer remains registered. These decisions must be settled before implementing the deadline callback/retirement path.
 
 ## Next step
 

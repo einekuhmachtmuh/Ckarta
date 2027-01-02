@@ -1760,3 +1760,11 @@ Limits retained:
 - Added scenario 10 for a four-byte chunked body at the exact configured ceiling; it must expose the BODY span, accept acknowledgement, and reach MESSAGE_COMPLETE.
 - Updated CONNECTION_OWNERSHIP, HTTP_FRAMING_POLICY, BUILD_SYSTEM, WORK_STATE and this handoff. DOCUMENT_MAP remains unchanged because canonical ownership and routing did not change.
 - No production implementation, public configuration, timeout/body defaults, or test executable count changed. Exact-head CI for this source/test commit is pending; no new local MSYS2 build or test is claimed.
+
+
+## 2027-01-02 — Add managed Content-Length uint64 boundary regressions
+
+- Extended the HTTP parser unit test to prove `UINT64_MAX` is accepted as a syntactically valid Content-Length while the next decimal integer is rejected as overflow.
+- Added managed TLS/HTTP loopback scenarios 11 and 12: `UINT64_MAX` exceeds the configured four-byte quota and yields a pre-exposure 413 event; `UINT64_MAX + 1` is malformed framing and yields 400. Both assert that no request/body borrow is exposed.
+- Updated the HTTP framing contract, connection-owner regression inventory, build test inventory and WORK_STATE. DOCUMENT_MAP remains unchanged; no ownership or routing changed.
+- Exact-head CI for this source/test/documentation slice is pending. No local MSYS2 UCRT64/CLANG64 build, fuzz campaign, TSan, Servlet TCK, deployment qualification or benchmark is claimed.

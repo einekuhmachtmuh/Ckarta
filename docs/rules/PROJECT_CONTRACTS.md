@@ -92,7 +92,7 @@ Do not treat POSIX `async-signal-safe` classifications as a Windows/UCRT guarant
 
 UCRT64-dev is an independent Windows x64 product, not a cross-platform branch. Its runtime, build, test, release, and acceptance requirements are Windows/UCRT64-only. Linux/main CI and Linux runtime behavior are not gates for this branch.
 
-The primary implementation contract is documented Win32 and Winsock API under MSYS2 UCRT64 MinGW-w64 GCC + UCRT. UCRT supplies the C runtime; it does not turn POSIX or Linux APIs into the product ABI. Do not add Cygwin/MSYS runtime dependencies, winpthreads, or POSIX compatibility layers to preserve source-level similarity.
+The primary implementation contract is documented Win32 and Winsock API under MSYS2 UCRT64 MinGW-w64 GCC + UCRT. The minimum runtime is Windows 10 version 1703 (desktop) or Windows Server 2016; Windows 8/8.1 is outside this branch's support baseline because the staged TCP-close design uses `SIO_TCP_INFO` / `TCP_INFO_v0`. UCRT supplies the C runtime; it does not turn POSIX or Linux APIs into the product ABI. Do not add Cygwin/MSYS runtime dependencies, winpthreads, or POSIX compatibility layers to preserve source-level similarity.
 
 Implementation policy:
 - Prefer direct Windows-native APIs and data models: `SOCKET`, `HANDLE`, `OVERLAPPED`, IOCP, SRW locks, condition variables, events, waitable timers, and CRT-compatible thread creation as appropriate.

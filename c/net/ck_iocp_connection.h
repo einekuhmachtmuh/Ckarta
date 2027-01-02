@@ -3,6 +3,7 @@
 
 #include "ck_iocp_listener.h"
 
+#include <mstcpip.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -101,6 +102,16 @@ int ck_net_connection_post_send(ck_net_connection_t *connection,
  * transition does not prove peer acknowledgement of previously sent bytes.
  */
 int ck_net_connection_shutdown_send(ck_net_connection_t *connection);
+
+/*
+ * Synchronously query the native TCP_INFO_v0 snapshot for this connection.
+ * The output is caller-owned and is cleared on every failure. The existing
+ * runtime submission gate and connection lock serialize the WSAIoctl call
+ * with runtime shutdown and closesocket(); querying remains legal after
+ * SD_SEND. The call creates no IOCP operation or completion record.
+ */
+int ck_net_connection_query_tcp_info(ck_net_connection_t *connection,
+		TCP_INFO_v0 *tcp_info);
 
 #if defined(CKARTA_TEST_BUILD)
 /* Limit each real WSASend submission in tests; zero disables the limit. */

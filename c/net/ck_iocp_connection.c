@@ -515,6 +515,58 @@ int ck_net_connection_shutdown_send(ck_net_connection_t *connection)
 	return result;
 }
 
+int ck_net_connection_query_tcp_info(ck_net_connection_t *connection,
+		TCP_INFO_v0 *tcp_info)
+{
+	DWORD version = 0U;
+	DWORD bytes_returned = 0U;
+	int result;
+	int error;
+
+	if (tcp_info == NULL)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	memset(tcp_info, 0, sizeof(*tcp_info));
+	if (connection == NULL || !connection->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+
+	result = ck_net_runtime_submission_enter(connection->runtime);
+	if (result != 0)
+	{
+		return result;
+	}
+
+	EnterCriticalSection(&connection->lock);
+	if (connection->closing || connection->socket == INVALID_SOCKET)
+	{
+		result = -WSAESHUTDOWN;
+	}
+	else if (WSAIoctl(connection->socket, SIO_TCP_INFO,
+			&version, (DWORD)sizeof(version),
+			tcp_info, (DWORD)sizeof(*tcp_info), &bytes_returned,
+			NULL, NULL) == SOCKET_ERROR)
+	{
+		error = WSAGetLastError();
+		memset(tcp_info, 0, sizeof(*tcp_info));
+		result = -(error == 0 ? WSAEFAULT : error);
+	}
+	else if (bytes_returned < (DWORD)sizeof(*tcp_info))
+	{
+		memset(tcp_info, 0, sizeof(*tcp_info));
+		result = -ERROR_INVALID_DATA;
+	}
+	else
+	{
+		result = 0;
+	}
+	LeaveCriticalSection(&connection->lock);
+	ck_net_runtime_submission_leave(connection->runtime);
+	return result;
+}
+
 static void ck_net_io_finish_locked(ck_net_io_operation_t *operation,
 	DWORD error, DWORD bytes_transferred, ck_net_io_result_t *result)
 {

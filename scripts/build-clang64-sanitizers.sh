@@ -81,7 +81,8 @@ COMMON_FLAGS=(
   -std=c11
   -Wall -Wextra -Wpedantic -Werror
   -fstack-protector-strong
-  -D_WIN32_WINNT=0x0602
+  -D_WIN32_WINNT=0x0A00
+  -DNTDDI_VERSION=0x0A000003
   -DWIN32_LEAN_AND_MEAN
   -DUNICODE -D_UNICODE
   -O1 -g3

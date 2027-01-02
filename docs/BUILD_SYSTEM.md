@@ -4,7 +4,7 @@
 
 本文件是 build profile、toolchain、source selection、JNI/JVM、dependency 與驗證範圍的唯一權威文件。
 
-唯一產品 target：Windows x64，MSYS2 UCRT64（MinGW-w64 GCC + UCRT），Windows OpenJDK 21。Linux、POSIX、WSL、Cygwin、MSYS runtime、MSVCRT/MINGW64 及跨平台 parity 不是產品 build target。
+唯一產品 target：Windows x64，MSYS2 UCRT64（MinGW-w64 GCC + UCRT），Windows OpenJDK 21。最低 runtime 為 Windows 10 version 1703（desktop）／Windows Server 2016；Windows 8/8.1 不再屬於本分支支援基線。Linux、POSIX、WSL、Cygwin、MSYS runtime、MSVCRT/MINGW64 及跨平台 parity 不是產品 build target。
 
 ## 2. Entry points
 
@@ -57,7 +57,7 @@ Java sources 以 `javac --release 21` 編譯。MSYS path 與 native Windows path
 - C11。
 - `-Wall -Wextra -Wpedantic -Werror`。
 - Stack protection: `-fstack-protector-strong` for product and debug-test C objects.
-- `_WIN32_WINNT=0x0602`、Unicode definitions。
+- `_WIN32_WINNT=0x0A00` and `NTDDI_VERSION=0x0A000003`（`NTDDI_WIN10_RS2`；Windows 10 version 1703 API surface），以及 Unicode definitions。兩個 native build scripts（UCRT64 product 與 CLANG64 ASan/UBSan）必須保持相同 target。
 - Windows JDK 21 JNI include directories。
 - 不使用 `-pthread`、`include/linux`、POSIX socket headers、epoll/eventfd source 或 Linux link flags。
 - Winsock AcceptEx module links the documented MSWSock and Winsock import libraries (`-lmswsock -lws2_32`). The PE linker explicitly requests `--dynamicbase`, `--high-entropy-va` and `--nxcompat`; the PE audit checks `DllCharacteristics` for `DYNAMIC_BASE`, `HIGH_ENTROPY_VA` and `NX_COMPAT` on `ckarta.exe`.

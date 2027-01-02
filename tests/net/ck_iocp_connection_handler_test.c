@@ -87,6 +87,7 @@ int main(void)
 	ck_net_listener_t listener;
 	ck_net_connection_t connection;
 	ck_net_io_result_t io_result;
+	TCP_INFO_v0 tcp_info;
 	ck_net_accept_operation_t *accept_operation;
 	ck_net_iocp_completion_t completion;
 	ck_net_operation_kind_t kind;
@@ -134,6 +135,11 @@ int main(void)
 	assert(accepted_socket != INVALID_SOCKET);
 	assert(ck_net_connection_init(&runtime, &connection, accepted_socket) == 0);
 	accepted_socket = INVALID_SOCKET;
+
+	/* Query a live accepted socket without creating an IOCP operation. */
+	assert(ck_net_connection_query_tcp_info(&connection, &tcp_info) == 0);
+	assert(tcp_info.State == TCPSTATE_ESTABLISHED);
+	assert(tcp_info.Mss > 0U);
 
 	context.entered_event = CreateEventW(NULL, TRUE, FALSE, NULL);
 	context.release_event = CreateEventW(NULL, TRUE, FALSE, NULL);
@@ -223,6 +229,10 @@ int main(void)
 	assert(ck_net_connection_clear_completion_handler(&connection,
 			ck_net_connection_handler_gate, &context) == -ERROR_BUSY);
 	assert(ck_net_connection_close(&connection) == 0);
+	memset(&tcp_info, 0xA5, sizeof(tcp_info));
+	assert(ck_net_connection_query_tcp_info(&connection, &tcp_info)
+			== -WSAESHUTDOWN);
+	assert(tcp_info.State == TCPSTATE_CLOSED);
 	assert(ck_net_connection_destroy(&connection) == -ERROR_BUSY);
 	assert(SetEvent(context.release_event));
 	assert(WaitForSingleObject(context.result_released_event, 5000)
@@ -257,6 +267,7 @@ int main(void)
 	assert(CloseHandle(context.return_event));
 	assert(ck_net_runtime_destroy(&runtime) == 0);
 
+	printf("CKARTA_IOCP_CONNECTION_TCP_INFO_OK\n");
 	printf("CKARTA_IOCP_CONNECTION_COMPLETION_HANDLER_PIN_OK\n");
 	return 0;
 }

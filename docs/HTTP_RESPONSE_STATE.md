@@ -126,69 +126,53 @@ The TLS/IOCP loopback now covers the relevant orderings:
 
 The transport event, receive completion, callback, lease and reclamation lifetimes remain owned by CONNECTION_OWNERSHIP.md. This change does not implement the separate post-response raw TCP drain or connect response-owner CLOSE_REQUIRED to the existing fast-close.
 
-#### Proposed single-owner transition
+#### Approved staged-close policy
 
-`RESPONSE_FENCE_DRAINED → TLS_CLOSE_NOTIFY_PENDING → TLS_CLOSE_NOTIFY_SENT → TCP_SEND_HALF_CLOSED → TCP_READ_DRAIN → {PEER_EOF | ACK_CONFIRMED | DRAIN_LIMIT | DEADLINE | IO_ERROR} → SOCKET_CLOSED → IOCP_RETIRED`
+`CLOSE_REQUIRED` remains terminal for HTTP parsing, but it now has a defined future transport-close policy. The response owner must first release the exact response fence and call ingress `response_drained()` once. No further peer bytes may enter TLS plaintext, the HTTP parser, a request owner or Java/Servlet dispatch after that transition.
 
-1. The response owner finishes the exact outbound fence and calls ingress `response_drained()` once. Ingress becomes terminal: no buffered or future peer bytes may be parsed or exposed as another HTTP request.
-2. The existing TLS transport generates its local `close_notify`, handles any TLS WANT progress, and sends the alert through the existing serialized IOCP SEND chain. Do not half-close TCP while a TLS write retry, outbound fence, partial logical SEND, pending SEND, or unsent TLS ciphertext remains.
-3. Once the alert ciphertext has completed the existing logical SEND path, call `ck_net_connection_shutdown_send()`. The connection owner, not the TLS transport directly, serializes `shutdown(SD_SEND)` with SEND submission under its existing lock. Future SENDs remain rejected; the existing RECEIVE chain remains available.
-4. Switch the transport's receive-completion handling to a raw TCP discard phase. Retire each result through the existing connection owner, count each positive byte range once with checked arithmetic, and discard it without feeding the TLS engine, HTTP parser, request owner or Java/application dispatch. The local TLS session must not be used again after this boundary. Reuse the same single RECEIVE chain, completion handler, connection lease and operation-buffer ownership; do not add a second WSARecv chain, SOCKET, worker or independent completion handler.
-5. Close when either the peer TCP EOF has been observed (successful zero-byte RECEIVE), or the optional ACK predicate is established by a successful `TCP_INFO_v0` snapshot with `BytesInFlight == 0` after all sends are closed and retired. EOF observed before response completion is only recorded; it must not truncate the response. If the ACK query fails or remains positive, continue the peer-EOF path until a bounded stop condition. Polling, if used, must be timer-driven and bounded; no spin loop or blocking wait may hold transport/connection locks.
-6. On peer EOF, ACK confirmation, deadline, byte limit or terminal I/O error, initiate full socket close exactly once. A pending RECEIVE may be cancelled by that close; retain its OVERLAPPED storage, buffer, transport context, callback pin and registry lease until its completion/result has retired. Destroy only after the current zero-operation/result/callback/waiter predicates hold.
+The staged close uses one immutable `ck_net_tls_http_drain_policy_t`, copied by value into the managed ingress owner, and one process-wide `ck_net_tls_http_drain_budget_t`:
 
-#### Resource bounds and ownership still unresolved
+- `total_timeout_ms`: positive finite absolute deadline, measured from admission of the close transition (after the response fence is drained). It includes TLS `close_notify`, TCP send half-close and raw discard. It never extends.
+- `idle_timeout_ms`: positive finite receive-idle deadline, started when the first raw RECEIVE is submitted after TCP send half-close and refreshed only after a successfully retired RECEIVE transfers at least one byte. Zero-byte EOF and failed/cancelled completions do not refresh it.
+- `maximum_discard_bytes`: positive finite raw-byte ceiling. Count each successfully retired positive-byte RECEIVE exactly once. Before every submission, request `min(16,384, remaining_allowance)` through `ck_net_connection_post_receive_limited()`. At the exact ceiling, close without another RECEIVE; no one-buffer overshoot is permitted.
+- `maximum_active_drains`: positive process-wide admission capacity, owned by the process/bootstrap lifetime and shared by every managed ingress owner. It is an active-drain count, not the existing byte-oriented ingress memory budget and not the terminal process-shutdown coordinator.
 
-The staged state requires one immutable, validated policy with explicit values/ranges and a canonical configuration owner for:
+Validation ranges are explicit but deliberately do not invent operational defaults: both timeouts are in `1..INT64_MAX` milliseconds, `idle_timeout_ms <= total_timeout_ms`; the byte ceiling is in `1..INT64_MAX`; and the active-drain capacity is in `1..LONG_MAX`. The policy and budget capacity are immutable after initialization. The component API requires the caller to supply them; this slice adds no configuration directive or production default. A future production bootstrap/configuration owner must choose and document deployment defaults before listener admission can be enabled.
 
-- an absolute total drain deadline, started once and never extended by incoming traffic;
-- an idle deadline, refreshed only by a successfully retired positive-byte RECEIVE;
-- a maximum number of raw bytes discarded after entering drain mode;
-- a process-wide simultaneous-drain admission budget;
-- an optional bounded ACK-poll interval and the owner of its timer/callback.
+#### Approved owner and transition
 
-Use a monotonic clock such as `GetTickCount64`; do not reuse HTTP header/body deadlines implicitly. A strict byte ceiling requires the next RECEIVE length to be limited to the remaining budget, or a separately documented maximum one-buffer overshoot. The current connection receive API posts its existing bounded receive buffer, so exact cap enforcement must be designed at that submission boundary. Drain-budget reservation and release must be exactly once. If capacity is unavailable or a deadline/byte cap ends the drain before ACK confirmation, the close outcome must remain explicitly UNCONFIRMED; never report it as an acknowledged/graceful close. Define whether budget exhaustion skips drain and closes immediately or uses another bounded fallback. Do not leave a socket draining indefinitely.
+`RESPONSE_FENCE_DRAINED → DRAIN_SLOT_RESERVED → TLS_CLOSE_NOTIFY_PENDING → TLS_CLOSE_NOTIFY_SENT → TCP_SEND_HALF_CLOSED → RAW_TCP_DISCARD → {PEER_EOF | BYTE_LIMIT | IDLE_TIMEOUT | TOTAL_TIMEOUT | IO_ERROR} → SOCKET_CLOSED → IOCP_RETIRED`
 
-No timeout, byte-cap, concurrent-drain or poll-interval defaults are approved. NGINX/Tomcat values are not Ckarta defaults. The current managed ingress phase deadlines are not a substitute for this post-response policy.
+1. The managed ingress owner remains the sole per-connection protocol/transport owner. It reserves one process-wide drain slot before beginning TLS shutdown. The slot is held until the drain is terminal and all operation/result/callback/lease references have retired; successful owner shutdown releases it exactly once.
+2. If no slot is available, do not begin the staged transition or half-close TCP. Use the existing TLS local graceful-close path as a bounded `FAST_CLOSE_FALLBACK`; record that raw drain was not admitted. This fallback preserves the existing local `close_notify`/SEND completion behavior but does not claim to eliminate reset risk from unread peer bytes.
+3. Once admitted, start the absolute deadline and generate local TLS `close_notify` through the existing TLS engine and serialized SEND chain. Do not half-close while a TLS write retry/fence, partial logical SEND, pending SEND or unsent TLS ciphertext remains.
+4. After the complete alert ciphertext has retired through the existing SEND chain, call connection-owned `ck_net_connection_shutdown_send()`. The connection owner serializes `shutdown(SD_SEND)` against SEND admission. No later SEND is permitted; the existing RECEIVE chain remains the only receive owner.
+5. Switch that same RECEIVE completion path to opaque raw TCP discard. Retire each result through the existing connection owner and discard the returned bytes without invoking OpenSSL, the TLS parser, HTTP parser, request owner or application code. Preserve the same SOCKET, connection lease, OVERLAPPED/result storage, callback pin and completion handler. Never call `shutdown(SD_RECEIVE)`.
+6. A successful zero-byte RECEIVE ends the drain as `PEER_EOF`. The exact byte ceiling, idle deadline or absolute deadline ends it as `UNCONFIRMED` with the specific terminal reason recorded. A terminal I/O failure is `IO_ERROR`. All terminal paths close exactly once; any pending RECEIVE cancellation must retire normally before owner reclamation.
+7. The single protocol consumer remains the only wait/deadline driver. Add an explicit drain progression/wait API; do not repurpose HTTP `next_event_wait()` after `CLOSE_REQUIRED`, do not parse discarded bytes, and do not add a per-connection timer thread. Use `GetTickCount64()`; calculate waits outside transport/connection/registry locks. The total deadline is never refreshed, and idle time advances only on positive raw bytes.
 
-#### Existing Ckarta primitives and candidate ownership boundary
+#### ACK policy
 
-The code review narrows the next design without selecting product defaults:
-
-- Managed ingress accepts a caller-supplied ck_net_tls_http_ingress_policy_t and copies it by value into the owner. Its phase deadlines use absolute GetTickCount64() values; the single protocol consumer calculates the nearest deadline and waits on the transport event without holding ingress, transport, connection or registry locks. These are request-phase deadlines, not implicit post-response drain values. Define a separate immutable drain policy and copy it into the per-connection close/drain state.
-- Keep the existing single protocol consumer as the candidate driver for drain progress and deadlines. The managed ingress next_event_wait API becomes terminal after CLOSE_REQUIRED and must not be repurposed to feed raw discarded bytes to the HTTP parser. Introduce an explicit drain progression/wait path after the response owner reaches its terminal close result.
-- The existing ck_net_tls_http_memory_budget_t reserves bytes; it is not a concurrent-drain count. Use a distinct process-wide active-drain admission budget with exactly-once reserve/release. The process shutdown coordinator is not that owner: its run() path closes admission and aborts/drains registered transports for process teardown.
-- Reserve drain admission before starting the TLS close-notify / TCP half-close transition. The no-capacity fallback must be selected before implementation; do not leave a connection half-closed without an admitted owner and bounded retirement path.
-- If ACK polling is retained, drive it from the same consumer's bounded wait using the nearest of absolute deadline, idle deadline and next poll time. Do not add a per-connection timer thread or spin loop. The timer/event owner must be explicit, and waits remain outside all transport/connection locks.
-- The ACK branch remains optional. If omitted, peer EOF plus absolute/idle/byte limits are the bounded stop conditions. If retained, only a successful TCP_INFO_v0 snapshot with BytesInFlight == 0 after every response/TLS-alert SEND has retired and SD_SEND is closed may produce ACK_CONFIRMED.
-
-The connection owner now exposes `ck_net_connection_post_receive_limited()` on its existing RECEIVE chain. It accepts 1..16,384 bytes and preserves the selected bound in the operation-owned `WSABUF` and result capacity; the legacy `ck_net_connection_post_receive()` remains the full-buffer wrapper. The future drain owner must submit the smaller of receive capacity and remaining byte allowance before `WSARecv`, count each retired positive range once, and close before rearming at the cap. This submission primitive does not itself define drain policy or perform raw discard. `CONNECTION_OWNERSHIP.md` owns the operation, buffer and lease details; this document owns the staged-close transition and policy gates.
-
-Next planning/implementation order: (1) settle the immutable drain-policy fields, validated ranges and canonical configuration owner; (2) settle active-drain budget capacity and no-capacity fallback; (3) decide whether ACK polling is retained and who owns the bounded wait; (4) implement raw-discard state on the existing operation chain using the length-limited RECEIVE submission API; (5) add byte-boundary, deadline, admission-exhaustion, ACK/error, cancellation and exactly-once-retirement tests; (6) connect CLOSE_REQUIRED only after these pass.
+Version 1 deliberately has **no ACK polling and no ACK-based early stop**. `TCP_INFO_v0.BytesInFlight` is a TCP-layer snapshot, not proof of peer-application consumption; periodic polling adds timer/wakeup work without removing the need to bound unread inbound data. Peer EOF, the strict byte ceiling and the two deadlines are the only normal drain stop conditions. A peer EOF does not assert that the remote HTTP application consumed the response. `ck_net_connection_query_tcp_info()` remains an independent diagnostic primitive and is not called by this staged-close path. No state named `ACK_CONFIRMED` is exposed.
 
 #### Bounded upstream comparison and security implications
 
-Pinned NGINX 1.30.4 performs TLS shutdown before write-side shutdown, restores raw `ngx_recv` for the lingering phase, reads/discards into a fixed buffer, closes on EOF/error, and bounds each idle wait by the remaining absolute deadline. This supports a raw transport discard phase but does not provide Ckarta's IOCP ownership or a byte/concurrency budget. Tomcat 11.0.25's request-body `maxSwallowSize` is not TCP drain policy; `Http11Processor.endRequest()` disables body swallowing when an error already requires close, so a rejected huge upload does not tie up a worker. Do not copy either project's defaults or thread/event abstractions.
+The pinned NGINX 1.30.4 review confirms the sequence of TLS shutdown, write-side shutdown and fixed-buffer raw discard, with both an absolute lingering deadline and a per-read idle timeout. Its event/readiness mechanism and configured defaults are not copied. Tomcat 11.0.25 disables request-body swallowing when an error already requires connection close; its `maxSwallowSize` is request-body policy, not TCP drain policy. Ckarta therefore keeps the raw drain as a Windows IOCP transport phase, not a Servlet/request-body operation.
 
-The current NGINX advisories for request-body discard use-after-free (CVE-2026-137663) and a TLS 1.3 request-body infinite loop (CVE-2026-118899) do not establish Ckarta exposure. They motivate Ckarta-specific assertions that the connection/receive buffer remain pinned through every completion, duplicate retirement is rejected, each raw byte is counted once, and every discard loop makes bounded progress.
+The current NGINX advisories for request-body discard use-after-free (CVE-2026-137663) and a TLS 1.3 request-body infinite loop (CVE-2026-118899) do not establish Ckarta exposure. They motivate Ckarta-specific checks that the connection/receive buffer remain pinned through every completion, duplicate retirement is rejected, each byte is counted once, and every discard loop makes bounded progress. No NGINX/Tomcat timeout, byte or concurrency default is adopted.
 
 #### Required regressions and implementation order
 
-- Verify a complete final response and TLS `close_notify` are sent before TCP `SD_SEND`; partial WSASend and a pending response fence must keep half-close BUSY.
-- Pipeline extra request bytes before/around close intent: the final response remains exact, extra bytes are discarded, and no next request is parsed or exposed.
-- Verify client TCP half-close before response completion does not suppress a response whose HTTP framing is already complete; after the response has finished, the recorded peer EOF can satisfy the peer-close branch.
-- Verify positive `BytesInFlight` never yields ACK_CONFIRMED; zero is accepted only after all sends are retired and future SENDs are disabled. Exercise retransmission/delayed-ACK and peer EOF orderings. A failed/short TCP_INFO query is not success.
-- Verify receive reset/error, byte-cap boundary and overshoot policy, idle and absolute deadline boundaries, simultaneous-drain admission exhaustion, timer disarm/callback races, and exactly-once budget release.
-- Verify ACK/deadline close with a RECEIVE outstanding causes normal cancellation retirement; destroy remains BUSY until operations, results and callbacks are quiescent. Include duplicate/late completion and registry lease release races.
+- Verify the complete response and TLS `close_notify` are locally sent before TCP `SD_SEND`; pending TLS WANT/fence and partial SEND must keep half-close unavailable.
+- Pipeline extra request bytes before/around close intent: the exact final response is preserved, extra bytes are discarded, and no later request is parsed or exposed.
+- Verify peer TCP half-close before response completion does not suppress a response whose HTTP framing is complete.
+- Test exact byte-ceiling boundaries, including less than one RECEIVE buffer, exactly one buffer, and one byte beyond; provider partial completions must not double-count or overshoot.
+- Test absolute and idle deadline boundaries, positive-byte-only idle refresh, simultaneous expiry, deadline/cancellation races and no lock held across waits.
+- Test concurrent admission at capacity, no-slot fast-close fallback, exactly-once slot release, and no slot reuse before all receive operations/results/callbacks/leases retire.
+- Test peer EOF, reset/error, pending RECEIVE cancellation, duplicate/late completion and BUSY owner destruction until retirement.
+- Keep `CLOSE_REQUIRED` disconnected until raw discard, every bounded stop condition, admission fallback and retirement tests pass on exact-head hosted CI.
 
-1. Completed: choose Windows 10 version 1703 / Windows Server 2016 and define both build profiles with `_WIN32_WINNT=0x0A00` and `NTDDI_VERSION=0x0A000003`.
-2. Implemented: connection-owned `ck_net_connection_shutdown_send()` and synchronous `ck_net_connection_query_tcp_info()`. Existing tests cover SEND half-close admission, preserved RECEIVE, live TCP_INFO query and rejection after socket close; they do not yet test the combined TLS staged-close state.
-3. Research refined: the preferred peer-close path is Winsock's documented `SD_SEND → WSARecv until zero → closesocket`. `BytesInFlight == 0` remains an optional early-stop candidate, not a remote-application receipt guarantee.
-4. Still blocked: select the timer/poll owner, deadline/byte/concurrent-drain policy and valid ranges; then implement the transport drain state and its IOCP retirement tests.
-5. Only after that acceptance, connect response-owner `CLOSE_REQUIRED` to staged close. Production listener admission remains disabled.
-
-This remains a research/design gate for transport integration, not permission to hard-code arbitrary timeout or byte values.
-
+Implementation order: (1) add immutable policy and process-wide active-drain budget types; (2) add the explicit drain state/wait path to the existing ingress/transport owner; (3) switch the existing RECEIVE callback to bounded raw discard after TLS alert completion and `SD_SEND`; (4) add the listed loopback/race tests; (5) only then connect response-owner `CLOSE_REQUIRED`. Production listener admission remains disabled until the later response/Servlet dispatch and startup gates also pass.
 
 ### Rejected-request policy
 

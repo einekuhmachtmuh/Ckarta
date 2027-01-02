@@ -104,6 +104,7 @@ int main(void)
 	int retire_result;
 	char response_bytes[8];
 	char extra_byte;
+	const char late_bytes[] = "LATE";
 	DWORD bounded_received = 0U;
 	DWORD bounded_receive_length;
 
@@ -226,7 +227,7 @@ int main(void)
 				&& io_result.bytes_transferred > 0U
 				&& io_result.bytes_transferred <= bounded_receive_length
 				&& io_result.buffer_capacity == bounded_receive_length
-				&& memcmp(io_result.buffer, "LATE" + bounded_received,
+				&& memcmp(io_result.buffer, late_bytes + bounded_received,
 						io_result.bytes_transferred) == 0);
 		bounded_received += io_result.bytes_transferred;
 		ck_net_io_result_release(&io_result);

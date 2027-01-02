@@ -46,6 +46,8 @@ metadata wire view 格式固定為：`u32 method_length | u32 target_length | u3
 
 目前 handoff slice 的 Java runtime 只驗證 method=GET、protocol=HTTP/1.1、target 非空且沒有 `Connection: close`，並將 body/metadata 作 read-only DirectByteBuffer view。總長度驗證必須以讀取三個長度欄位前的原始 metadata remaining length 為基準；欄位讀取後的 remaining length 已扣除 12-byte length header。三個 payload slice 必須從 offset 12 起算，不得將最後的 close flag 誤算入 payload 起點。這是 canonical request handoff smoke contract，不是完整 `HttpServletRequest` 實作。
 
+Managed TLS ingress-to-request provenance is a separate native integration gate. Any future per-ingress request sequence and the existing `connection_generation` must remain process-local fields; do not append them to `ck_request_descriptor_t`, descriptor version 2 or JNI `dispatchAsync()` arguments without a separately reviewed ABI change. The current Java metadata wire view remains unchanged.
+
 `tests/java/NativeRequestTest.java` 覆蓋上述 metadata layout、length validation、buffer slice 與 connection-close flag。
 
 ## 5. C struct → Java object

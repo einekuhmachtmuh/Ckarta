@@ -2,33 +2,35 @@
 
 ## Slice delivered
 
-Added a length-limited RECEIVE submission primitive to the existing Winsock/IOCP connection owner and prevented documentation-only commits from starting the UCRT64 build/sanitizer workflow. The staged raw TCP drain itself remains blocked on product resource-policy decisions.
+Completed the staged TCP close/read-drain policy decision and persisted it in the canonical owners. This was a planning/documentation slice: no C source or tests changed because the transport state machine must be implemented against the newly fixed resource and ownership contract.
 
-## Implementation
+## Decisions
 
-- Added `ck_net_connection_post_receive_limited(connection, receive_length)`, accepting 1..16,384 bytes. The operation allocation, `WSABUF.len` and retired result capacity use the same bound.
-- Preserved `ck_net_connection_post_receive()` as the full-size compatibility wrapper. Both entry points share the existing runtime admission and one RECEIVE chain; no second socket, WSARecv owner, completion route, worker, lock or reclamation mechanism was added.
-- Extended the connection-handler loopback to reject zero/oversized lengths and to read the first three bytes of `LATE` under a cumulative three-byte bound before reading its final byte with a one-byte request. The test tolerates legitimate provider partial completions and checks that no result exceeds its requested capacity. Success marker: `CKARTA_IOCP_CONNECTION_RECEIVE_LENGTH_LIMIT_OK`.
-- Added the documentation-only Actions rule to `WORKING_RULES` and its detailed owner. The build workflow now ignores Markdown, `docs/`, root `WORKING_RULES`, the root security-review text and generated logs for push/PR triggers; explicit manual dispatch remains available. Workflow skips do not produce check runs, so any later required-check branch protection needs a compatible neutral gate or policy adjustment.
+- A managed connection copies one immutable drain policy: positive finite total and idle deadlines, plus a positive finite raw-byte ceiling. Valid ranges are `1..INT64_MAX` milliseconds/bytes, with idle timeout no greater than total timeout.
+- A separate process-wide active-drain budget is required; the ingress memory budget is byte accounting and the network shutdown coordinator is terminal teardown. Active capacity is `1..LONG_MAX`.
+- The total deadline starts after the response fence drains and a drain slot is admitted; it includes TLS `close_notify`, TCP send half-close and raw discard. Idle time starts with the first raw RECEIVE and refreshes only on positive retired bytes. Both use `GetTickCount64()`.
+- Reserve the drain slot before TLS shutdown. If the budget is full, use the existing local TLS graceful-close path and record `FAST_CLOSE_FALLBACK`; do not half-close without an admitted drain owner.
+- After the alert SEND retires, use connection-owned `shutdown(SD_SEND)`, then switch the existing RECEIVE chain to opaque raw-byte discard. Submit no more than the remaining byte allowance; never overshoot. Do not feed bytes to TLS, HTTP or Java after this boundary.
+- Version 1 omits ACK polling and ACK-based early stop. Peer EOF, byte cap, idle/total deadline and I/O error are terminal outcomes. Byte/deadline exhaustion is `UNCONFIRMED`; peer EOF is not proof of HTTP application consumption.
+- Hold the active-drain slot until operation/result/callback/lease retirement; release exactly once after successful owner shutdown. No per-connection timer thread or second IOCP receive owner.
 
-## Remaining staged-drain gates
+## Upstream review
 
-The API is a strict receive-submission building block, not the drain implementation. Still unresolved: immutable total/idle deadline and byte-cap ranges/default authority, process-wide active-drain budget and exhausted-admission fallback, whether to retain ACK polling and its owner/interval, and the terminal UNCONFIRMED outcome. Raw discard, cancellation/retirement tests, and the later `CLOSE_REQUIRED` integration remain future slices. Production listener admission remains disabled.
-
-The review reused RFC 9112 §9.6 and the pinned NGINX 1.30.4/Tomcat 11.0.25 implementation paths already recorded in the canonical research documents. No upstream defaults were adopted; the referenced NGINX advisories do not establish Ckarta exposure.
+Rechecked pinned NGINX 1.30.4 TLS shutdown and lingering-read code, and pinned Tomcat 11.0.25 request-finalization and input-filter end paths. NGINX supports the sequence and separate absolute/idle bounds; its event model/defaults are not copied. Tomcat's rejected-body swallow policy is distinct from TCP drain. Existing NGINX discard UAF/TLS read-loop advisories remain regression prompts only, not evidence of Ckarta exposure. No Java/JNI/JVM behavior changed, so no OpenJDK/HotSpot trace was applicable.
 
 ## Canonical documents
 
-- `WORKING_RULES`: global no-Actions rule for documentation-only changes.
-- `docs/rules/EVIDENCE_AND_VERIFICATION.md`: detailed trigger policy and skipped-check caveat.
-- `docs/BUILD_SYSTEM.md`: exact push/PR path filters and manual override.
-- `docs/CONNECTION_OWNERSHIP.md`: limited RECEIVE submission, buffer and result lifetime contract.
-- `docs/HTTP_RESPONSE_STATE.md`: updated staged-close implementation boundary/order.
-- `docs/WORK_STATE.md`: current implementation, remaining gates and verification status.
-- `docs/WORK_LOG.md`: append-only slice record.
+- `docs/HTTP_RESPONSE_STATE.md`: staged-close policy, transition and regression order.
+- `docs/CONNECTION_OWNERSHIP.md`: single RECEIVE chain, limited submissions, budget slot and retirement lifetime.
+- `docs/WORK_STATE.md`: new section 16 and next implementation gate.
+- `docs/WORK_LOG.md`: append-only decision and verification record.
 - `docs/LAST_WORK_REPORT.md`: this handoff.
-- `docs/DOCUMENT_MAP.md`: unchanged; canonical ownership/routing did not move.
+- `docs/DOCUMENT_MAP.md`: unchanged; existing canonical ownership and routing remain correct.
 
-## Verification
+## Live baseline and verification
 
-Exact-head hosted GitHub Actions workflow #1599 / run ID `53311481754` passed for source/test HEAD `745aae03670a534edd4b58604ae1ec12605a4608`: [workflow run](https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53311481754). UCRT64/OpenJDK 21 passed Debug build/tests, Release build, cleanup and post-job cleanup. CLANG64 ASan/UBSan passed all 25 instrumented native executables (24 standalone C tests plus one native JNI integration). Both logs include `CKARTA_IOCP_CONNECTION_RECEIVE_LENGTH_LIMIT_OK`; CLANG64 emitted `CKARTA_CLANG64_ASAN_UBSAN_OK`. The first two iteration runs exposed a duplicate RECEIVE submission in the test and a Clang string-pointer warning; both were corrected before #1599. Local MSYS2/UCRT64 and CLANG64 tests were NOT RUN. Existing `log/compile.log` and `log/sanitizer.log` were read before implementation; neither was rewritten with hosted output.
+- Branch: `UCRT64-dev`; task-start HEAD: `6fc5d6de0aa97d7c4679c439e39f084cf1a8c24e`; parent: `745aae03670a534edd4b58604ae1ec12605a4608`.
+- No open PRs target the repository; branch protection is disabled. The GitHub integration cannot inspect the user's local working tree.
+- Source/test parent HEAD passed exact-head GitHub Actions workflow #1599 / ID `53311481754`: UCRT64/OpenJDK 21 Debug build/tests, Release build and cleanup; CLANG64 ASan/UBSan passed 25 instrumented executables.
+- The current task-start HEAD is documentation-only and has zero check runs, as expected from the repository's documented path filters. No local MSYS2/UCRT64 or CLANG64 tests were run.
+- Next: implement immutable drain policy/budget types and the explicit drain progression/wait path, then raw discard and bounded regressions. Keep response-owner `CLOSE_REQUIRED` disconnected until those pass. Production listener admission remains disabled.

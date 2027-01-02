@@ -1753,3 +1753,10 @@ Limits retained:
 - Final CONNECTION_OWNERSHIP readback showed that high-level production gates were recorded but the next concurrency/boundary test plan was not explicit enough.
 - Added a canonical pre-admission regression checklist covering manual-reset event schedules, deadline races, multi-span decoded chunk quotas, memory-budget concurrency/rollback, response/pipeline ordering and coordinator/event-loop quiescence.
 - The checklist distinguishes unexecuted tests from the nine loopbacks already verified by workflow #1511; no test coverage is overstated.
+
+## 2027-01-02 — Add managed chunked-body quota boundary regressions
+
+- Extended existing managed TLS/HTTP loopback scenario 4 so a 3-byte chunked BODY span is exposed and acknowledged before a following 2-byte span takes the cumulative decoded count above the configured 4-byte ceiling; the second span must be rejected with 413 and must not be exposed.
+- Added scenario 10 for a four-byte chunked body at the exact configured ceiling; it must expose the BODY span, accept acknowledgement, and reach MESSAGE_COMPLETE.
+- Updated CONNECTION_OWNERSHIP, HTTP_FRAMING_POLICY, BUILD_SYSTEM, WORK_STATE and this handoff. DOCUMENT_MAP remains unchanged because canonical ownership and routing did not change.
+- No production implementation, public configuration, timeout/body defaults, or test executable count changed. Exact-head CI for this source/test commit is pending; no new local MSYS2 build or test is claimed.

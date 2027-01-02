@@ -939,12 +939,13 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		MANAGED_HANDSHAKE_TIMEOUT = 1,
 		MANAGED_HEADER_TIMEOUT = 2,
 		MANAGED_CONTENT_LENGTH_LIMIT = 3,
-		MANAGED_CHUNKED_LIMIT = 4,
+		MANAGED_CHUNKED_MULTI_SPAN_LIMIT = 4,
 		MANAGED_BODY_IDLE_TIMEOUT = 5,
 		MANAGED_BODY_TOTAL_TIMEOUT = 6,
 		MANAGED_KEEPALIVE_TIMEOUT = 7,
 		MANAGED_BACKPRESSURE_PAUSE = 8,
-		MANAGED_CONNECTION_CLOSE = 9
+		MANAGED_CONNECTION_CLOSE = 9,
+		MANAGED_CHUNKED_EXACT_LIMIT = 10
 	};
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -975,7 +976,7 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	int result;
 
 	assert(scenario >= MANAGED_HANDSHAKE_TIMEOUT
-			&& scenario <= MANAGED_CONNECTION_CLOSE);
+			&& scenario <= MANAGED_CHUNKED_EXACT_LIMIT);
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
 	memset(&registry, 0, sizeof(registry));
@@ -1145,11 +1146,44 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		assert(request == NULL && body_data == NULL && body_length == 0U);
 		break;
 
-	case MANAGED_CHUNKED_LIMIT:
+	case MANAGED_CHUNKED_MULTI_SPAN_LIMIT:
 		(void)snprintf(request_text, sizeof(request_text),
 				"POST /chunked HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Transfer-Encoding: chunked\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request != NULL);
+
+		(void)snprintf(request_text, sizeof(request_text), "3\r\nabc\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_BODY, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(body_length == 3U && memcmp(body_data, "abc", 3U) == 0);
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+
+		(void)snprintf(request_text, sizeof(request_text),
+				"2\r\nde\r\n0\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR, 413U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request != NULL && body_data == NULL && body_length == 0U);
+		break;
+
+	case MANAGED_CHUNKED_EXACT_LIMIT:
+		(void)snprintf(request_text, sizeof(request_text),
+				"POST /chunked-exact HTTP/1.1\r\nHost: localhost:8443\r\n"
 				"Transfer-Encoding: chunked\r\n\r\n"
-				"5\r\nabcde\r\n0\r\n\r\n");
+				"4\r\ndata\r\n0\r\n\r\n");
 		assert(SSL_write(client_ssl, request_text,
 				(int)strlen(request_text)) == (int)strlen(request_text));
 		expect_managed_tls_http_event(&ingress,
@@ -1158,10 +1192,17 @@ static void run_managed_tls_http_owner(unsigned scenario)
 				&request, &body_data, &body_length);
 		assert(request != NULL);
 		expect_managed_tls_http_event(&ingress,
-				CK_NET_TLS_HTTP_EVENT_PROTOCOL_ERROR, 413U,
+				CK_NET_TLS_HTTP_EVENT_BODY, 0U,
 				CK_NET_TLS_HTTP_DEADLINE_NONE,
 				&request, &body_data, &body_length);
-		assert(request != NULL && body_data == NULL && body_length == 0U);
+		assert(body_length == 4U && memcmp(body_data, "data", 4U) == 0);
+		assert(ck_net_iocp_tls_http_ingress_ack_body(&ingress) == 0);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(ck_net_iocp_tls_http_ingress_response_drained(
+				&ingress, 0) == 1);
 		break;
 
 	case MANAGED_BODY_IDLE_TIMEOUT:
@@ -1318,6 +1359,7 @@ int main(void)
 	run_managed_tls_http_owner(7U);
 	run_managed_tls_http_owner(8U);
 	run_managed_tls_http_owner(9U);
+	run_managed_tls_http_owner(10U);
 	printf("CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");

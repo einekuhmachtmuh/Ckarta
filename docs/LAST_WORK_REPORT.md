@@ -2,40 +2,35 @@
 
 ## Slice
 
-Implemented the managed single-consumer TLS/HTTP ingress event owner: monotonic phase deadlines, fixed-buffer memory admission, Content-Length/decoded-chunked body ceilings, BODY acknowledgement backpressure, handshake transition notification and response-drained HTTP/1.1 reuse gating. Added nine managed Winsock/TLS loopback scenarios and a pre-handoff memory-budget rejection check.
+Added two managed chunked-body quota boundary regressions to the existing `iocp-tls-transport` loopback executable:
+- A cumulative over-limit request delivers and acknowledges a 3-byte BODY span, then rejects a following 2-byte span with 413 under a 4-byte ceiling before exposing that span.
+- A four-byte chunked entity at the exact configured ceiling is accepted through BODY acknowledgement and MESSAGE_COMPLETE.
+
+No production behavior, public configuration, timeout/body defaults, or executable target count changed.
 
 ## Baseline and startup
 
 - Branch: `UCRT64-dev`.
-- Task-start HEAD: `e2d2717de1c9f5e40a5830617ee12616d52f63cc`.
-- The prior per-owner coordinator unregister/source-test commit `64bc77b980045f267380d1ce8c58a47cfbf9000a` passed exact-head workflow #1508 / ID 53229709526 in UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan.
-- Workflow #1509 / ID 53231448881 on task-start HEAD completed successfully; it is a log-update baseline, not verification of this slice.
-- Read `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, the connection/event/thread/cancellation/build/security/HTTP/reference/evidence rules and relevant current source/test files. Reviewed pinned NGINX 1.30.4 and Tomcat 11.0.25 timeout/body/keep-alive/terminal paths plus RFC 9112.
-- The GitHub integration does not expose a local checkout or local working-tree status. No local cleanliness or local MSYS2 execution is claimed.
+- Session-start HEAD: `8c3d4bee437948ff8c25d47baf18842b983665ed`.
+- Re-read `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`, the current CONNECTION_OWNERSHIP/HTTP framing/thread/cancellation/security/build/reference owners, the relevant source and test, and the checked-in compile/sanitizer logs.
+- Exact-head pre-slice workflow #1515 / ID 53236789180 passed on the session-start HEAD in UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan. It is baseline evidence, not evidence for the new tests.
+- Confirmed 292 recursive tree entries, no open PR, and that the GitHub integration does not expose a local checkout or local working-tree status.
 
 ## Implementation
 
-- Added managed caller-supplied policy for handshake, header, BODY_TOTAL, BODY_IDLE and keep-alive deadlines plus maximum decoded request-body bytes and explicit BODY_TOTAL/backpressure semantics.
-- Added absolute `GetTickCount64()` deadlines, saturating arithmetic and a managed wait loop that drains first, waits only after NEED_INPUT, and preserves WAIT_FAILED Win32 diagnostics.
-- Extended the transport manual-reset event with a one-shot handshake-complete signal, ensuring the header deadline begins even when no plaintext follows handshake completion.
-- Added early Content-Length 413 and cumulative decoded chunked-body 413 outcomes; BODY spans remain borrowed until acknowledgement.
-- Added an Interlocked 128 KiB per-owner reservation for the existing 64 KiB TLS plaintext ring and 64 KiB HTTP staging allocation. The reservation does not account for OpenSSL, connection/OVERLAPPED, metadata, future body buffers or total process RSS.
-- Added a response-drained gate. Managed parser advancement is only permitted after the response owner confirms all bytes have drained; Connection: close, caller-denied keep-alive and terminal TLS state refuse reuse.
-- Handshake-complete event notification is opt-in for managed ingress; legacy transport consumers preserve plaintext/terminal-only event semantics.
-- Added nine scenarios to the existing `iocp-tls-transport` loopback and verified the test diff statically. No new test executable or product entry point was added.
-
-## Documentation
-
-Updated CONNECTION_OWNERSHIP, THREAD_MODEL, EVENT_BACKEND, HTTP_FRAMING_POLICY, SECURITY_BASELINE, CANCELLATION_MODEL, REFERENCE_SOURCES, BUILD_SYSTEM, WORK_STATE and WORK_LOG. DOCUMENT_MAP remains unchanged because the canonical owner and routing structure did not change.
+- Replaced the prior single-span chunked 413 test with a 3-byte first span and a second 2-byte span. The first span is acknowledged; the second must cause cumulative 413 without being exposed.
+- Added an exact-limit 4-byte chunked request acceptance case and invoked it as managed scenario 10.
+- Reused the existing `tests/net/ck_iocp_tls_transport_test.c` executable; no new target.
+- Updated the canonical `CONNECTION_OWNERSHIP.md`, `HTTP_FRAMING_POLICY.md` and the `BUILD_SYSTEM.md` test inventory. Updated `WORK_STATE.md` and appended this slice to `WORK_LOG.md`. `DOCUMENT_MAP.md` is unchanged because ownership and routes did not change.
 
 ## Verification
 
-- Exact-head workflow #1510 initially passed CLANG64 ASan/UBSan (25 tests) but exposed a legacy TLS event-timing regression in UCRT64 `iocp-network-shutdown`. The handshake-complete notification was therefore scoped to managed ingress via explicit pre-start opt-in.
-- Corrective commit: `6e7f49aea1963c818e550bfd593a62bf136ecbc2`.
-- Exact-head workflow #1511 / ID 53234232468 completed with overall `success`. UCRT64/OpenJDK 21: environment verification, debug build/test, release build, PE mitigation/import audit and cleanup passed. All nine `CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_1..9_OK` markers were present, as were the existing network-shutdown compatibility markers.
-- CLANG64 ASan/UBSan completed successfully: `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. All nine managed loopbacks and the network-shutdown suite passed.
-- The exact source/test tree verified by workflow #1511 was commit `6e7f49aea1963c818e550bfd593a62bf136ecbc2`. A subsequent documentation-only commit records the verification and does not change executable files. These are hosted Windows CI results; no local MSYS2 build/test is claimed.
-- No fuzz campaign, TSan, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.
+- Static source-path review confirmed `ck_http_input_feed()` exposes borrowed BODY spans, `ck_http_input_ack_body()` advances the input-consumed prefix, and `ck_http_chunked_feed()` maintains cumulative `total_decoded` across chunk boundaries. The managed ingress compares that cumulative count to the caller's ceiling before exposing a BODY event.
+- Exact-head CI for this source/test commit is pending at this report revision. No local MSYS2 UCRT64 or CLANG64 compile/test is claimed.
+- The checked-in `log/sanitizer.log` contains a prior 25-test ASan/UBSan run with the existing nine scenario markers; it does not contain the newly added scenario 10 and is not evidence that the new scenario passed.
+
 ## Remaining work
 
-Production `main()` still does not assemble/start listeners. Response/status serialization (the current 408/413 values are event/status outcomes, not wire responses), request identity/Servlet dispatch, principal mapping, startup rollback, and full process-memory accounting remain open. Timeout durations, body ceiling, BODY_TOTAL/backpressure choice as product configuration and public defaults remain caller-supplied/unapproved. Production listener admission stays blocked; session resumption/tickets remain disabled pending host-bound session identity.
+- Finish the remaining pre-admission component regression gates in `CONNECTION_OWNERSHIP.md`: manual-reset event schedules/WAIT_FAILED injection, deadline races, integer-boundary Content-Length and retry/ack accounting, memory reservation concurrency/rollback, response-pending/pipeline ordering, and coordinator/event-loop quiescence.
+- Production response/status serialization (current 408/413 values remain event/status outcomes), HTTP-to-Servlet request identity and BodySource lifetime, principal mapping/security routing, startup partial-failure rollback, complete process-memory accounting, Servlet 6.1 TCK, fuzz/resource-exhaustion, a suitable Windows concurrency diagnostic, clean-machine deployment and reproducible UCRT64 benchmarks remain unverified gates.
+- Production listener admission remains blocked. Session resumption/tickets remain disabled pending host-bound session identity.

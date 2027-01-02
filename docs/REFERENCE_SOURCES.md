@@ -871,3 +871,20 @@ Official index: https://nginx.org/en/security_advisories.html
 Publisher/title: NGINX, “nginx security advisories”. Accessed 2027-01-02.
 
 For the TLS/HTTP event-owner review, the index was used to derive regression prompts for request-body discard lifetime (CVE-2026-137663), TLS 1.3 request-body read progress (CVE-2026-118899), TLS 1.3 keep-alive teardown (CVE-2026-141128), and TLS session-ticket handling (CVE-2026-97629). These advisories describe Nginx issues and do not establish Ckarta exposure, reachability, or implementation equivalence. Ckarta-specific conclusions require independent source-path and regression evidence.
+
+
+### Windows event objects and wait-failure handling
+
+Microsoft Learn, Event Objects (Synchronization):
+https://learn.microsoft.com/en-us/windows/win32/Sync/event-objects
+
+Microsoft Learn, SetEvent function (synchapi.h):
+https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-setevent
+
+Microsoft Learn, ResetEvent function (synchapi.h):
+https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-resetevent
+
+Microsoft Learn, WaitForSingleObject function (synchapi.h):
+https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-waitforsingleobject
+
+These primary Win32 references define manual-reset event persistence, explicit reset, the wait result values, and retrieval of extended error information with GetLastError after WAIT_FAILED. Ckarta's borrowed plaintext event is a one-consumer state notification, not an I/O completion counter. The application must drain owner state after each wake and must not reset the borrowed event independently of the transport's synchronized predicate update.

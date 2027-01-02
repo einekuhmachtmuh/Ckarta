@@ -843,8 +843,19 @@ int ck_net_iocp_tls_http_ingress_next_event_wait(
 			uint64_t remaining = deadline - now;
 			DWORD wait_ms = remaining >= (uint64_t)(INFINITE - 1U)
 					? INFINITE - 1U : (DWORD)remaining;
-			DWORD wait_result = WaitForSingleObject(
-					ck_net_iocp_tls_http_ingress_event(owner), wait_ms);
+			HANDLE event_handle =
+					ck_net_iocp_tls_http_ingress_event(owner);
+#ifdef CKARTA_TEST_BUILD
+			if (owner->test_before_wait != NULL)
+			{
+				void (*test_hook)(void *, HANDLE) = owner->test_before_wait;
+				void *test_context = owner->test_before_wait_context;
+				owner->test_before_wait = NULL;
+				owner->test_before_wait_context = NULL;
+				test_hook(test_context, event_handle);
+			}
+#endif
+			DWORD wait_result = WaitForSingleObject(event_handle, wait_ms);
 			if (wait_result == WAIT_OBJECT_0 || wait_result == WAIT_TIMEOUT)
 			{
 				continue;

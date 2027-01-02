@@ -894,6 +894,56 @@ static void run_tls_transport_loopback(int protocol_version,
 }
 
 
+static void wait_for_managed_tls_plaintext(
+		ck_net_iocp_tls_http_ingress_t *owner, size_t expected_bytes)
+{
+	uint64_t deadline = GetTickCount64() + 5000U;
+
+	for (;;)
+	{
+		size_t observed;
+		EnterCriticalSection(&owner->transport.lock);
+		observed = owner->transport.plaintext_size;
+		LeaveCriticalSection(&owner->transport.lock);
+		if (observed >= expected_bytes)
+		{
+			return;
+		}
+		assert(GetTickCount64() < deadline);
+		Sleep(1U);
+	}
+}
+
+typedef struct ck_managed_event_gap_test_context
+{
+	SSL *client_ssl;
+	ck_net_iocp_tls_http_ingress_t *owner;
+	const char *first_fragment;
+	const char *second_fragment;
+	size_t total_bytes;
+	int called;
+} ck_managed_event_gap_test_context_t;
+
+static void managed_event_gap_send_hook(void *opaque, HANDLE event_handle)
+{
+	ck_managed_event_gap_test_context_t *context =
+			(ck_managed_event_gap_test_context_t *)opaque;
+	size_t first_length = strlen(context->first_fragment);
+	size_t second_length = strlen(context->second_fragment);
+
+	/* The parser has returned NEED_INPUT and the worker has not consumed data. */
+	assert(WaitForSingleObject(event_handle, 0) == WAIT_TIMEOUT);
+	assert(SSL_write(context->client_ssl, context->first_fragment,
+			(int)first_length) == (int)first_length);
+	assert(WaitForSingleObject(event_handle, 5000U) == WAIT_OBJECT_0);
+	assert(SSL_write(context->client_ssl, context->second_fragment,
+			(int)second_length) == (int)second_length);
+	wait_for_managed_tls_plaintext(context->owner, context->total_bytes);
+	/* A manual-reset event remains signalled across both plaintext arrivals. */
+	assert(WaitForSingleObject(event_handle, 0) == WAIT_OBJECT_0);
+	context->called += 1;
+}
+
 static void expect_managed_tls_http_event(
 		ck_net_iocp_tls_http_ingress_t *owner,
 		ck_net_tls_http_ingress_event_t expected,
@@ -947,7 +997,12 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		MANAGED_CONNECTION_CLOSE = 9,
 		MANAGED_CHUNKED_EXACT_LIMIT = 10,
 		MANAGED_CONTENT_LENGTH_UINT64_MAX = 11,
-		MANAGED_CONTENT_LENGTH_UINT64_OVERFLOW = 12
+		MANAGED_CONTENT_LENGTH_UINT64_OVERFLOW = 12,
+		MANAGED_EVENT_PREQUEUED = 13,
+		MANAGED_EVENT_BETWEEN_DRAIN_AND_WAIT = 14,
+		MANAGED_EVENT_PEER_CLOSE = 15,
+		MANAGED_EVENT_PEER_RESET = 16,
+		MANAGED_WAIT_FAILED = 17
 	};
 	ck_net_runtime_t runtime;
 	ck_net_listener_t listener;
@@ -975,10 +1030,15 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	const unsigned char *body_data = NULL;
 	size_t body_length = 0;
 	char request_text[256];
+	ck_managed_event_gap_test_context_t gap_context;
+	unsigned event_http_status;
+	DWORD event_transport_error;
+	ck_net_tls_http_deadline_phase_t event_timeout_phase;
+	ck_net_tls_http_ingress_event_t observed_event;
 	int result;
 
 	assert(scenario >= MANAGED_HANDSHAKE_TIMEOUT
-			&& scenario <= MANAGED_CONTENT_LENGTH_UINT64_OVERFLOW);
+			&& scenario <= MANAGED_WAIT_FAILED);
 	memset(&runtime, 0, sizeof(runtime));
 	memset(&listener, 0, sizeof(listener));
 	memset(&registry, 0, sizeof(registry));
@@ -990,6 +1050,7 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	memset(&test_context, 0, sizeof(test_context));
 	memset(&budget, 0, sizeof(budget));
 	memset(&policy, 0, sizeof(policy));
+	memset(&gap_context, 0, sizeof(gap_context));
 	memset(&config, 0, sizeof(config));
 	memset(&context_set, 0, sizeof(context_set));
 
@@ -1289,6 +1350,133 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		}
 		break;
 
+	case MANAGED_EVENT_PREQUEUED:
+		(void)snprintf(request_text, sizeof(request_text),
+				"GET /prequeued HTTP/1.1\r\nHost: localhost:8443\r\n\r\n");
+		assert(SSL_write(client_ssl, request_text,
+				(int)strlen(request_text)) == (int)strlen(request_text));
+		wait_for_managed_tls_plaintext(&ingress, strlen(request_text));
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(&ingress), 0)
+				== WAIT_OBJECT_0);
+		/* Plaintext was queued before entry; the owner must drain it first. */
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(request != NULL);
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(&ingress), 0)
+				== WAIT_TIMEOUT);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(ck_net_iocp_tls_http_ingress_response_drained(
+				&ingress, 0) == 1);
+		break;
+
+	case MANAGED_EVENT_BETWEEN_DRAIN_AND_WAIT:
+		gap_context.client_ssl = client_ssl;
+		gap_context.owner = &ingress;
+		gap_context.first_fragment = "GET /gap HTTP/1.1\r\nHost: local";
+		gap_context.second_fragment = "host:8443\r\n\r\n";
+		gap_context.total_bytes = strlen(gap_context.first_fragment)
+				+ strlen(gap_context.second_fragment);
+		ingress.test_before_wait = managed_event_gap_send_hook;
+		ingress.test_before_wait_context = &gap_context;
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_REQUEST_HEADERS, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(gap_context.called == 1);
+		assert(ingress.test_before_wait == NULL
+				&& ingress.test_before_wait_context == NULL);
+		assert(request != NULL);
+		/* The final drain consumed the coalesced plaintext and reset the event. */
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(&ingress), 0)
+				== WAIT_TIMEOUT);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(ck_net_iocp_tls_http_ingress_response_drained(
+				&ingress, 0) == 1);
+		break;
+
+	case MANAGED_EVENT_PEER_CLOSE:
+		assert(SSL_shutdown(client_ssl) >= 0);
+		expect_managed_tls_http_event(&ingress,
+				CK_NET_TLS_HTTP_EVENT_PEER_EOF, 0U,
+				CK_NET_TLS_HTTP_DEADLINE_NONE,
+				&request, &body_data, &body_length);
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(&ingress), 0)
+				== WAIT_OBJECT_0);
+		break;
+
+	case MANAGED_EVENT_PEER_RESET:
+		{
+			struct linger linger_option;
+			linger_option.l_onoff = 1;
+			linger_option.l_linger = 0;
+			assert(setsockopt(client_socket, SOL_SOCKET, SO_LINGER,
+					(const char *)&linger_option,
+					(int)sizeof(linger_option)) == 0);
+			assert(closesocket(client_socket) == 0);
+			client_socket = INVALID_SOCKET;
+		}
+		observed_event = CK_NET_TLS_HTTP_EVENT_NEED_INPUT;
+		request = NULL;
+		body_data = NULL;
+		body_length = 0;
+		event_http_status = 0;
+		event_transport_error = ERROR_SUCCESS;
+		event_timeout_phase = CK_NET_TLS_HTTP_DEADLINE_NONE;
+		assert(ck_net_iocp_tls_http_ingress_next_event_wait(&ingress,
+				&observed_event, &request, &body_data, &body_length,
+				&event_http_status, &event_transport_error,
+				&event_timeout_phase) == 0);
+		assert(observed_event == CK_NET_TLS_HTTP_EVENT_TRANSPORT_ERROR);
+		assert(event_transport_error != ERROR_SUCCESS);
+		assert(event_http_status == 0U && request == NULL
+				&& body_data == NULL && body_length == 0U);
+		assert(event_timeout_phase == CK_NET_TLS_HTTP_DEADLINE_NONE);
+		assert(WaitForSingleObject(
+				ck_net_iocp_tls_http_ingress_event(&ingress), 0)
+				== WAIT_OBJECT_0);
+		break;
+
+	case MANAGED_WAIT_FAILED:
+		{
+			HANDLE valid_event =
+					ck_net_iocp_tls_http_ingress_event(&ingress);
+			assert(valid_event != NULL);
+			/* A deliberately invalid HANDLE exercises the real Win32 failure. */
+			ingress.transport.plaintext_event = (HANDLE)(UINT_PTR)1U;
+			observed_event = CK_NET_TLS_HTTP_EVENT_NEED_INPUT;
+			request = NULL;
+			body_data = NULL;
+			body_length = 0;
+			event_http_status = 0;
+			event_transport_error = ERROR_SUCCESS;
+			event_timeout_phase = CK_NET_TLS_HTTP_DEADLINE_NONE;
+			assert(ck_net_iocp_tls_http_ingress_next_event_wait(&ingress,
+					&observed_event, &request, &body_data, &body_length,
+					&event_http_status, &event_transport_error,
+					&event_timeout_phase) == 0);
+			assert(observed_event == CK_NET_TLS_HTTP_EVENT_WAIT_ERROR);
+			assert(event_transport_error == ERROR_INVALID_HANDLE);
+			assert(ingress.last_wait_error == ERROR_INVALID_HANDLE);
+			assert(event_http_status == 0U && request == NULL
+					&& body_data == NULL && body_length == 0U);
+			assert(event_timeout_phase == CK_NET_TLS_HTTP_DEADLINE_NONE);
+			/* Restore the owned event before asynchronous teardown proceeds. */
+			ingress.transport.plaintext_event = valid_event;
+		}
+		break;
+
 	case MANAGED_CONNECTION_CLOSE:
 		(void)snprintf(request_text, sizeof(request_text),
 				"GET /close HTTP/1.1\r\nHost: localhost:8443\r\n"
@@ -1343,8 +1531,11 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		SSL_CTX_free(client_context);
 		client_context = NULL;
 	}
-	assert(closesocket(client_socket) == 0);
-	client_socket = INVALID_SOCKET;
+	if (client_socket != INVALID_SOCKET)
+	{
+		assert(closesocket(client_socket) == 0);
+		client_socket = INVALID_SOCKET;
+	}
 
 	assert(ck_net_runtime_begin_shutdown(&runtime) == 0);
 	assert(ck_net_iocp_worker_pool_stop(&workers) == 0);
@@ -1390,6 +1581,11 @@ int main(void)
 	run_managed_tls_http_owner(10U);
 	run_managed_tls_http_owner(11U);
 	run_managed_tls_http_owner(12U);
+	run_managed_tls_http_owner(13U);
+	run_managed_tls_http_owner(14U);
+	run_managed_tls_http_owner(15U);
+	run_managed_tls_http_owner(16U);
+	run_managed_tls_http_owner(17U);
 	printf("CKARTA_HTTP_TLS_AUTHORITY_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_VHOST_BINDING_OK\n");
 	printf("CKARTA_IOCP_TLS_TRANSPORT_LOOPBACK_OK\n");

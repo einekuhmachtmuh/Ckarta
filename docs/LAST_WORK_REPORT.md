@@ -2,34 +2,42 @@
 
 ## Slice
 
-Added Content-Length uint64 boundary coverage without changing production parser or ingress behavior:
-- Parser unit coverage accepts the maximum representable uint64 value and retains rejection of the next decimal integer as overflow.
-- Managed TLS/HTTP loopback scenario 11 verifies that `UINT64_MAX` is syntactically valid but rejected by the configured four-byte request-body ceiling with 413 before request exposure.
-- Scenario 12 verifies that a decimal value one greater than `UINT64_MAX` is malformed framing and produces 400 before request exposure.
+Added deterministic managed TLS plaintext-event scheduling and WAIT_FAILED regressions to the existing iocp-tls-transport test executable.
+
+- Scenario 13 sends a complete TLS request before entering the managed wait; the owner drains the already-queued plaintext, parses headers/completion, and the event is nonsignalled after the ring drains.
+- Scenario 14 uses a one-shot CKARTA_TEST_BUILD hook exactly after NEED_INPUT and before WaitForSingleObject(). It sends two TLS plaintext fragments, waits until both have reached the transport ring, verifies the manual-reset event remains signalled, and checks that the next drain parses the request and resets the event.
+- Scenario 15 verifies authenticated peer close_notify wakes the owner with PEER_EOF and leaves the terminal event signalled.
+- Scenario 16 verifies an abortive peer reset wakes the owner with TRANSPORT_ERROR and preserves a nonzero native transport error.
+- Scenario 17 replaces the borrowed HANDLE with a deliberately invalid HANDLE to exercise the real WAIT_FAILED path; it requires WAIT_ERROR and ERROR_INVALID_HANDLE in both the returned error and owner.last_wait_error.
+- The hook and fields are guarded by CKARTA_TEST_BUILD; no product API/ABI, timeout policy/default, body ceiling, or listener admission changed. No new executable or test target was added.
 
 ## Baseline and startup
 
-- Branch: `UCRT64-dev`.
-- Session-start HEAD: `97a283d8366b5ed610364b1e881c1e19cfb1eb46` (recursive tree: 292 entries).
-- Completed mandatory startup: root `WORKING_RULES`, `docs/WORK_PROMPT.txt`, `docs/DOCUMENT_MAP.md`, `docs/WORK_STATE.md`; routed to the connection, HTTP framing, build, evidence, naming and Markdown owners; read the existing compile and sanitizer logs.
-- Exact-head workflow #1516 / ID 53237411685 passed for prior source/test commit `e806c7cdd631940c53c8f7cb09c33107bd0fdc66`; workflow #1517 / ID 53238997172 passed on session-start HEAD after log-only updates. These runs verify the prior ten-scenario source tree, not this slice.
-- No open PRs were returned. The GitHub integration does not expose a local checkout or local working-tree state.
+- Branch: UCRT64-dev.
+- Task-start HEAD: ac0719972260c1d4c0a36cede527ce299432dd3e; recursive tree: 292 entries, not truncated; no open PRs.
+- Completed mandatory startup in order: WORKING_RULES, docs/WORK_PROMPT.txt, docs/DOCUMENT_MAP.md, docs/WORK_STATE.md; checked branches, recursive tree and exact-head CI; routed through the owner documents; read existing log/compile.log and log/sanitizer.log.
+- Task-start baseline exact-head workflow #1526 / ID 53244225203 passed UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan. This is prior-baseline evidence, not evidence for this new slice.
+- The GitHub integration does not expose a local checkout or local working-tree state.
 
-## Implementation
+## Design and source review
 
-- Added the two managed loopback cases to the existing `tests/net/ck_iocp_tls_transport_test.c` executable.
-- Added parser-unit coverage in `tests/http/ck_http_parser_test.c`.
-- Updated `HTTP_FRAMING_POLICY.md`, `CONNECTION_OWNERSHIP.md`, `BUILD_SYSTEM.md`, `WORK_STATE.md` and appended `WORK_LOG.md`. DOCUMENT_MAP is unchanged because document ownership/routing did not change.
-- No production source, ABI, timeout policy, body ceiling, or public configuration changed.
+- Inspected ck_net_iocp_tls_http_ingress_next_event_wait(), the inner parser/transport drain, ck_net_tls_transport_signal_locked(), the manual-reset event creation, read_plaintext() acknowledgement and the existing 12-scenario loopback harness.
+- Verified from Microsoft Learn that a manual-reset event remains signalled until ResetEvent and that WAIT_FAILED requires immediate GetLastError() for extended error information. Official links are recorded in docs/REFERENCE_SOURCES.md.
+- Re-read pinned Nginx 1.30.4 TLS handshake/event and HTTP request handling paths, and Tomcat 11.0.25 HTTP processor/finalization and endpoint shutdown paths. These are bounded lifecycle comparisons only; no event mechanism or code was copied. No Java/JNI/JVM behavior changed.
+
+## Documentation
+
+Updated CONNECTION_OWNERSHIP.md, EVENT_BACKEND.md, SECURITY_BASELINE.md, ERROR_STATE_MATRIX.md, BUILD_SYSTEM.md, REFERENCE_SOURCES.md, and WORK_STATE.md; appended WORK_LOG.md; replaced this report. DOCUMENT_MAP.md remains unchanged because document ownership/routing did not change.
 
 ## Verification
 
-- Static inspection confirmed the parser's decimal conversion checks `result > (UINT64_MAX - digit) / 10` before multiplication/addition; therefore the maximum is representable and the next integer is rejected without wrap.
-- Static inspection confirmed managed ingress applies the configured body ceiling after successful header parsing and before exposing the request; parser overflow maps to the existing Bad Request path.
-- Exact-head CI for this source/test commit is pending. No local MSYS2 UCRT64/CLANG64 build or runtime test is claimed.
+- Static review confirms the wait-window hook is compiled only under CKARTA_TEST_BUILD, is consumed once before the actual wait, and runs with no ingress/transport/connection/registry/coordinator lock held.
+- Static review confirms WAIT_FAILED is followed immediately by GetLastError() in production code and the test checks the preserved error.
+- Exact-head CI for this new source/test slice: PENDING until the workflow completes. No local MSYS2 UCRT64/CLANG64 compile or runtime test is claimed.
+- No fuzz campaign, TSan run, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.
 
 ## Remaining work
 
-- Continue the pre-admission regression gates in `CONNECTION_OWNERSHIP.md`: manual-reset event schedules/WAIT_FAILED injection, deadline races, exactly-once decoded-byte accounting across retry/ack, memory reservation concurrency/rollback, response-pending/pipeline ordering, and coordinator/event-loop quiescence.
-- Production response/status serialization, HTTP-to-Servlet request identity and BodySource lifetime, principal mapping/security routing, startup partial-failure rollback, complete process-memory accounting, Servlet 6.1 TCK, fuzz/resource-exhaustion, Windows concurrency diagnostics, clean-machine deployment and reproducible UCRT64 benchmarks remain unverified.
-- Production listener admission remains blocked. Session resumption/tickets remain disabled pending host-bound session identity.
+Continue the remaining gates in CONNECTION_OWNERSHIP.md: producer/read/reset contention beyond the deterministic schedules; absolute deadline and BODY acknowledgement/cancellation races; exactly-once decoded-byte retry/ack accounting; concurrent memory reservation and rollback; response-pending/pipelined ordering; and coordinator/event-loop quiescence.
+
+Production response/status serialization, HTTP-to-Servlet request identity and BodySource lifetime, principal mapping/security routing, startup partial-failure rollback, complete process-memory accounting, Servlet 6.1 TCK, fuzz/resource-exhaustion, Windows concurrency diagnostics, clean-machine deployment and reproducible UCRT64 benchmarks remain unverified. Production listener admission remains blocked; session resumption/tickets remain disabled pending host-bound session identity.

@@ -108,6 +108,11 @@ typedef struct ck_net_iocp_tls_http_ingress
 	ck_net_tls_http_deadline_phase_t pending_timeout_phase;
 	DWORD last_wait_error;
 	int response_pending;
+#ifdef CKARTA_TEST_BUILD
+	/* One-shot scheduling hook; absent from product builds and ABI. */
+	void (*test_before_wait)(void *context, HANDLE event_handle);
+	void *test_before_wait_context;
+#endif
 } ck_net_iocp_tls_http_ingress_t;
 
 /*

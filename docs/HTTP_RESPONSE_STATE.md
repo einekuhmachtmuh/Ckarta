@@ -105,7 +105,7 @@ The existing `CK_NET_TLS_TRANSPORT_LOCAL_CLOSING` path is not the final HTTP clo
 - RFC 9112 §9.8 and RFC 8446 §6.1: TLS closure is a separate layer. The server must attempt a TLS closure alert; RFC 9112 permits an incomplete TLS close after the HTTP message boundary is known, without waiting for the peer's alert. A local TLS alert is not a TCP ACK.
 - Microsoft Winsock `shutdown(SD_SEND)` disables subsequent sends but leaves receives enabled; for TCP, FIN is sent after queued data is sent and acknowledged. `shutdown(SD_RECEIVE)` is prohibited for this path: if receive-queue data exists or arrives later, Windows documents that the connection is reset. `shutdown(SD_BOTH)` therefore cannot implement the staged procedure.
 - Microsoft `SIO_TCP_INFO` / `TCP_INFO_v0.BytesInFlight` exposes the current number of sent bytes that have not been acknowledged. This is a candidate for the RFC's ACK-evidence branch after all response/close-notify writes have completed and no further sends are permitted. A zero value is useful evidence that the final response payload has been acknowledged; a positive value must not be treated as delivered. This needs exact Windows loopback verification, including how the counter behaves around TLS records, retransmission and FIN.
-- `SIO_TCP_INFO` is documented for Windows 10 version 1703 and Windows Server 2016 or later. More importantly, both current native build scripts explicitly pass `-D_WIN32_WINNT=0x0602` (Windows 8 API target). The pinned MinGW-w64 `mstcpip.h` gates `SIO_TCP_INFO` and `TCP_INFO_v0` behind `NTDDI_VERSION >= NTDDI_WIN10_RS2`; MinGW-w64 `sdkddkver.h` derives `NTDDI_VERSION` from `_WIN32_WINNT` for pre-Windows-10 targets. Under the current build flags, those declarations are therefore unavailable. The repository has a Windows 8 compile-time API target but no separate documented runtime support statement. Do not silently raise the target or manually redefine the SDK types.
+- `SIO_TCP_INFO` is documented for Windows 10 version 1703 and Windows Server 2016 or later. The platform decision is now explicit: both native build scripts use `-D_WIN32_WINNT=0x0A00` and `-DNTDDI_VERSION=0x0A000003` (`NTDDI_WIN10_RS2`), and the product runtime minimum is Windows 10 version 1703 (desktop) / Windows Server 2016. The public connection owner exposes `ck_net_connection_query_tcp_info()` and returns a complete caller-owned `TCP_INFO_v0`; it serializes the synchronous `WSAIoctl` against `closesocket()` using the runtime submission gate and connection lock. Windows 8/8.1 is no longer in the support baseline.
 
 #### Proposed single-owner state sequence
 
@@ -115,7 +115,7 @@ The existing `CK_NET_TLS_TRANSPORT_LOCAL_CLOSING` path is not the final HTTP clo
 2. The existing TLS transport generates server `close_notify` and sends its ciphertext through the existing serialized IOCP SEND chain. Do not call `shutdown(SD_SEND)` while a TLS WANT retry, outbound fence, partial logical SEND, pending SEND, or unsent TLS ciphertext remains.
 3. Add a connection-owner operation that atomically marks send-side shutdown under the connection lock and calls `shutdown(SD_SEND)` only when `send_active == 0`. It must reject every later `post_send`; the existing one RECEIVE chain remains permitted. The transport must not call Winsock shutdown directly without this connection-level serialization.
 4. Continue the existing single RECEIVE completion path. Received bytes are drain-only: count them with checked arithmetic, discard them, and never feed them to the HTTP parser or expose a later request. Whether this post-alert drain consumes raw encrypted bytes or a TLS-decoded discard sink must be settled against OpenSSL's local-shutdown/session-free contract before implementation. RFC 9112 §9.8 permits an incomplete TLS close after the HTTP boundary is known; it does not permit HTTP parser reuse.
-5. Query `TCP_INFO_v0.BytesInFlight` after send-side half-close. When it reaches zero, record ACK_CONFIRMED and fully close the socket. If peer EOF arrives first, record PEER_EOF but continue to establish ACK status: RFC 9112 §9.3.2 explicitly warns that a client half-close does not imply that the client no longer wants the response.
+5. Query `TCP_INFO_v0.BytesInFlight` through `ck_net_connection_query_tcp_info()` after send-side half-close. A complete successful snapshot with `BytesInFlight == 0` is a candidate ACK_CONFIRMED condition; a positive value is not. Exact loopback tests must establish whether the value remains reliable across TLS close_notify records, retransmission, FIN and peer EOF before the transport consumes it. If peer EOF arrives first, continue to establish ACK status: RFC 9112 §9.3.2 explicitly warns that a client half-close does not imply that the client no longer wants the response.
 6. On full close, let the existing IOCP cancellation/completion path retire any pending RECEIVE. Do not release the connection lease, operation buffers, completion context or transport owner until outstanding operations, results, callbacks and external waiters are all retired.
 
 #### Bounded resource policy — unresolved, do not invent defaults
@@ -139,19 +139,19 @@ The transport then needs an explicit drain state and a caller-driven progress/de
 - Client half-closes its send side before reading the response: peer EOF alone does not close while BytesInFlight remains positive.
 - Byte cap reached: stop rearming receive, retain the connection only for ACK/deadline progress, then retire safely.
 - Deadline expiry with outstanding bytes: explicit UNCONFIRMED outcome; no success marker or false peer-delivery claim.
-- SIO_TCP_INFO unsupported/short/error result: preserve raw WSA error and follow an explicit platform fallback; never assume zero. Verify compile-time availability under both current `-D_WIN32_WINNT=0x0602` flags and any approved newer target.
+- SIO_TCP_INFO short/error result: preserve raw WSA error and record delivery as UNCONFIRMED; never inspect the zeroed failure output as a successful snapshot. Compile-time availability is now covered by the explicit Windows 10 1703 target in both compiler profiles.
 - Receive reset/error, duplicate completion, cancellation racing close, owner destroy while receive/result/callback remains active, and exact-once lease/socket/resource retirement.
 - TLS close_notify WANT_READ/WANT_WRITE, output-fence ordering, and no TLS engine/session use after its selected drain mode has been finalized.
 
 #### Implementation order
 
-1. Decide whether the current Windows 8 compile-time API target (`_WIN32_WINNT=0x0602`) is intentional. Either raise the target to Windows 10 1703+ and explicitly set a matching `NTDDI_VERSION`, or preserve Windows 8 and specify a fallback that does not depend on `SIO_TCP_INFO` declarations.
-2. Decide and document close-drain deadline, idle timeout, byte cap, concurrent-drain budget and unconfirmed-delivery fallback; identify the configuration owner and valid ranges.
-3. Implement/test the connection-layer send-shutdown gate and TCP_INFO query without changing existing full-close behavior.
+1. Completed: choose the Windows 10 version 1703 / Windows Server 2016 minimum and define both build profiles with `_WIN32_WINNT=0x0A00` and `NTDDI_VERSION=0x0A000003`.
+2. Still blocked on explicit product policy: close-drain deadline, idle timeout, byte cap, concurrent-drain budget and unconfirmed-delivery fallback; identify the configuration owner and valid ranges before wiring production behavior.
+3. Implemented the connection-layer send-shutdown gate and synchronous `TCP_INFO_v0` query; exact-head CI and loopback coverage are required before moving to transport integration.
 4. Add/test transport drain state, receive discard, ACK polling, timeout and IOCP retirement.
 5. Only then connect response-owner `CLOSE_REQUIRED` to staged close and add the pipelined-wire integration regressions.
 
-Until steps 1–2 are resolved, this is a research/design gate, not permission to hard-code arbitrary timeout or byte values. Production listener admission remains disabled.
+This remains a research/design gate for the transport integration, not permission to hard-code arbitrary timeout or byte values. Production listener admission remains disabled.
 
 ### Rejected-request policy
 

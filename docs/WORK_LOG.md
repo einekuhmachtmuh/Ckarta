@@ -2003,3 +2003,14 @@ Limits retained:
 - UCRT64/OpenJDK 21: environment verification, Build and test, Release build and cleanup all succeeded. Log markers include `CKARTA_IOCP_CONNECTION_COMPLETION_HANDLER_PIN_OK`, `CKARTA_IOCP_TLS_HTTP_REQUEST_SEQUENCE_EXHAUSTION_OK` and `CKARTA_IOCP_TLS_HTTP_RESPONSE_OWNER_PIPELINE_OK`.
 - CLANG64/ASan+UBSan: native test job succeeded; log includes `CKARTA_IOCP_CONNECTION_COMPLETION_HANDLER_PIN_OK` and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
 - The test verifies the new partial-SEND half-close gate and post-half-close RECEIVE. It does not claim TLS staged close, peer ACK evidence, or production response-owner integration. Local MSYS2/UCRT64 testing remains NOT RUN.
+
+
+## 2027-01-02 — Adopt SIO_TCP_INFO and add connection-owned TCP statistics query
+
+- Product decision: use `SIO_TCP_INFO` / `TCP_INFO_v0`; drop the Windows 8/8.1 API baseline. Set both UCRT64 and CLANG64 compiler profiles to `_WIN32_WINNT=0x0A00` and `NTDDI_VERSION=0x0A000003`, matching MinGW-w64's `NTDDI_WIN10_RS2` header gate and Microsoft's Windows 10 version 1703 / Windows Server 2016 minimum.
+- Added `ck_net_connection_query_tcp_info()`. It passes version 0 to synchronous `WSAIoctl(SIO_TCP_INFO)`, returns the full caller-owned structure, holds the runtime submission gate and existing connection lock across the call, rejects a closing/closed socket, validates the returned structure size, clears output on failure and preserves Winsock error values. It does not create another IOCP operation or completion owner.
+- Extended `ck_iocp_connection_handler_test` to query a real accepted ESTABLISHED socket and reject a query after socket close, including output clearing. The new marker is `CKARTA_IOCP_CONNECTION_TCP_INFO_OK`.
+- Updated `BUILD_SYSTEM.md`, `PROJECT_CONTRACTS.md`, `CONNECTION_OWNERSHIP.md`, `HTTP_RESPONSE_STATE.md`, `REFERENCE_SOURCES.md` and `WORK_STATE.md`. `DOCUMENT_MAP.md` is unchanged because canonical ownership and routes did not move.
+- Bounded reference review: NGINX 1.30.4 `ngx_http_set_lingering_close()` / `ngx_http_lingering_close_handler()` and `ngx_ssl_shutdown()`; Tomcat 11.0.25 `Http11Processor.endRequest()`; NGINX advisories CVE-2026-137663 and CVE-2026-118899. Findings and Ckarta-specific regression implications are recorded in `REFERENCE_SOURCES.md`.
+- Full staged read-drain is not implemented: total/idle deadlines, discarded-byte cap, simultaneous-drain budget and unconfirmed-ACK outcome still need explicit product policy. Keep `CLOSE_REQUIRED` disconnected from staged transport close; production listener admission remains disabled.
+- Exact-head GitHub Actions verification: PENDING for this source/test/document commit. Local MSYS2/UCRT64 and local CLANG64 builds were NOT RUN; `log/compile.log` and `log/sanitizer.log` were not rewritten with current hosted results.

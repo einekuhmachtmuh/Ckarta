@@ -66,7 +66,7 @@ Authors/editors: R. Fielding, M. Nottingham, and J. Reschke. IETF Standards Trac
 Official RFC:
 https://www.rfc-editor.org/rfc/rfc9112.html
 
-Ckarta HTTP request-line, message parsing, connection management, field syntax, transfer coding and message framing must be checked against this specification. The project-specific stricter framing choices are recorded in `docs/HTTP_FRAMING_POLICY.md`.
+Ckarta HTTP request-line, message parsing, connection management, field syntax, transfer coding and message framing must be checked against this specification. §§9.3–9.3.2 are also the normative basis for persistent-connection and pipelining response-order behavior; the project-specific framing and managed-owner lifecycle choices are recorded in `docs/HTTP_FRAMING_POLICY.md` and `docs/CONNECTION_OWNERSHIP.md`.
 
 ### RFC 9110 — HTTP Semantics
 
@@ -165,22 +165,25 @@ These are comparison references, not normative authority. Ckarta follows RFC sem
 
 ### Bounded HTTP request-input lifecycle review for the TLS ingress owner
 
-Normative input/framing authority remains RFC 9112, especially §§6–7; the implementation review does not replace those requirements: https://www.rfc-editor.org/rfc/rfc9112.html
+Normative input/framing authority remains RFC 9112, especially §§6–7 and 9.3–9.3.2 for persistence and pipelining response order; the implementation review does not replace those requirements: https://www.rfc-editor.org/rfc/rfc9112.html
 
 Pinned NGINX 1.30.4 (`017cf98dcce217946572a896f0992370475e189f`):
 - `src/http/ngx_http_request.c`, `ngx_http_process_request_line()` and `ngx_http_process_request_headers()`: request parsing advances through explicit line/header states while the connection's input buffer remains the source of the current request.
 - `src/http/ngx_http_request_body.c`, `ngx_http_read_client_request_body()`, `ngx_http_request_body_filter()`, `ngx_http_request_body_length_filter()` and `ngx_http_request_body_chunked_filter()`: preread bytes and subsequently read body bytes pass through request-body filters; content-length and chunked framing retain separate progress. `ngx_http_copy_pipelined_header()` preserves bytes already read beyond the current request body so they can become the next request's input.
+- `src/http/ngx_http_request.c`, `ngx_http_process_request()`, `ngx_http_finalize_request()`, `ngx_http_set_keepalive()` and `ngx_http_keepalive_handler()`: request execution/finalization precedes connection reuse and the next request's keep-alive read state; these functions were reviewed as lifecycle context, not transplanted into Ckarta.
 - Fixed sources: https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request.c ; https://github.com/nginx/nginx/blob/017cf98dcce217946572a896f0992370475e189f/src/http/ngx_http_request_body.c
 
 Pinned Apache Tomcat 11.0.25 (`cbe6e15ee81e2fc6232954292a80cca5d1e84009`):
 - `java/org/apache/coyote/http11/Http11InputBuffer.java`, `fill(boolean)`, `parseRequestLine()` and `parseHeaders()`: the input ByteBuffer retains partial request-line/header data across fills and header parsing stops at a request boundary rather than discarding subsequent bytes.
 - The same class's `endRequest()` and `available()` account for unconsumed request-body bytes and pipelined bytes already present in the buffer; bytes beyond the current request remain available to the next request rather than being treated as a reason to read a new socket buffer.
+- `Http11InputBuffer.nextRequest()` recycles the current request state while compacting any unconsumed bytes to the start of its ByteBuffer. `Http11Processor.service()` loops only while keep-alive and error/async/upgrade conditions permit; `dispatchEndRequest()` completes request cleanup and advances input/output buffers before arming the keep-alive timeout for the next request.
 - Fixed source: https://github.com/apache/tomcat/blob/cbe6e15ee81e2fc6232954292a80cca5d1e84009/java/org/apache/coyote/http11/Http11InputBuffer.java
 
 Design decision and applicability:
 - Ckarta preserves the same necessary lifetime invariant using its own C API: one bounded 64 KiB staging buffer is the backing storage for `ck_http_input_t`; parser-consumed bytes are compacted only when the input layer reports them consumed; a BODY span stays borrowed until explicit acknowledgement; chunked framing consumption is included in that acknowledgement; and the remaining pipeline tail survives `next_request()`.
 - The owner does not implement a second socket reader. TLS transport retains sole encrypted WSARecv/WSASend and completion-handler ownership; the protocol owner copies from its bounded decrypted-plaintext ring into staging and applies backpressure while a BODY span is borrowed. This is the Win32/IOCP-specific boundary, not NGINX's event-loop integration.
 - NGINX's body-filter/pipeline split and Tomcat's buffer-retention rules are lifecycle patterns only. Ckarta does not copy either implementation, Tomcat's Java ByteBuffer model, or NGINX event APIs; RFC 9112 and Ckarta's explicit consumed/borrow/ack contracts remain authoritative.
+- The managed response/pipeline scenario 18 confirms that Ckarta's `response_pending` state blocks `next_event_wait()` until the caller confirms `response_drained()`, after which the parser resets and consumes the preserved staging tail as the next request. It is an owner/parser sequencing test only; it does not exercise a production response writer or establish wire-level response ordering.
 - This slice is native C only and does not change JNI, Java executor, Servlet, or HotSpot interactions. No OpenJDK source-path review was necessary under PROJECT_CONTRACTS.md §21.2.
 
 ### OpenJDK 21u / HotSpot

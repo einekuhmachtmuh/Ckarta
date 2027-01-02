@@ -2,42 +2,41 @@
 
 ## Slice
 
-Added deterministic managed TLS plaintext-event scheduling and WAIT_FAILED regressions to the existing iocp-tls-transport test executable.
+Added managed-owner scenario 18 to the existing \`iocp-tls-transport\` loopback test executable. No product source, public API/ABI, listener startup, response writer, build target or executable was changed.
 
-- Scenario 13 sends a complete TLS request before entering the managed wait; the owner drains the already-queued plaintext, parses headers/completion, and the event is nonsignalled after the ring drains.
-- Scenario 14 uses a one-shot CKARTA_TEST_BUILD hook exactly after NEED_INPUT and before WaitForSingleObject(). It sends two TLS plaintext fragments, waits until both have reached the transport ring, verifies the manual-reset event remains signalled, and checks that the next drain parses the request and resets the event.
-- Scenario 15 verifies peer TLS close_notify wakes the owner with PEER_EOF and leaves the terminal event signalled.
-- Scenario 16 verifies an abortive peer reset wakes the owner with TRANSPORT_ERROR and preserves a nonzero native transport error.
-- Scenario 17 replaces the borrowed HANDLE with a deliberately invalid HANDLE to exercise the real WAIT_FAILED path; it requires WAIT_ERROR and ERROR_INVALID_HANDLE in both the returned error and owner.last_wait_error.
-- The hook and fields are guarded by CKARTA_TEST_BUILD; no product API/ABI, timeout policy/default, body ceiling, or listener admission changed. No new executable or test target was added.
+- The client writes two complete HTTP/1.1 GET requests in one TLS plaintext sequence.
+- The managed owner exposes \`/first\` and then \`MESSAGE_COMPLETE\`; the test verifies that \`/second\` remains in the bounded staging tail while \`response_pending\` is set.
+- A direct \`next_event_wait()\` call during \`response_pending\` must return \`-ERROR_BUSY\` and reset all output parameters to their documented empty values.
+- After \`response_drained(..., 1)\`, the parser advances and exposes \`/second\`; its completion is then closed using the existing deny-keep-alive transition.
+- This tests parser/owner lifecycle and buffered pipeline preservation only. It does not exercise a production response writer, serialize response bytes, or establish wire-level response ordering.
 
-## Baseline and startup
+## Baseline and mandatory startup
 
-- Branch: UCRT64-dev.
-- Task-start HEAD: ac0719972260c1d4c0a36cede527ce299432dd3e; recursive tree: 292 entries, not truncated; no open PRs.
-- Completed mandatory startup in order: WORKING_RULES, docs/WORK_PROMPT.txt, docs/DOCUMENT_MAP.md, docs/WORK_STATE.md; checked branches, recursive tree and exact-head CI; routed through the owner documents; read existing log/compile.log and log/sanitizer.log.
-- Task-start baseline exact-head workflow #1526 / ID 53244225203 passed UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan. This is prior-baseline evidence, not evidence for this new slice.
-- The GitHub integration does not expose a local checkout or local working-tree state.
+- Branch: \`UCRT64-dev\`.
+- Task-start HEAD: \`1bc7723207d3a6309eec875afd43b096eca71a65\`; recursive tree: 292 entries, not truncated; no open PRs.
+- Completed MANDATORY STARTUP in order: the no-extension \`WORKING_RULES\`, \`docs/WORK_PROMPT.txt\`, \`docs/DOCUMENT_MAP.md\`, \`docs/WORK_STATE.md\), live branch/tree/PR/CI checks, specialist owner documents and both existing build/sanitizer logs.
+- Compared the executable tree at task start with previously verified source/test commit \`7b1cb135349784b61a2cafba965d9d1084a11231\`; the intervening commits changed documentation and filtered logs only. The prior source/test commit passed workflow #1527 / ID 53245202211, but that baseline does not verify scenario 18.
+- The GitHub integration does not expose a local checkout or local working-tree status; neither is claimed.
 
 ## Design and source review
 
-- Inspected ck_net_iocp_tls_http_ingress_next_event_wait(), the inner parser/transport drain, ck_net_tls_transport_signal_locked(), the manual-reset event creation, read_plaintext() acknowledgement and the existing 12-scenario loopback harness.
-- Verified from Microsoft Learn that a manual-reset event remains signalled until ResetEvent and that WAIT_FAILED requires immediate GetLastError() for extended error information. Official links are recorded in docs/REFERENCE_SOURCES.md.
-- Re-read pinned Nginx 1.30.4 TLS handshake/event and HTTP request handling paths, and Tomcat 11.0.25 HTTP processor/finalization and endpoint shutdown paths. These are bounded lifecycle comparisons only; no event mechanism or code was copied. No Java/JNI/JVM behavior changed.
+- Normative HTTP basis: RFC 9112 §§9.3 and 9.3.2 (persistent connections and pipelining response order): https://www.rfc-editor.org/rfc/rfc9112.html#section-9.3.2
+- Re-read pinned Nginx 1.30.4 request execution/finalization/keep-alive paths (\`ngx_http_process_request()\`, \`ngx_http_finalize_request()\`, \`ngx_http_set_keepalive()\`, \`ngx_http_keepalive_handler()\`) and \`ngx_http_copy_pipelined_header()\`.
+- Re-read pinned Tomcat 11.0.25 \`Http11Processor.service()\`, \`dispatchEndRequest()\`, \`endRequest()\` and \`Http11InputBuffer.nextRequest()\`. These implementations tie request completion, input-buffer reuse and persistence together; no Nginx event API or Tomcat Java buffer model was copied.
+- Static readback of \`ck_net_iocp_tls_http_ingress_next_event_wait()\` confirms outputs are initialized before the \`response_pending\` early return. \`response_drained()\` is the parser-advance boundary. The test waits for both requests to reach the TLS plaintext ring before draining, then checks the retained staging tail.
 
 ## Documentation
 
-Updated CONNECTION_OWNERSHIP.md, EVENT_BACKEND.md, SECURITY_BASELINE.md, ERROR_STATE_MATRIX.md, BUILD_SYSTEM.md, REFERENCE_SOURCES.md, and WORK_STATE.md; appended WORK_LOG.md; replaced this report. DOCUMENT_MAP.md remains unchanged because document ownership/routing did not change.
+Updated \`CONNECTION_OWNERSHIP.md\`, \`HTTP_FRAMING_POLICY.md\`, \`REFERENCE_SOURCES.md\`, \`BUILD_SYSTEM.md\`, \`WORK_STATE.md\`, \`WORK_LOG.md\` and \`log/sanitizer.log\`. Replaced this report. \`DOCUMENT_MAP.md\` remains unchanged because canonical ownership and routing did not change. \`log/compile.log\` is not replaced while the new exact-head UCRT64 job is still running.
 
 ## Verification
 
-- Static review confirms the wait-window hook is compiled only under CKARTA_TEST_BUILD, is consumed once before the actual wait, and runs with no ingress/transport/connection/registry/coordinator lock held.
-- Static review confirms WAIT_FAILED is followed immediately by GetLastError() in production code and the test checks the preserved error.
-- Exact-head source/test commit `7b1cb135349784b61a2cafba965d9d1084a11231` passed workflow #1527 / ID 53245202211. UCRT64/OpenJDK 21: environment verification, Debug build/test, Release build and clean all succeeded; managed-owner markers 1–17 are present. CLANG64 ASan/UBSan: all 25 instrumented native/JNI integration tests passed (`CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`). Updated `log/compile.log` and `log/sanitizer.log` from those exact job logs. This is hosted Windows CI, not a local MSYS2 run; leak detection disabled; TSan not run.
-- No fuzz campaign, TSan run, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.
+- Source/test commit: \`ecb9a4886f9c483ba15f9fec046fa7d9bebfcf94\`.
+- Exact-head workflow #1531 / ID 53248213540: CLANG64 ASan/UBSan job 164899159602 completed successfully. Its log contains \`CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_18_OK\` and \`CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25\` (25 instrumented native/JNI integration tests).
+- At the latest check, UCRT64/OpenJDK 21 job 164899159877 had passed environment verification and was running its Release build. The overall workflow remained \`in_progress\`; exact-head UCRT64 success is not claimed. Status: https://github.com/einekuhmachtmuh/Ckarta/actions/runs/53248213540
+- \`log/sanitizer.log\` now contains filtered output from the exact CLANG64 job. \`log/compile.log\` still records the prior successful UCRT64 source/test commit \`7b1cb135349784b61a2cafba965d9d1084a11231\` and scenarios 1–17 only; it is not evidence for scenario 18.
+- No local UCRT64/CLANG64 build or test is claimed. Leak detection is disabled in the CLANG64 diagnostic profile; TSan, fuzzing, Servlet 6.1 TCK, clean-machine deployment and benchmark are not claimed.
 
 ## Remaining work
 
-Continue the remaining gates in CONNECTION_OWNERSHIP.md: producer/read/reset contention beyond the deterministic schedules; absolute deadline and BODY acknowledgement/cancellation races; exactly-once decoded-byte retry/ack accounting; concurrent memory reservation and rollback; response-pending/pipelined ordering; and coordinator/event-loop quiescence.
-
-Production response/status serialization, HTTP-to-Servlet request identity and BodySource lifetime, principal mapping/security routing, startup partial-failure rollback, complete process-memory accounting, Servlet 6.1 TCK, fuzz/resource-exhaustion, Windows concurrency diagnostics, clean-machine deployment and reproducible UCRT64 benchmarks remain unverified. Production listener admission remains blocked; session resumption/tickets remain disabled pending host-bound session identity.
+The next acceptance boundary is the exact-head UCRT64 job for commit \`ecb9a488...\`. Beyond that, the managed owner still needs a production response writer and HTTP response serialization/status mapping, verified wire-level response ordering and an explicit 408/413 serialization-or-close policy. Other open gates remain in \`CONNECTION_OWNERSHIP.md\`: deadline/acknowledgement/cancellation races, exactly-once decoded-byte retry/ack accounting, concurrent memory reservation and rollback, broader producer/read/reset schedules, and coordinator/event-loop quiescence. Production listener admission remains blocked; Servlet dispatch, request identity/BodySource lifetime, principal mapping and startup partial-failure rollback are not complete.

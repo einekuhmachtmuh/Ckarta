@@ -1803,3 +1803,12 @@ Limits retained:
 - UCRT64/OpenJDK 21 job 164899159877 had completed environment verification and was still in its Release build at the latest check. Workflow #1531 therefore remains in progress; this report does not claim exact-head UCRT64 acceptance.
 - Replaced `log/sanitizer.log` with the filtered exact CLANG64 job output. `log/compile.log` remains the earlier exact successful UCRT64 output from commit `7b1cb135349784b61a2cafba965d9d1084a11231`; it does not yet include scenario 18.
 - The GitHub connector exposes no local checkout or local working-tree status. No local MSYS2 run, TSan, fuzzing, Servlet 6.1 TCK, deployment qualification or benchmark is claimed.
+
+
+## 2027-01-02 — Verify managed response-pipeline regression on exact-head Windows CI
+
+- Exact-head workflow #1531 / ID 53248213540 completed successfully for source/test commit `ecb9a4886f9c483ba15f9fec046fa7d9bebfcf94`.
+- UCRT64/OpenJDK 21 job 164899159877 passed environment verification, Debug `Build and test`, Release build and `Clean generated build`. The UCRT64 job log contains `CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_1_OK` through `_18_OK`, including scenario 18, and the existing IOCP/TLS smoke markers.
+- CLANG64 ASan/UBSan job 164899159602 passed all 25 instrumented native/JNI integration tests and emitted `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. Its log also contains `CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_18_OK`.
+- Replaced `log/compile.log` and refreshed `log/sanitizer.log` from the corresponding exact job logs. Both logs now include scenario 18. This is hosted Windows CI; no local MSYS2 run is claimed.
+- This verifies the managed parser/owner response-pending gate and staging-tail handoff. It does not verify a production response writer, wire-level response ordering, or the 408/413 serialization-or-close policy.

@@ -90,3 +90,13 @@ effective_authority is a borrowed span into parser/input storage. The validator 
 ## TLS owner policy boundaries
 
 The 64 KiB staging allocation is a transient input-memory bound, not an aggregate request-body limit. The ingress owner does not cap a Content-Length declaration or cumulative decoded chunked bytes, and it does not own handshake, header, body-progress, body-idle or keep-alive timers. The production admission/event loop must apply request body byte quotas before or while streaming, maintain per-request and global resource budgets, enforce the appropriate deadlines, and stop acknowledging BODY spans when the downstream consumer is backpressured. It must also honor the parsed request's HTTP version and connection-close/keep-alive semantics; `next_request()` alone does not authorize connection reuse.
+
+## 10. Production body quota and reuse integration plan
+
+The TLS/HTTP event-owner implementation plan and its acceptance tests are owned by CONNECTION_OWNERSHIP.md (“Production TLS/HTTP event owner”). The parser/input layer remains transport-independent.
+
+- Content-Length is checked against the configured request-body ceiling before the request-header event is exposed; an excessive declaration maps to 413.
+- Chunked requests are limited by cumulative decoded body octets across all BODY spans. Chunk syntax, extensions, CRLF and trailers do not contribute to the decoded-body count. The exact ceiling is accepted; the first octet beyond it is rejected as 413 and the connection is closed rather than reused.
+- Decoded bytes are counted once when a new BODY span is published, not again during acknowledgement or a repeated event call. BODY storage remains borrowed until acknowledgement; no additional plaintext is read/compacted while that borrow remains outstanding.
+- connection_close_required remains independent of framing. HTTP/1.1 reuse is only eligible when it is absent, the response has been completely drained, and the connection has no terminal condition. Parser advancement alone is not response completion or reuse permission.
+- Production quota values and timeout defaults are not yet committed configuration. CORE_CONFIGURATION_CANDIDATES.md remains a candidate inventory; do not add arbitrary hard-coded defaults to parser or ingress code.

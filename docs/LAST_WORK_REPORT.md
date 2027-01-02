@@ -17,7 +17,7 @@ The next request-bound TLS response adapter is not yet implemented. Source inspe
 Exact-source workflow #1558 / ID `53277074818` for implementation commit `69d4f57697890998ef8fe7c79ce543b7fb8614f2` passed:
 
 - UCRT64/OpenJDK 21: `make test` (including `http-response.exe`), Release build and clean succeeded.
-- CLANG64 ASan/UBSan: success with `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-mingw32 tests=25`.
+- CLANG64 ASan/UBSan: success with `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
 
 Later comment/documentation-only workflows #1559 / IDs `53277178768`, #1560 / `53277383976`, #1561 / `53277522298` and exact-current-head #1562 / `53277645061` also completed successfully. No executable C statement or test assertion changed after the source/test commit covered by #1558.
 

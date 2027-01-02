@@ -187,3 +187,18 @@ The TLS application-write API is a transport operation, not an HTTP response out
 
 A final SEND error, byte-count mismatch, counter overflow or synchronous WSASend submission failure is owned by the TLS transport and is terminal. A cancelled completion that follows an already-established transport failure is retirement of the cancellation path, not a successful fence. Partial physical WSASend progress is not counted as a completed logical SEND; the connection owner must finish the continuation before the TLS transport advances its completed-byte counter. No TLS transport error is converted directly into 400/408/413/500: native transport errors and HTTP outcomes remain separate channels. The future request-bound response adapter must decide 408/413 response-or-close behavior before production admission.
 
+
+
+## 17. TLS server-initiated local close outcomes
+
+| Result/state | Meaning | Owner action |
+|---|---|---|
+| `ck_net_iocp_tls_transport_graceful_close()` returns 0 | The transport accepted the local-close transition and began the local TLS shutdown pump. | Do not submit another application write or reuse the connection. Wait for the close state and retire all existing IOCP operations before destroy. |
+| `-ERROR_BUSY` before transition | An application-write retry/fence, pending SEND, submitted-but-not-completed ciphertext, transport EOF or pending TLS ciphertext still exists. | Preserve response/transport ownership; drain/release the exact write fence and retry only when the preconditions hold. |
+| `CK_TLS_WANT_READ` / `CK_TLS_WANT_WRITE` inside local shutdown | OpenSSL has not yet reported local shutdown completion; the TLS engine did not promote the `SSL_SENT_SHUTDOWN` attempt flag to success. | Keep LOCAL_CLOSING; allow only the transport's existing TLS progress/IOCP path to retry. Do not accept another application write. |
+| Local alert staged and outbound ciphertext drained | The TLS alert has completed the local logical SEND path; the transport may start full SOCKET close. | Treat as local Winsock/IOCP completion only, not peer receipt or ACK. |
+| Cancelled RECEIVE after local SOCKET close begins | Expected cancellation of an operation already owned by the connection/IOCP layer. | Retire its result and retain buffers/OVERLAPPED storage until retirement; do not turn this expected cancellation into a second TLS failure. |
+| TLS shutdown, SEND submission or final SEND completion fails | The close cannot be claimed graceful. | Transition to FAILED, close/abort the connection, retain diagnostics and retire every completion before reclamation. |
+| LOCAL_CLOSING destroy while operations/results/callbacks remain | I/O resources still have outstanding ownership. | Return `-ERROR_BUSY`; retry only after workers have retired all operations/results/callbacks and API/event waiters are quiescent. |
+
+This local-close API performs TLS fast-close followed by full local socket close. It does not wait for peer close_notify and it does not establish delivery to the peer. It is not a substitute for RFC 9112 staged TCP half-close/read-drain where unread pipelined input may remain; that policy remains an HTTP response-adapter gate. Managed 408/413 continue to close without an HTTP response.

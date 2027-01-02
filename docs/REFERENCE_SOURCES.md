@@ -921,3 +921,27 @@ The official API documentation states that the WSABUF storage must remain valid 
 
 Source-level comparison remains limited to the fixed NGINX 1.30.4 and Tomcat 11.0.25 output paths above. NGINX's `ngx_ssl_write()`/`ngx_ssl_send_chain()` preserve the TLS operation's retry buffer and readiness state; Tomcat's `Http11OutputBuffer.doWrite()/flush()/end()` separates output acceptance/finalization from next-request buffer reuse. Their event-loop and Java buffer abstractions are not copied into Ckarta's Win32/IOCP implementation.
 
+
+
+### TLS shutdown and TCP close semantics (2027-01-02)
+
+OpenSSL 4.1 documentation, **SSL_shutdown**:  
+https://docs.openssl.org/4.1/man3/SSL_shutdown/
+
+OpenSSL documents that `SSL_shutdown()` initiates the local TLS shutdown by sending `close_notify`; return value 0 means the local alert has been sent but the peer alert has not been received, while return value 1 means both directions have exchanged alerts. Negative results require `SSL_get_error()` handling for nonblocking progress. The `SSL_SENT_SHUTDOWN` flag indicates that sending was attempted; it is not proof that sending succeeded. A fast shutdown can close the underlying connection without waiting for the peer only when the peer is not expected to send further data and the connection will not be reused. Ckarta therefore exposes a separate local shutdown method and does not promote the attempt flag to completion. Source locations: `c/tls/ck_tls_engine.c`, `ck_tls_session_shutdown_local()`; `c/net/ck_iocp_tls_transport.c`, `ck_net_iocp_tls_transport_graceful_close()`.
+
+RFC 8446 §6.1, **Alert Protocol — Closure Alerts**:  
+https://www.rfc-editor.org/rfc/rfc8446.html#section-6.1
+
+The TLS `close_notify` alert communicates that the sender will not send any more messages. This is distinct from TCP delivery acknowledgement and does not make a local Winsock send completion evidence of peer receipt.
+
+Microsoft Learn, **closesocket function (winsock2.h)**:  
+https://learn.microsoft.com/en-us/windows/win32/api/winsock2/nf-winsock2-closesocket
+
+The documented behavior cancels pending overlapped send/receive operations. Completion notification may occur after `closesocket()` returns; the application must retain the WSAOVERLAPPED and associated buffers until the completion is observed. Ckarta's LOCAL_CLOSING path consequently retires an already-pending RECEIVE and requires zero outstanding connection operations/results and active callbacks before transport destruction.
+
+RFC 9112 §§9.6 and 9.8, **Tear-down of the TCP Connection** and **TLS Connection Closure**:  
+https://www.rfc-editor.org/rfc/rfc9112.html#section-9.6  
+https://www.rfc-editor.org/rfc/rfc9112.html#section-9.8
+
+RFC 9112 describes the risk that fully closing TCP while unread inbound data remains can cause a reset and obscure the final response; its staged-close guidance uses a write-side half-close and continued reading before final close. Its TLS discussion separately permits an incomplete close_notify exchange after the HTTP message boundary is known. Ckarta's new LOCAL_CLOSING path is a bounded TLS fast-close plus local full-socket close, not the full staged TCP procedure. A future HTTP response adapter must resolve the staged-close/read-drain policy when pipelined client bytes may already be in flight; no reset-avoidance or peer-ACK guarantee is claimed here.

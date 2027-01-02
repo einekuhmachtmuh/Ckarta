@@ -1946,3 +1946,9 @@ Limits retained:
 - Both compilers also rejected the response-owner fence helper parameter type `ck_net_tls_http_response_owner_t`; the declared type is `ck_net_iocp_tls_http_response_owner_t`. Corrected the helper signature. No state-machine semantics or public response-owner behavior changed.
 - While correcting status, removed a duplicated TLS transport paragraph from WORK_STATE and recorded the exact #1576 compile failure. Exact-head rerun is pending; no local MSYS2/UCRT64 test is claimed.
 
+## 2027-01-02 — Fix response-owner scenario 20 binding order
+
+- Exact-head workflow #1577 / ID 53293035214 compiled both UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan profiles, then failed scenario 20 at tests/net/ck_iocp_tls_transport_test.c:2045.
+- The test asserted ingress.request_bound immediately after the parser emitted MESSAGE_COMPLETE. The managed ingress contract sets response_pending at MESSAGE_COMPLETE, but request_bound is set only after a successful explicit ck_net_iocp_tls_http_ingress_bind_request() call.
+- Corrected the scenario to assert response_pending && !request_bound, bind the current request, then assert request_bound. No production state-machine change was needed.
+- Updated HTTP_RESPONSE_STATE.md, WORK_STATE.md and this log. Exact-head rerun is pending; no local MSYS2/UCRT64 test is claimed.

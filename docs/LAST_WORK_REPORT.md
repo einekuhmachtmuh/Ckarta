@@ -27,6 +27,7 @@ Updated HTTP_RESPONSE_STATE.md, CONNECTION_OWNERSHIP.md, BUILD_SYSTEM.md, WORK_S
 
 - Scenario 19 CRLF/readiness correction: exact-head workflow #1570 passed UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan.
 - First response-owner exact-head workflow #1576 / ID 53292664191 failed both Windows profiles at C compile time due to one stale ingress memory-release symbol and one response-owner helper type typo. Both corrections are included in the current follow-up commit; the corrected exact-head UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan rerun is PENDING.
+- The next exact-head workflow #1577 / ID 53293035214 compiled both profiles but failed scenario 20 because the test asserted request_bound before calling bind_request(). The test now asserts response_pending, invokes bind_request(), then asserts request_bound. Corrected exact-head UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan rerun: PENDING.
 - Local MSYS2/UCRT64 build/test: NOT RUN; GitHub connector access does not expose a local checkout or shell.
 - No repository compile/sanitizer log was modified using unobserved output.
 

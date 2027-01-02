@@ -2042,10 +2042,11 @@ static void run_managed_tls_http_owner(unsigned scenario)
 				CK_NET_TLS_HTTP_EVENT_MESSAGE_COMPLETE, 0U,
 				CK_NET_TLS_HTTP_DEADLINE_NONE,
 				&request, &body_data, &body_length);
-		assert(ingress.response_pending && ingress.request_bound);
+		assert(ingress.response_pending && !ingress.request_bound);
 
 		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
 				&first_request, NULL, 0U, 301U, 302U, 303U) == 0);
+		assert(ingress.request_bound);
 		assert(ck_request_state(&first_request) == CK_REQUEST_PENDING);
 		ck_http_response_init(&response);
 		assert(ck_http_response_set_status(&response, 200U) == 0);

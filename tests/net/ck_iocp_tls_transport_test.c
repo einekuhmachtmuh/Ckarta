@@ -1757,6 +1757,27 @@ static void run_managed_tls_http_owner(unsigned scenario)
 				&request, &body_data, &body_length);
 		assert(ingress.response_pending && ingress.request_sequence == 1U);
 
+		/*
+		 * These states are unreachable in the normal event order after
+		 * MESSAGE_COMPLETE; perturb them independently to cover the guards.
+		 */
+		ingress.body_borrowed = 1;
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&early_request, stable_body, sizeof(stable_body), 101U, 102U,
+				103U) == -ERROR_INVALID_STATE);
+		ingress.body_borrowed = 0;
+		ingress.input.pending_body_length = 1U;
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&early_request, stable_body, sizeof(stable_body), 101U, 102U,
+				103U) == -ERROR_INVALID_STATE);
+		ingress.input.pending_body_length = 0U;
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&early_request, stable_body, sizeof(stable_body), 101U, 0U,
+				103U) == -ERROR_INVALID_PARAMETER);
+		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
+				&early_request, stable_body, sizeof(stable_body), 101U, 102U,
+				0U) == -ERROR_INVALID_PARAMETER);
+
 		assert(ck_net_iocp_tls_http_ingress_bind_request(&ingress,
 				&first_request, stable_body, sizeof(stable_body), 0U, 102U,
 				103U) == -ERROR_INVALID_PARAMETER);

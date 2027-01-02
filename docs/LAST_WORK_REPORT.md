@@ -13,7 +13,7 @@ Task-start HEAD: `bd062637f19636176b2dcf807e27262e14a82bab`. The recursive tree 
 - The bridge initializes fresh caller-owned `ck_request_t` storage, captures connection generation and ingress sequence in C-only fields, copies bounded request metadata, leaves the request PENDING and retains no request/parser pointer. Duplicate binding is rejected until the next permitted parser advance.
 - Nonempty request-body storage must be application-owned and stable. The bridge rejects ranges overlapping reusable ingress staging.
 - Added `ck_request_t.ingress_request_sequence`; descriptor v2, Java metadata and JNI method arguments remain unchanged.
-- Extended managed loopback scenario 18 with POST body acknowledgement, binding precondition/negative tests, duplicate rejection, same-parser-address pipeline reuse with distinct sequences and PENDING-state assertions. Added scenario 19 for sequence exhaustion. The existing TLS test target links real request/error code; no new executable was added.
+- Extended managed loopback scenario 18 with POST body acknowledgement, binding precondition/negative tests for outstanding BODY borrow, pending BODY span and zero owner/lifetime tokens, duplicate rejection, same-parser-address pipeline reuse with distinct sequences and PENDING-state assertions. Added scenario 19 for sequence exhaustion. The existing TLS test target links real request/error code; no new executable was added.
 
 ## Documentation
 

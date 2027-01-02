@@ -2,7 +2,7 @@
 
 ## Recovery and result
 
-Recovered the Ckarta work after a disconnect and verified that the remote `UCRT64-dev` branch had already advanced beyond the previously reported planning state. The latest commit is `1e0748b44e40ebd9e3513ea798d50631f366343b` (parent `52b195ef6025fe5ab4c1adb0d1d18e06079b1f54`), titled “Add serialized TLS response writes and ciphertext drain fence”. This session completed recovery, exact-head verification review, bounded source inspection and canonical-document updates. No new source code was added.
+Recovered the Ckarta work after a disconnect and verified that the remote `UCRT64-dev` branch had already advanced beyond the previously reported planning state. The latest source/test commit at recovery start was `1e0748b44e40ebd9e3513ea798d50631f366343b` (parent `52b195ef6025fe5ab4c1adb0d1d18e06079b1f54`), titled “Add serialized TLS response writes and ciphertext drain fence”. This session completed recovery, exact-head verification review, bounded source inspection and canonical-document updates. No new source code was added.
 
 ## Mandatory startup
 

@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <string.h>
+#include <stdint.h>
 
 static ck_http_parse_result_t parse_split(const char *request,
 	ck_http_parser_t *parser, ck_http_request_t *parsed, size_t *consumed)
@@ -264,6 +265,18 @@ static void test_content_length_empty_trailing_and_overflow(void)
 	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: ,5\r\n\r\n");
 	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5,,5\r\n\r\n");
 	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 18446744073709551616\r\n\r\n");
+	{
+		const char maximum[] =
+				"POST / HTTP/1.1\r\nHost: x\r\n"
+				"Content-Length: 18446744073709551615\r\n\r\n";
+		ck_http_parser_t parser;
+		ck_http_request_t parsed;
+		size_t consumed;
+		assert(parse_one(maximum, sizeof(maximum) - 1U, &parser, &parsed,
+				&consumed) == CK_HTTP_PARSE_COMPLETE);
+		assert(parsed.body_mode == CK_HTTP_BODY_CONTENT_LENGTH);
+		assert(parsed.content_length == UINT64_MAX);
+	}
 	expect_bad("POST / HTTP/1.1\r\nHost: x\r\nContent-Length: +5\r\n\r\n");
 	{
 		const char same[]="POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 5, 5\r\n\r\n";

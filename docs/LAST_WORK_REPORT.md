@@ -34,7 +34,7 @@ Updated CONNECTION_OWNERSHIP, THREAD_MODEL, EVENT_BACKEND, HTTP_FRAMING_POLICY, 
 - Corrective commit: `6e7f49aea1963c818e550bfd593a62bf136ecbc2`.
 - Exact-head workflow #1511 / ID 53234232468 completed with overall `success`. UCRT64/OpenJDK 21: environment verification, debug build/test, release build, PE mitigation/import audit and cleanup passed. All nine `CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_1..9_OK` markers were present, as were the existing network-shutdown compatibility markers.
 - CLANG64 ASan/UBSan completed successfully: `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. All nine managed loopbacks and the network-shutdown suite passed.
-- Branch HEAD was read back as `6e7f49aea1963c818e550bfd593a62bf136ecbc2`. These are hosted Windows CI results; no local MSYS2 build/test is claimed.
+- The exact source/test tree verified by workflow #1511 was commit `6e7f49aea1963c818e550bfd593a62bf136ecbc2`. A subsequent documentation-only commit records the verification and does not change executable files. These are hosted Windows CI results; no local MSYS2 build/test is claimed.
 - No fuzz campaign, TSan, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.
 ## Remaining work
 

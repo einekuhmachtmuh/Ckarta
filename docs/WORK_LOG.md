@@ -1741,3 +1741,9 @@ Limits retained:
 - CLANG64 ASan/UBSan job completed successfully with `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`; all nine managed loopbacks and `iocp-network-shutdown` passed.
 - The earlier #1510 UCRT failure was traced to the handshake event being enabled for legacy consumers. #1511 verifies the pre-start opt-in correction and preserves the original default event behavior.
 - No local MSYS2 checkout/build was available through the GitHub connection; all acceptance claims above are from hosted exact-head Windows CI. No fuzz, TSan, Servlet 6.1 TCK, clean-machine deployment or benchmark is claimed.
+
+## 2027-01-02 — Documentation-only verification reconciliation
+
+- Re-read `WORK_STATE.md`, `WORK_LOG.md` and `LAST_WORK_REPORT.md` after the source/test CI completed.
+- Recorded workflow #1511 / ID 53234232468 as the exact-head acceptance for source/test commit `6e7f49aea1963c818e550bfd593a62bf136ecbc2`.
+- Clarified that the subsequent branch movement is documentation-only and leaves the already-tested executable source tree unchanged. No additional test result is inferred from the documentation update.

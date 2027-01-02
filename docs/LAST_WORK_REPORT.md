@@ -19,7 +19,7 @@ The response owner still stops at `CLOSE_REQUIRED`; it does not invoke the exist
 
 The candidate design is: finish the response fence; generate and send TLS `close_notify` through the existing SEND owner; atomically half-close only the TCP send side after the logical SEND chain retires; continue the single RECEIVE path in discard-only mode; use `TCP_INFO_v0.BytesInFlight` as candidate ACK evidence; then full-close and retire all IOCP operations/results/callbacks. `SD_RECEIVE` is prohibited because Windows documents reset behavior when receive data is queued or arrives later. Peer EOF alone does not prove the response was received.
 
-No staged-close code was written: repository minimum Windows support is not declared, `SIO_TCP_INFO` fallback is undecided, and total/idle drain deadlines, byte cap, concurrent-drain budget and the behavior when ACK remains unconfirmed are product policy decisions. These are recorded in `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `REFERENCE_SOURCES.md` and `WORK_STATE.md`; upstream defaults were not copied.
+No staged-close code was written: both build scripts currently target the Windows 8 API surface (`_WIN32_WINNT=0x0602`), while direct `SIO_TCP_INFO` declarations require `NTDDI_WIN10_RS2` / Windows 10 1703+. The product must decide whether to raise the target or preserve it with a separately verified fallback; total/idle drain deadlines, byte cap, concurrent-drain budget and the behavior when ACK remains unconfirmed are also policy decisions. These are recorded in `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `REFERENCE_SOURCES.md` and `WORK_STATE.md`; upstream defaults were not copied.
 
 ## Current boundaries and verification limits
 

@@ -1981,3 +1981,10 @@ Limits retained:
 - Identified `TCP_INFO_v0.BytesInFlight` as a candidate ACK-evidence path after `shutdown(SD_SEND)`; documented the Windows 10 1703 / Server 2016 minimum support and the unresolved repository OS baseline. A peer EOF alone is insufficient because a client may half-close before it has received the response.
 - Documented the required connection-layer send-shutdown gate, no-`SD_RECEIVE` rule, receive-side discard, ACK polling, IOCP retirement, test matrix, and unresolved drain resource policy in `HTTP_RESPONSE_STATE.md`, `CONNECTION_OWNERSHIP.md`, `REFERENCE_SOURCES.md` and `WORK_STATE.md`.
 - No staged-close code was written because minimum Windows support/fallback and the total/idle deadlines, byte cap, concurrent-drain budget and unconfirmed-ACK fallback remain product decisions. NGINX/Tomcat defaults were not copied. Production listener admission remains disabled.
+
+
+## 2027-01-02 — Verify TCP_INFO against the repository's Windows API target
+
+- Both native build scripts pass `-D_WIN32_WINNT=0x0602`. Pinned MinGW-w64 `mstcpip.h` guards `SIO_TCP_INFO` and `TCP_INFO_v0` with `NTDDI_VERSION >= NTDDI_WIN10_RS2`; pinned `sdkddkver.h` maps the current pre-Windows-10 target to a lower `NTDDI_VERSION`. Direct use of these declarations therefore does not compile under the current target.
+- Investigated the older `GetPerTcpConnectionEStats` alternative. It requires extended statistics to be enabled by `SetPerTcpConnectionEStats`, which Microsoft restricts to Administrators-group callers; the IPv4/IPv6 APIs are separate. It is not an appropriate default for an ordinary Ckarta server process.
+- Updated the staged-close gate: explicitly decide whether to preserve the current Windows 8 API target or raise it to Windows 10 1703+, and define the fallback/UNCONFIRMED behavior before implementing ACK polling. No build target or runtime compatibility promise was changed.

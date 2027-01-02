@@ -6,7 +6,7 @@ Added deterministic managed TLS plaintext-event scheduling and WAIT_FAILED regre
 
 - Scenario 13 sends a complete TLS request before entering the managed wait; the owner drains the already-queued plaintext, parses headers/completion, and the event is nonsignalled after the ring drains.
 - Scenario 14 uses a one-shot CKARTA_TEST_BUILD hook exactly after NEED_INPUT and before WaitForSingleObject(). It sends two TLS plaintext fragments, waits until both have reached the transport ring, verifies the manual-reset event remains signalled, and checks that the next drain parses the request and resets the event.
-- Scenario 15 verifies authenticated peer close_notify wakes the owner with PEER_EOF and leaves the terminal event signalled.
+- Scenario 15 verifies peer TLS close_notify wakes the owner with PEER_EOF and leaves the terminal event signalled.
 - Scenario 16 verifies an abortive peer reset wakes the owner with TRANSPORT_ERROR and preserves a nonzero native transport error.
 - Scenario 17 replaces the borrowed HANDLE with a deliberately invalid HANDLE to exercise the real WAIT_FAILED path; it requires WAIT_ERROR and ERROR_INVALID_HANDLE in both the returned error and owner.last_wait_error.
 - The hook and fields are guarded by CKARTA_TEST_BUILD; no product API/ABI, timeout policy/default, body ceiling, or listener admission changed. No new executable or test target was added.
@@ -33,7 +33,7 @@ Updated CONNECTION_OWNERSHIP.md, EVENT_BACKEND.md, SECURITY_BASELINE.md, ERROR_S
 
 - Static review confirms the wait-window hook is compiled only under CKARTA_TEST_BUILD, is consumed once before the actual wait, and runs with no ingress/transport/connection/registry/coordinator lock held.
 - Static review confirms WAIT_FAILED is followed immediately by GetLastError() in production code and the test checks the preserved error.
-- Exact-head CI for this new source/test slice: PENDING until the workflow completes. No local MSYS2 UCRT64/CLANG64 compile or runtime test is claimed.
+- Exact-head source/test commit `7b1cb135349784b61a2cafba965d9d1084a11231` passed workflow #1527 / ID 53245202211. UCRT64/OpenJDK 21: environment verification, Debug build/test, Release build and clean all succeeded; managed-owner markers 1–17 are present. CLANG64 ASan/UBSan: all 25 instrumented native/JNI integration tests passed (`CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`). Updated `log/compile.log` and `log/sanitizer.log` from those exact job logs. This is hosted Windows CI, not a local MSYS2 run; leak detection disabled; TSan not run.
 - No fuzz campaign, TSan run, Servlet 6.1 TCK, clean-machine deployment or reproducible benchmark is claimed.
 
 ## Remaining work

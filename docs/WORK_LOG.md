@@ -1779,3 +1779,9 @@ Limits retained:
 - Bounded upstream review re-read pinned Nginx 1.30.4 TLS handshake/read-event and HTTP request-finalization paths plus Tomcat 11.0.25 HTTP processor/request completion and endpoint executor shutdown. These inform lifecycle/finalization checks only; no upstream event API/mechanism was copied. Microsoft Learn event-object, SetEvent, ResetEvent and WaitForSingleObject contracts were verified and added to REFERENCE_SOURCES. The current Nginx advisory index was also reviewed and its relevant/out-of-scope items are recorded with a dated boundary in SECURITY_BASELINE and CONNECTION_OWNERSHIP. No Java/JNI/JVM behavior changed; HotSpot review is not applicable.
 - New source/test exact-head CI status: PENDING until the workflow for the resulting commit completes. No local UCRT64/CLANG64 execution is claimed. Fuzzing, TSan, Servlet 6.1 TCK, clean-machine deployment and reproducible benchmark remain unverified.
 
+## 2027-01-02 — Verify managed TLS event-scheduling slice
+
+- Exact source/test commit `7b1cb135349784b61a2cafba965d9d1084a11231` passed exact-head GitHub Actions workflow #1527 / ID 53245202211. Both `ucrt64-openjdk-21` and `clang64-asan-ubsan` jobs completed successfully.
+- UCRT64 completed environment verification, Debug build/test, Release build and clean. The log contains all `CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_1_OK` through `_17_OK` markers, including the five new event/wait scenarios.
+- CLANG64 ASan/UBSan completed all 25 instrumented native/JNI integration tests and emitted `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. Leak detection is disabled; this is not TSan or full JVM instrumentation.
+- Replaced `log/compile.log` and `log/sanitizer.log` with the marker/toolchain output extracted from these exact completed hosted jobs. No local MSYS2 build or test is claimed. Fuzzing, TSan, Servlet TCK, deployment qualification and reproducible benchmark remain unverified.

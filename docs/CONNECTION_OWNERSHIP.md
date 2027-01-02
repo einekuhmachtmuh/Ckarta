@@ -183,3 +183,54 @@ This is still a component owner, not production request admission. It is not reg
 ### Caller-owned admission, timers and request budgets
 
 This component has no timer wheel, deadline state or aggregate body-byte quota. The production connection/event owner must impose a TLS-handshake deadline, a request-header deadline, a body-progress/idle deadline and an idle keep-alive deadline; expiration must stop further admission and enter the same abort/drain path while workers remain live. A bounded 64 KiB staging buffer limits only this component's per-connection plaintext staging. It does not limit the total Content-Length or cumulative decoded chunked body, total bytes accepted over a slow connection, TLS transport buffers, or aggregate server memory. Production request admission must apply a declared-length policy before accepting the body, count streamed/decoded bytes for chunked and Content-Length requests, enforce per-request and global connection/body budgets, and stop acknowledging BODY spans when a consumer applies backpressure. The owner exposes `next_request()` as a parser advance only; the caller must first complete the response and honor HTTP version plus `Connection: close`/keep-alive semantics before reusing the connection. None of these timer, quota, or reuse decisions is implemented by this component.
+
+## Production TLS/HTTP event owner — implementation plan
+
+This is the canonical design/acceptance plan for the next production protocol-owner slice. It is not an implementation claim. The current TLS/HTTP ingress remains a serialized component API with no deadline, body quota, global memory admission, or response-aware keep-alive owner.
+
+### Event and single-consumer contract
+
+- Keep exactly one protocol consumer per ingress instance. It alone calls next_event(), body acknowledgement, request advancement, and connection-local terminal transitions. Do not add a second HTTP parser consumer or call HTTP/JNI/Servlet code from IOCP completion callbacks.
+- The TLS transport exposes a borrowed manual-reset event. Its implementation sets the event while plaintext is queued or the transport is terminal, and resets it when the plaintext queue is empty. read_plaintext() and event state changes are synchronized by the transport lock.
+- The owner first drains next_event()/read_plaintext(). Only after NEED_INPUT may it wait on the transport event, and it must wait with no ingress/transport/connection/registry lock held. After any wake, it re-enters the normal drain path; a signalled event is not a count of completions or a guarantee that a complete HTTP event exists. The set-before-wait race is safe only if the manual-reset event remains signalled until the queue/terminal state is observed empty under the transport lock.
+- A wait failure is a native Win32 failure: capture GetLastError() immediately, preserve it in the server-side diagnostic, and take the terminal connection path. WAIT_TIMEOUT is a deadline outcome, not a transport error.
+- The owner must not reset the transport event itself. Only the transport lock owner maintains its queue/event invariant. The protocol owner must tolerate coalesced wakeups and repeatedly drain until NEED_INPUT.
+
+### Deadline state and clock
+
+Use one monotonic clock (GetTickCount64) and absolute deadlines; do not use wall-clock time or restart a deadline on every spurious wake. Compute the nearest active deadline and pass the remaining duration to a bounded Win32 wait. Use saturating deadline addition and subtraction-safe expiry checks.
+
+The protocol state must distinguish:
+1. TLS handshake deadline: starts when TLS transport start succeeds; ends only after handshake reaches OPEN.
+2. Request-header deadline: starts after handshake success; ends only when a complete, valid header block has passed TLS-authority validation. It is an absolute header acquisition bound, not a per-byte extension.
+3. Body total deadline: starts when a request with a body is admitted; ends at message completion.
+4. Body-progress/idle deadline: starts when body input is expected and is refreshed only by newly accepted decoded body bytes, not by socket activity, TLS records, chunk framing, or repeated acknowledgements.
+5. Keep-alive idle deadline: starts only after the prior response is fully drained and the connection is explicitly admitted to await another request. It must not overlap response writing or be inferred from next_request() alone.
+
+Each phase has exactly one active deadline owner. Transitioning phases cancels the prior phase deadline before arming the next. The actual durations, valid ranges, defaults, and whether the body-total deadline is configurable separately from body-idle are not yet approved: CORE_CONFIGURATION_CANDIDATES.md lists candidates, not a committed public configuration contract. Do not invent production defaults or silently hard-code upstream defaults.
+
+### Body and memory admission
+
+- Reject a declared Content-Length above the configured per-request body ceiling before exposing REQUEST_HEADERS. For chunked input, count decoded BODY octets cumulatively; do not count chunk-size lines, extensions, CRLF delimiters, or trailers as body bytes. Accept the exact limit and reject the first byte beyond it using overflow-safe subtraction. The public outcome is 413; the connection is not reusable after this rejection.
+- Increment decoded-byte accounting exactly once when a BODY span is first exposed. Do not increment again on retry, acknowledgement, or repeated API calls. Keep the span borrowed until acknowledgement; do not read/compact more plaintext while the borrow is outstanding.
+- Treat request-body size as a logical byte quota, not as a memory allocation size. Separately account the per-connection dynamic buffers and any future body FIFO/metadata allocations.
+- The current TLS plaintext ring and ingress staging allocation are each 64 KiB. The first implementation's global memory reservation must cover both capacities (128 KiB per fully initialized TLS/HTTP owner) before allocations become visible, roll back on partial initialization failure, and release only after transport destruction and staging free. If additional dynamic buffers are introduced, include them in the same accounting contract. Admission failure is a capacity/overload outcome, not HTTP 413.
+- The global budget must use an overflow-safe atomic reservation/release protocol, reject reservations that exceed the configured ceiling, and never release more than was reserved. A request/connection owner retains its reservation through all asynchronous callbacks and borrowed spans until final reclamation.
+
+### Backpressure, response completion, and reuse
+
+- A BODY span is the downstream backpressure boundary. Do not acknowledge it, advance the parser, or read more application plaintext until the downstream consumer has accepted the span. TLS completion callbacks may continue only within the existing bounded plaintext ring; when that ring fills, the transport stops posting another receive.
+- The supported parser version is HTTP/1.1. Preserve connection_close_required independently of framing. A request with Connection: close is never eligible for reuse. Otherwise, reuse is only eligible after the response owner reports the complete response drained and the connection owner confirms no terminal/error/timeout/cancellation state.
+- next_request() is a parser reset/advance operation, not proof that the response was sent or permission to reuse the socket. Start keep-alive idle timing only after response drain and explicit reuse admission. Do not parse pipelined bytes into a second application request before the response-ordering and request-identity contract permits it.
+- A single-connection timeout/cancellation must not call the existing process-wide network shutdown coordinator as though it were a per-connection operation: that coordinator drains the whole registered network stack. The per-connection terminal/retirement API and its interaction with coordinator registration are not yet implemented. Design that ownership transition before adding a timeout callback; never destroy an owner while the coordinator retains its pointer.
+
+### Required regressions before production admission
+
+- Manual-reset event: plaintext already queued before wait, completion between NEED_INPUT and wait, coalesced completions, event reset after final drain, peer close/failure wake, and WAIT_FAILED diagnostic path.
+- Deadline: no-progress handshake, incomplete header, absolute header deadline despite slow trickle, body total expiry, body idle expiry, idle refresh only on decoded-body progress, keep-alive expiry only after response drain, and deadline/cancellation races.
+- Quotas: Content-Length at/over limit, chunked cumulative decoded body at/over limit across fragmented spans, exact-limit acceptance, integer-boundary input, and no double-counting across acknowledgement/retry.
+- Memory: exact global reservation boundary, concurrent reservations racing at the ceiling, allocation-failure rollback, owner shutdown with outstanding callback/borrow, and exactly-once release.
+- Backpressure/reuse: held BODY borrow prevents further acknowledgement/read, pipelined bytes survive valid advancement, Connection: close blocks reuse, response-not-drained blocks advancement/reuse, and keep-alive starts only after response completion.
+- Every timeout, cancellation, and partial-initialization case must preserve native error context, release each reservation/lease exactly once, and leave the process coordinator's registration table free of dangling owner pointers.
+
+Production listener admission remains disabled until this owner, the per-connection retirement/coordinator handoff, response completion contract, and exact-head UCRT64 tests are complete.

@@ -46,15 +46,35 @@ The TLS transport loopback now exercises two sequential HTTP response byte block
 
 ## Remaining TLS response integration
 
-The next implementation slice must add a TLS-aware HTTP response writer without changing the plaintext adapter's contract:
+The TLS transport write/fence primitive is implemented and exact-head UCRT64/CLANG64 verified. The next slice is a request-bound response adapter; do not route TLS-owned connections through the plaintext `ck_net_http_output_t`.
 
-1. **Request-aware finalization.** A response coordinator must receive the request method and connection policy before serialization. It owns HEAD body suppression and the corresponding selected-representation length, status/framing validation, and the final decision whether the connection may be reused. The transport-independent response transaction remains responsible only for its current status, Content-Length and bounded-body invariants.
-2. **Response identity and buffer lifetime.** The adapter must bind the serialized response to the connection generation and request identity tuple. It retains immutable serialized bytes across WANT_READ/WANT_WRITE and releases the response owner only after the TLS write accepts the bytes and the matching fence locally drains, or after terminal cancellation is retired.
-3. **Pipeline release.** Call `ck_net_iocp_tls_http_ingress_response_drained()` only after the matching response fence is locally drained and the response outcome permits reuse. Only then may the owner advance to the preserved pipeline tail. A transport error or failed response must not release the next request.
-4. **Close and error policy.** `Connection: close`, request-side close intent, terminal TLS state and caller-denied reuse must converge on one close decision. Graceful server close must not close the socket until the final response ciphertext and TLS `close_notify` have completed locally; abortive transport failure remains terminal. The current 408/413 events are not wire responses. Choose explicitly whether each still-open TLS connection receives a serialized error response with close-after-drain or is closed without a response.
-5. **Failure and lifetime.** Partial WSASend continuation, synchronous post failure, TLS WANT_READ/WANT_WRITE, client close, process shutdown and response-owner unregister must preserve exactly-once retirement and the raw native error.
+### Required owner and identity contract
 
-Required integration acceptance remains a TLS loopback with two pipelined requests and two associated serialized responses in request order, proving the second request is not exposed before the first matching outbound fence drains. Add cancellation, close-after-response, response-error and request/connection identity cases. Inspect decrypted client-side bytes; parser events or local SEND completion alone do not prove peer-application processing.
+Use one caller-serialized response owner per managed TLS/HTTP ingress connection. It must not create a socket, a second completion handler, a second receive/send chain, a worker thread or a separate synchronization domain. The response owner retains a bounded serialized byte buffer and a snapshot of the request identity tuple (`request_id`, `owner_token`, `lifetime_token`) plus the transport connection generation. Bind only a RUNNING `ck_request_t` that the caller has constructed from the exact currently exposed ingress request; validate nonzero identity fields and exact connection-generation equality before preparing output. Retain the copied identity values, not the `ck_request_t *`.
+
+### Serialization and HTTP semantics
+
+- Accept only a FINISHED transport-independent `ck_http_response_t`. Copy its finalized status/body/framing into response-owner storage before starting TLS output; no later mutation of the source response may affect bytes in flight.
+- Converge close intent before serialization: request `connection_close_required` OR response `connection_close` forces a serialized `Connection: close` and prohibits pipeline reuse.
+- For HEAD, omit response body bytes but preserve the selected representation length as Content-Length. The response API's existing `content_length_set`/body-length semantics must be audited before implementation so the adapter does not infer a representation length from a body that was never generated.
+- Preserve the response transaction's existing 204/205/304 constraints. In particular, 204 has no Content-Length in the current serializer; 304 may carry an explicitly selected representation length but no body. Do not broaden status or arbitrary-header support in this slice.
+- The current response serializer emits only core-generated status/framing fields. Keep it that way; any later application header API needs its own RFC 9110 field-name/value validation and CR/LF injection tests.
+
+### Write, fence and pipeline transition
+
+The adapter drives `ck_net_iocp_tls_transport_write_plaintext()`. On WANT_READ/WANT_WRITE it keeps the exact immutable serialized buffer and waits on the separate write-progress event without holding locks. On CK_TLS_OK it records the returned fence and retains its response-owner storage until that exact fence reports locally drained. It then releases the exact fence and calls `ck_net_iocp_tls_http_ingress_response_drained()` exactly once with the computed reuse decision. No next request may be exposed before this transition. A failed write, fence query or terminal transport error must not advance the parser; abort/cancellation must first clear the transport's borrowed retry state and quiesce callbacks before the response buffer is reclaimed.
+
+### Graceful close prerequisite
+
+The current transport can exchange `close_notify` after peer close, but it has no explicit server-initiated graceful-close API. Before the adapter can complete Connection: close, add a distinct TLS transport close operation that sends local `close_notify`, drains its ciphertext through the same logical SEND accounting, and closes the SOCKET only after local completion. Do not treat abortive `transport_abort()` as graceful response completion. The close API's OpenSSL return semantics, WANT_READ/WANT_WRITE behavior, and shutdown-state transitions must be traced before coding.
+
+### Rejected-request policy
+
+For this implementation phase, managed 408 and 413 outcomes use **close-without-response**. A timeout already aborts the TLS transport before returning its event. A 413 is a terminal protocol event; the caller must run owner shutdown and close the connection. Do not attempt a second HTTP response after timeout/transport failure or after parser rejection. Wire tests must prove no later pipelined request is exposed and no synthetic 408/413 response is emitted.
+
+### Acceptance
+
+Use a TLS loopback with two pipelined requests and two request-identity-associated serialized responses. Verify exact client-decrypted bytes in request order and prove request two remains hidden until response one's matching fence drains and ingress `response_drained()` succeeds. Cover HEAD body suppression/Content-Length, 204/205/304 rules, request/response close-intent convergence, graceful close_notify drain, WANT retry cancellation, fence-wait cancellation, terminal SEND error, stale/wrong identity and 408/413 close-without-response. Existing pinned Nginx 1.30.4 TLS output/retry and request-finalization paths and Tomcat 11.0.25 output/finalization/next-request paths are already reviewed in `docs/REFERENCE_SOURCES.md`; reuse those findings rather than duplicating analysis.
 
 ## Current limits
 

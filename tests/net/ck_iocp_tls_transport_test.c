@@ -1712,9 +1712,9 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		static const char second_target[] = "/second";
 		static const unsigned char stable_body[] = { 'd', 'a', 't', 'a' };
 		static const char pipeline_request[] =
-				"POST /first HTTP/1.1\\r\\nHost: localhost:8443\\r\\n"
-				"Content-Length: 4\\r\\n\\r\\ndata"
-				"GET /second HTTP/1.1\\r\\nHost: localhost:8443\\r\\n\\r\\n";
+				"POST /first HTTP/1.1\r\nHost: localhost:8443\r\n"
+				"Content-Length: 4\r\n\r\ndata"
+				"GET /second HTTP/1.1\r\nHost: localhost:8443\r\n\r\n";
 		ck_request_t first_request;
 		ck_request_t early_request;
 		ck_request_t duplicate_request;
@@ -1841,7 +1841,7 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		assert(first_request.ingress_request_sequence == 1U);
 		assert(ck_net_iocp_tls_http_ingress_response_drained(
 				&ingress, 0) == 1);
-		printf("CKARTA_IOCP_TLS_HTTP_REQUEST_BINDING_OK\\n");
+		printf("CKARTA_IOCP_TLS_HTTP_REQUEST_BINDING_OK\n");
 		break;
 	}
 

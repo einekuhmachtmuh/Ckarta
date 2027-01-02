@@ -180,7 +180,8 @@ static void test_head_representation_length(void)
 	assert(strstr((const char *)output, "Content-Length: 123\r\n") != NULL);
 
 	/* If representation bytes were staged to determine their size, finalization
-	 * derives the length but does not suppress or discard the staged bytes. */
+	 * derives the length and exposes zero body length; the fixed staging array
+	 * remains private transaction storage and is not cleared. */
 	ck_http_response_init(&response);
 	assert(ck_http_response_write_body(&response, representation,
 			sizeof(representation) - 1U) == 0);

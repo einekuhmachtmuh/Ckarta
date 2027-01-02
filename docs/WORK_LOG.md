@@ -1896,3 +1896,8 @@ Limits retained:
 - Cleaned the request-bound adapter handoff so it invokes `ck_http_response_finish_head()` only after validating the current request method and consumes the finalizer's zero body length through `ck_http_response_body_length()`. The fixed staging array remains intact; no TLS response owner or wire-order proof is claimed.
 - Corrected the slice boundary in `WORK_STATE.md` to distinguish adapter-visible payload suppression from request-method validation, `ck_request_t` binding and TLS response delivery. Aligned the canonical `HTTP_RESPONSE_STATE.md` adapter requirement with the same contract.
 - Documentation only; the source/test implementation remains commit `69d4f576...`. Exact-head CI for that source commit remains pending at the time of this correction.
+## 2027-01-02 — Tighten HEAD test wording and source reference
+
+- Corrected the HEAD test comment: the selected representation bytes may remain in the fixed internal staging array, but after finalization the response's exposed body length is zero. This accurately distinguishes retained internal storage from adapter-visible response content.
+- Updated the current-gate source reference to the final HEAD semantics in source/test commit `69d4f576...`, expanded the recorded regression list for unknown-length omission/explicit zero/body-length suppression, and corrected the prior-workflow run number (ID 53275615621 is run #1555, not #1554).
+- Workflow #1558 / ID 53277074818 was still being checked at this point; its status is reported only from the exact Actions result. No local test result is claimed.

@@ -2,6 +2,7 @@
 #include "../jni/ck_request.h"
 
 #include <stdint.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -101,6 +102,113 @@ int ck_net_tls_http_memory_budget_destroy(
 	}
 	memset(budget, 0, sizeof(*budget));
 	return 0;
+}
+
+int ck_net_tls_http_drain_policy_validate(
+		const ck_net_tls_http_drain_policy_t *policy)
+{
+	if (policy == NULL || policy->total_timeout_ms == 0
+			|| policy->total_timeout_ms > (uint64_t)INT64_MAX
+			|| policy->idle_timeout_ms == 0
+			|| policy->idle_timeout_ms > policy->total_timeout_ms
+			|| policy->idle_timeout_ms > (uint64_t)INT64_MAX
+			|| policy->maximum_discard_bytes == 0
+			|| policy->maximum_discard_bytes > (uint64_t)INT64_MAX)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	return 0;
+}
+
+int ck_net_tls_http_drain_budget_init(
+		ck_net_tls_http_drain_budget_t *budget,
+		uint64_t maximum_active_drains)
+{
+	if (budget == NULL || budget->initialized
+			|| maximum_active_drains == 0
+			|| maximum_active_drains > (uint64_t)LONG_MAX)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	InterlockedExchange(&budget->active_drains, 0);
+	budget->maximum_active_drains = (LONG)maximum_active_drains;
+	budget->initialized = 1;
+	return 0;
+}
+
+int ck_net_tls_http_drain_budget_destroy(
+		ck_net_tls_http_drain_budget_t *budget)
+{
+	if (budget == NULL || !budget->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	if (InterlockedCompareExchange(&budget->active_drains, 0, 0) != 0)
+	{
+		return -ERROR_BUSY;
+	}
+	memset(budget, 0, sizeof(*budget));
+	return 0;
+}
+
+int ck_net_tls_http_drain_budget_reserve(
+		ck_net_tls_http_drain_budget_t *budget)
+{
+	LONG current;
+
+	if (budget == NULL || !budget->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	current = InterlockedCompareExchange(&budget->active_drains, 0, 0);
+	for (;;)
+	{
+		LONG observed;
+
+		if (current < 0)
+		{
+			return -ERROR_INVALID_DATA;
+		}
+		if (current >= budget->maximum_active_drains)
+		{
+			return -ERROR_NOT_ENOUGH_MEMORY;
+		}
+		observed = InterlockedCompareExchange(&budget->active_drains,
+				current + 1, current);
+		if (observed == current)
+		{
+			return 0;
+		}
+		current = observed;
+	}
+}
+
+int ck_net_tls_http_drain_budget_release(
+		ck_net_tls_http_drain_budget_t *budget)
+{
+	LONG current;
+
+	if (budget == NULL || !budget->initialized)
+	{
+		return -ERROR_INVALID_PARAMETER;
+	}
+	current = InterlockedCompareExchange(&budget->active_drains, 0, 0);
+	for (;;)
+	{
+		LONG observed;
+
+		if (current <= 0)
+		{
+			return -ERROR_INVALID_DATA;
+		}
+		observed = InterlockedCompareExchange(&budget->active_drains,
+				current - 1, current);
+		if (observed == current)
+		{
+			return 0;
+		}
+		current = observed;
+	}
 }
 
 uint64_t ck_net_tls_http_memory_budget_reserved(

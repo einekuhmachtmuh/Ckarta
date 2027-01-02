@@ -2374,8 +2374,54 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	printf("CKARTA_IOCP_TLS_HTTP_MANAGED_OWNER_%u_OK\n", scenario);
 }
 
+static void test_staged_drain_policy_and_budget(void)
+{
+	ck_net_tls_http_drain_policy_t policy;
+	ck_net_tls_http_drain_budget_t budget;
+
+	memset(&policy, 0, sizeof(policy));
+	memset(&budget, 0, sizeof(budget));
+	policy.total_timeout_ms = 30000U;
+	policy.idle_timeout_ms = 5000U;
+	policy.maximum_discard_bytes = 65536U;
+	assert(ck_net_tls_http_drain_policy_validate(&policy) == 0);
+	policy.idle_timeout_ms = policy.total_timeout_ms + 1U;
+	assert(ck_net_tls_http_drain_policy_validate(&policy)
+			== -ERROR_INVALID_PARAMETER);
+	policy.idle_timeout_ms = 5000U;
+	policy.maximum_discard_bytes = 0U;
+	assert(ck_net_tls_http_drain_policy_validate(&policy)
+			== -ERROR_INVALID_PARAMETER);
+	policy.maximum_discard_bytes = 65536U;
+	policy.total_timeout_ms = 0U;
+	assert(ck_net_tls_http_drain_policy_validate(&policy)
+			== -ERROR_INVALID_PARAMETER);
+	policy.total_timeout_ms = 30000U;
+	assert(ck_net_tls_http_drain_policy_validate(NULL)
+			== -ERROR_INVALID_PARAMETER);
+
+	assert(ck_net_tls_http_drain_budget_init(&budget, 0U)
+			== -ERROR_INVALID_PARAMETER);
+	assert(ck_net_tls_http_drain_budget_init(&budget, 2U) == 0);
+	assert(ck_net_tls_http_drain_budget_reserve(&budget) == 0);
+	assert(ck_net_tls_http_drain_budget_reserve(&budget) == 0);
+	assert(InterlockedCompareExchange(&budget.active_drains, 0, 0) == 2);
+	assert(ck_net_tls_http_drain_budget_reserve(&budget)
+			== -ERROR_NOT_ENOUGH_MEMORY);
+	assert(ck_net_tls_http_drain_budget_destroy(&budget) == -ERROR_BUSY);
+	assert(ck_net_tls_http_drain_budget_release(&budget) == 0);
+	assert(ck_net_tls_http_drain_budget_release(&budget) == 0);
+	assert(ck_net_tls_http_drain_budget_release(&budget)
+			== -ERROR_INVALID_DATA);
+	assert(ck_net_tls_http_drain_budget_reserve(&budget) == 0);
+	assert(ck_net_tls_http_drain_budget_release(&budget) == 0);
+	assert(ck_net_tls_http_drain_budget_destroy(&budget) == 0);
+	printf("CKARTA_TLS_HTTP_DRAIN_POLICY_BUDGET_OK\n");
+}
+
 int main(void)
 {
+	test_staged_drain_policy_and_budget();
 	run_tls_transport_loopback(TLS1_2_VERSION, "localhost", NULL,
 			AF_INET, 1U, 0, "LOCALHOST", "LOCALHOST:00008443",
 			"https://LOCALHOST:08443/path", "www.example.com");

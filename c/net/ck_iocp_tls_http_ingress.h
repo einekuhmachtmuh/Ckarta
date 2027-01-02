@@ -44,6 +44,20 @@ typedef struct ck_net_tls_http_memory_budget
 	int initialized;
 } ck_net_tls_http_memory_budget_t;
 
+typedef struct ck_net_tls_http_drain_policy
+{
+	uint64_t total_timeout_ms;
+	uint64_t idle_timeout_ms;
+	uint64_t maximum_discard_bytes;
+} ck_net_tls_http_drain_policy_t;
+
+typedef struct ck_net_tls_http_drain_budget
+{
+	volatile LONG active_drains;
+	LONG maximum_active_drains;
+	int initialized;
+} ck_net_tls_http_drain_budget_t;
+
 typedef enum ck_net_tls_http_ingress_event
 {
 	CK_NET_TLS_HTTP_EVENT_NEED_INPUT = 0,
@@ -151,6 +165,21 @@ int ck_net_tls_http_memory_budget_reserve(
 		ck_net_tls_http_memory_budget_t *budget, uint64_t bytes);
 int ck_net_tls_http_memory_budget_release(
 		ck_net_tls_http_memory_budget_t *budget, uint64_t bytes);
+
+/* Caller-owned immutable drain policy; no operational defaults are selected. */
+int ck_net_tls_http_drain_policy_validate(
+		const ck_net_tls_http_drain_policy_t *policy);
+
+/* Process-wide active-drain admission budget; storage is zeroed before init. */
+int ck_net_tls_http_drain_budget_init(
+		ck_net_tls_http_drain_budget_t *budget,
+		uint64_t maximum_active_drains);
+int ck_net_tls_http_drain_budget_destroy(
+		ck_net_tls_http_drain_budget_t *budget);
+int ck_net_tls_http_drain_budget_reserve(
+		ck_net_tls_http_drain_budget_t *budget);
+int ck_net_tls_http_drain_budget_release(
+		ck_net_tls_http_drain_budget_t *budget);
 
 int ck_net_iocp_tls_http_ingress_init_managed_from_consumer(
 		ck_net_iocp_tls_http_ingress_t *owner,

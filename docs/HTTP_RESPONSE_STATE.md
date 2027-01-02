@@ -172,7 +172,7 @@ The current NGINX advisories for request-body discard use-after-free (CVE-2026-1
 - Test peer EOF, reset/error, pending RECEIVE cancellation, duplicate/late completion and BUSY owner destruction until retirement.
 - Keep `CLOSE_REQUIRED` disconnected until raw discard, every bounded stop condition, admission fallback and retirement tests pass on exact-head hosted CI.
 
-Implementation order: (1) add immutable policy and process-wide active-drain budget types; (2) add the explicit drain state/wait path to the existing ingress/transport owner; (3) switch the existing RECEIVE callback to bounded raw discard after TLS alert completion and `SD_SEND`; (4) add the listed loopback/race tests; (5) only then connect response-owner `CLOSE_REQUIRED`. Production listener admission remains disabled until the later response/Servlet dispatch and startup gates also pass.
+Implementation order: (1) implemented `ck_net_tls_http_drain_policy_t`, its range validator, and the separate process-wide `ck_net_tls_http_drain_budget_t` Interlocked admission/release primitives; these are not yet attached to an ingress owner; (2) integrate the immutable policy/budget into managed ingress and add the explicit drain state/wait path; (3) switch the existing RECEIVE callback to bounded raw discard after TLS alert completion and `SD_SEND`; (4) add the listed loopback/race tests; (5) only then connect response-owner `CLOSE_REQUIRED`. Production listener admission remains disabled until the later response/Servlet dispatch and startup gates also pass.
 
 ### Rejected-request policy
 

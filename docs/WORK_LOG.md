@@ -1864,3 +1864,9 @@ Limits retained:
 - Workflow #1547 / ID 53271188270 completed successfully on exact source/test HEAD `ec9c8c8c3b76fad7524f45fe12687624b6dc8d7f`. The UCRT64/OpenJDK 21 job passed environment verification, Debug build/test, Release build, cleanup and post-job cleanup; its log includes `CKARTA_IOCP_TLS_TRANSPORT_GRACEFUL_CLOSE_NOTIFY_OK`. The CLANG64 ASan/UBSan job also passed; its log includes the same marker and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`. The regression therefore executed in both hosted Windows CI profiles.
 - Workflow #1546 / ID 53271054072 on first source commit `070fcc4...` also completed successfully in both jobs. #1547 is the exact verification for corrected source/test HEAD; #1546 is not substituted for it.
 - At this check, documentation commits #1548 / ID 53271733183 (`c7f13417...`) and #1549 / ID 53271774526 (`b5a97ab...`) remained in progress. They contain only canonical documentation updates. No local UCRT64/MSYS2 build/test was run or claimed; hosted CI is not described as a local run.
+
+
+## 2027-01-02 — Documentation CI status correction
+
+- Workflow #1548 / ID 53271733183 for documentation commit `c7f13417...` has since completed successfully. At this read, #1549 / ID 53271774526, #1550 / ID 53271816297, #1551 / ID 53271914459 and #1552 / ID 53271951708 were still in progress; they correspond to documentation-only commits and do not modify source/test code.
+- The exact source/test verification remains #1547 / ID 53271188270, already successful on `ec9c8c8...` in both hosted UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan jobs. No local UCRT64/MSYS2 build/test is claimed.

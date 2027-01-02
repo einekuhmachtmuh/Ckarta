@@ -27,7 +27,7 @@ Exact source/test HEAD `ec9c8c8c3b76fad7524f45fe12687624b6dc8d7f` passed hosted 
 - CLANG64 ASan/UBSan: the job succeeded; its log contains the same graceful-close marker and `CKARTA_CLANG64_ASAN_UBSAN_OK target=x86_64-w64-windows-gnu tests=25`.
 - Earlier workflow #1546 / ID 53271054072 on the first source commit `070fcc4...` also succeeded in both jobs. It is supplementary; #1547 verifies the corrected source/test HEAD.
 
-These are hosted Windows CI results. No local UCRT64/MSYS2 build or test was executed. The subsequent documentation commits triggered separate workflows #1548 (ID 53271733183) and #1549 (ID 53271774526), both still in progress at the last check. Do not infer that the latest documentation-only HEAD has passed CI until its own workflow finishes. Existing manual compile/sanitizer logs were not overwritten with unverified output.
+These are hosted Windows CI results. No local UCRT64/MSYS2 build or test was executed. Documentation-only workflow #1548 (ID 53271733183) on `c7f13417...` has completed successfully. At the latest status check, #1549 (ID 53271774526), #1550 (ID 53271816297), #1551 (ID 53271914459) and #1552 (ID 53271951708, docs HEAD `35bf90f...`) remained in progress. They do not change source/test code. The exact source/test commit is separately verified by successful workflow #1547. The final work-state/report update creates another documentation-only commit and will trigger its own workflow; the latest docs HEAD must not be reported as CI-passed until that run completes. Existing manual compile/sanitizer logs were not overwritten with unverified output.
 
 ## Semantic boundary
 

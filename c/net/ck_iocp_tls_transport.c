@@ -1117,6 +1117,21 @@ int ck_net_iocp_tls_transport_get_error(
 	return 0;
 }
 
+DWORD ck_net_iocp_tls_transport_last_error(
+		ck_net_iocp_tls_transport_t *transport)
+{
+	DWORD error;
+
+	if (transport == NULL || !transport->initialized)
+	{
+		return ERROR_INVALID_PARAMETER;
+	}
+	EnterCriticalSection(&transport->lock);
+	error = transport->last_error;
+	LeaveCriticalSection(&transport->lock);
+	return error;
+}
+
 int ck_net_iocp_tls_transport_graceful_close(
 		ck_net_iocp_tls_transport_t *transport)
 {

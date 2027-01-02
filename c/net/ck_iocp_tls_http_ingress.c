@@ -11,7 +11,7 @@ static uint64_t ck_net_tls_http_deadline_add(uint64_t now, uint64_t duration)
 	return duration > UINT64_MAX - now ? UINT64_MAX : now + duration;
 }
 
-static int ck_net_tls_http_memory_reserve(
+int ck_net_tls_http_memory_budget_reserve(
 		ck_net_tls_http_memory_budget_t *budget, uint64_t bytes)
 {
 	LONG64 current;
@@ -46,7 +46,7 @@ static int ck_net_tls_http_memory_reserve(
 	}
 }
 
-static int ck_net_tls_http_memory_release(
+int ck_net_tls_http_memory_budget_release(
 		ck_net_tls_http_memory_budget_t *budget, uint64_t bytes)
 {
 	LONG64 current;
@@ -142,7 +142,7 @@ int ck_net_iocp_tls_http_ingress_init_managed_from_consumer(
 		return -ERROR_INVALID_PARAMETER;
 	}
 
-	result = ck_net_tls_http_memory_reserve(budget,
+	result = ck_net_tls_http_memory_budget_reserve(budget,
 			CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES);
 	if (result != 0)
 	{
@@ -154,7 +154,7 @@ int ck_net_iocp_tls_http_ingress_init_managed_from_consumer(
 			owner, context_set, consumer);
 	if (!owner->initialized)
 	{
-		int release_result = ck_net_tls_http_memory_release(budget,
+		int release_result = ck_net_tls_http_memory_budget_release(budget,
 				CK_NET_TLS_HTTP_OWNER_MEMORY_RESERVATION_BYTES);
 		return result != 0 ? result : release_result;
 	}

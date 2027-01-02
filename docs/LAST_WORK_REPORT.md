@@ -2,27 +2,30 @@
 
 ## Scope and baseline
 
-Investigated and corrected the failing managed TLS request-sequence exhaustion regression on UCRT64-dev.
+Implemented the managed TLS HTTP ingress to `ck_request_t` provenance bridge on `UCRT64-dev`.
 
-Task-start HEAD: 514ba669db8903048a9cd58d7f9e56c702f5242a. Recursive tree: 292 entries, not truncated. Branch scan returned only UCRT64-dev; no PR targeted the branch. Current GitHub Actions workflow #1569 / ID 53287229923 failed in both UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan at tests/net/ck_iocp_tls_transport_test.c:1889. The jobs had compiled and reached scenario 19; this was a runtime test assertion, not a compiler/linker error.
+Task-start HEAD: `bd062637f19636176b2dcf807e27262e14a82bab`. The recursive tree contained 292 entries. No open PR targeted this branch. Baseline workflow #1565 / ID `53285259181` succeeded on that exact SHA; it is not evidence for this change.
 
-## Root cause and correction
+## Implementation
 
-The scenario 19 C string used double-escaped CRLF source (\\\\r\\\\n), which sends literal backslash/r/n characters rather than HTTP CRLF. Consequently the HTTP parser did not complete the request headers and never reached the UINT64_MAX sequence guard. The test also advanced the parser immediately after SSL_write(), without synchronizing on server-side TLS plaintext availability.
-
-Changed the fixture to valid C \\r\\n escapes and used the existing wait_for_managed_tls_plaintext() helper to wait for the full request length in the decrypted TLS ring before calling next_event_wait(). Corrected the success marker newline. No production source behavior or request identity contract changed.
+- Managed ingress issues a nonzero monotonic per-request sequence once after TLS authority validation and before first request exposure. It never resets across keep-alive parser reuse and fails closed at sequence exhaustion.
+- Added `ck_net_iocp_tls_http_ingress_bind_request()`. It obtains the parsed request internally and requires managed/started state, authority validation, exposed and complete request, response-pending state, no outstanding BODY borrow, an OPEN TLS transport and an exact active lease/handle/connection identity match.
+- The bridge initializes fresh caller-owned `ck_request_t` storage, captures connection generation and ingress sequence in C-only fields, copies bounded request metadata, leaves the request PENDING and retains no request/parser pointer. Duplicate binding is rejected until the next permitted parser advance.
+- Nonempty request-body storage must be application-owned and stable. The bridge rejects ranges overlapping reusable ingress staging.
+- Added `ck_request_t.ingress_request_sequence`; descriptor v2, Java metadata and JNI method arguments remain unchanged.
+- Extended managed loopback scenario 18 with POST body acknowledgement, binding precondition/negative tests for outstanding BODY borrow, pending BODY span and zero owner/lifetime tokens, duplicate rejection, same-parser-address pipeline reuse with distinct sequences and PENDING-state assertions. Added scenario 19 for sequence exhaustion. Both ingress-consuming test targets (`iocp-network-shutdown` and `iocp-tls-transport`) link real request/error code in the UCRT64 and CLANG64 sanitizer build scripts; no new executable was added.
 
 ## Documentation
 
-Updated HTTP_RESPONSE_STATE.md, BUILD_SYSTEM.md, WORK_STATE.md and appended WORK_LOG.md. DOCUMENT_MAP.md remains unchanged because canonical ownership/routing did not change.
+Updated `HTTP_RESPONSE_STATE.md`, `REQUEST_HANDOFF.md`, `CONNECTION_OWNERSHIP.md`, `JNI_ABI.md`, `BUILD_SYSTEM.md`, `REFERENCE_SOURCES.md`, `WORK_STATE.md` and appended `WORK_LOG.md`. `DOCUMENT_MAP.md` remains unchanged because canonical ownership and routing did not change.
 
 ## Verification and limits
 
-- Source-level diagnosis: verified against the exact failing test source, ingress header-complete/authority/sequence event path and complete workflow #1569 job logs.
-- Corrected source/doc commit: exact-head UCRT64/OpenJDK 21 and CLANG64 ASan/UBSan: PENDING.
-- Local MSYS2/UCRT64 build/test: NOT RUN; the GitHub connector does not expose a local checkout or shell.
-- Existing repository log/compile.log and log/sanitizer.log were read as historical/manual evidence but do not verify this correction. log/debug.log is absent. No log was modified with unobserved output.
+- Post-commit source/diff readback and cross-document consistency: PENDING.
+- Exact-head UCRT64/OpenJDK 21 build/test and CLANG64 ASan/UBSan: PENDING.
+- Local MSYS2/UCRT64 test: NOT RUN. GitHub connector access does not expose the user's local working tree or shell.
+- No CI/sanitizer log was modified using unobserved output. Baseline workflow #1565 does not verify this slice.
 
-## Next implementation slice
+## Next slice
 
-After the corrected exact-head CI passes, continue the already-planned caller-serialized request-bound TLS HTTP response owner in HTTP_RESPONSE_STATE.md and WORK_STATE.md: bind a RUNNING request by identity tuple, connection generation and ingress sequence; serialize into bounded immutable owner storage; drive WANT retries; retain storage through the matching outbound fence; release that exact fence; then call managed response_drained() exactly once. Keep production listener admission disabled and retain the unresolved RFC 9112 staged TCP close/read-drain gate.
+Implement the caller-serialized request-bound TLS HTTP response owner using the new binding identity. Preserve request/owner/lifetime tuple, connection generation and ingress sequence through serialization, WANT retries and the matching outbound fence; call managed `response_drained()` exactly once only after local fence drain. Production request registration, Servlet dispatch and the RFC 9112 staged TCP close/read-drain decision remain separate gates. Production listener admission remains disabled.

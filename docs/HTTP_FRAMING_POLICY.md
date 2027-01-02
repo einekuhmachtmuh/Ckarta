@@ -30,7 +30,7 @@ These components do not own SOCKET, OVERLAPPED, IOCP or a network reader. The st
 
 ## 4. Content-Length
 
-The parser accepts only non-empty ASCII decimal digits and checks uint64 overflow. Empty values, empty list elements, trailing commas, signs, non-digits, overflow and unequal duplicate/list values are rejected. Repeated or comma-separated values that are all identical are normalized to one value, as RFC 9112 permits.
+The parser accepts only non-empty ASCII decimal digits and checks uint64 overflow before each multiply/add. The maximum representable value (18446744073709551615) is syntactically valid; the next integer is rejected as malformed framing rather than wrapped. Empty values, empty list elements, trailing commas, signs, non-digits, overflow and unequal duplicate/list values are rejected. Repeated or comma-separated values that are all identical are normalized to one value, as RFC 9112 permits. The managed ingress applies its separately configured body ceiling after parsing: a syntactically valid uint64 value above that ceiling produces a 413 event before request headers/body are exposed, while an unrepresentable decimal value produces 400.
 
 ## 5. Transfer-Encoding and chunked
 

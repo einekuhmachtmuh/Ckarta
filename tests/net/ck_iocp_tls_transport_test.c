@@ -1869,12 +1869,14 @@ static void run_managed_tls_http_owner(unsigned scenario)
 	case MANAGED_REQUEST_SEQUENCE_EXHAUSTION:
 	{
 		static const char sequence_request[] =
-				"GET /sequence HTTP/1.1\\r\\nHost: localhost:8443\\r\\n\\r\\n";
+				"GET /sequence HTTP/1.1\r\nHost: localhost:8443\r\n\r\n";
 
 		ingress.request_sequence = UINT64_MAX;
 		assert(SSL_write(client_ssl, sequence_request,
 				(int)(sizeof(sequence_request) - 1U))
 				== (int)(sizeof(sequence_request) - 1U));
+		wait_for_managed_tls_plaintext(&ingress,
+					sizeof(sequence_request) - 1U);
 		observed_event = CK_NET_TLS_HTTP_EVENT_NEED_INPUT;
 		request = NULL;
 		body_data = NULL;
@@ -1891,7 +1893,7 @@ static void run_managed_tls_http_owner(unsigned scenario)
 		assert(ingress.closing && ingress.protocol_failed);
 		assert(!ingress.request_exposed && !ingress.request_bound);
 		assert(request == NULL && body_data == NULL && body_length == 0U);
-		printf("CKARTA_IOCP_TLS_HTTP_REQUEST_SEQUENCE_EXHAUSTION_OK\\n");
+		printf("CKARTA_IOCP_TLS_HTTP_REQUEST_SEQUENCE_EXHAUSTION_OK\n");
 		break;
 	}
 

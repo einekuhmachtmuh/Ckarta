@@ -22,6 +22,7 @@ typedef struct ck_http_response
 	uint64_t content_length;
 	int content_length_set;
 	int connection_close;
+	int head_response;
 	unsigned char body[CK_HTTP_RESPONSE_BODY_BUFFER_BYTES];
 	size_t body_length;
 } ck_http_response_t;

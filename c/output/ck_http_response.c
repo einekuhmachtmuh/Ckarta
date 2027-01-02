@@ -92,6 +92,7 @@ int ck_http_response_reset(ck_http_response_t *response)
 	response->content_length = 0;
 	response->content_length_set = 0;
 	response->connection_close = 0;
+	response->head_response = 0;
 	response->body_length = 0;
 	return 0;
 }
@@ -179,6 +180,8 @@ int ck_http_response_finish_head(ck_http_response_t *response)
 			|| (response->status == 204U && response->content_length_set)
 			|| (response->status == 205U && response->content_length_set
 					&& response->content_length != 0U)
+			|| response->body_length > sizeof(response->body)
+			|| response->head_response != 0
 			|| (response->content_length_set
 					&& response->content_length > SIZE_MAX)
 			|| (response->status != 204U && response->status != 205U
@@ -197,12 +200,15 @@ int ck_http_response_finish_head(ck_http_response_t *response)
 		response->content_length_set = 1;
 	}
 	else if (response->status != 204U && response->status != 304U
-			&& !response->content_length_set)
+			&& !response->content_length_set && response->body_length != 0U)
 	{
 		response->content_length = (uint64_t)response->body_length;
 		response->content_length_set = 1;
 	}
 
+	/* HEAD sends representation metadata, never the staged representation. */
+	response->head_response = 1;
+	response->body_length = 0;
 	response->state = CK_HTTP_RESPONSE_FINISHED;
 	return 0;
 }
@@ -220,7 +226,8 @@ int ck_http_response_serialize_headers_with_close(
 
 	if (response == NULL || output == NULL || output_length == NULL
 			|| capacity == 0 || response->state != CK_HTTP_RESPONSE_FINISHED
-			|| (force_connection_close != 0 && force_connection_close != 1))
+			|| (force_connection_close != 0 && force_connection_close != 1)
+			|| (response->head_response != 0 && response->head_response != 1))
 	{
 		return -1;
 	}
@@ -233,7 +240,8 @@ int ck_http_response_serialize_headers_with_close(
 	}
 	connection_close = response->connection_close || force_connection_close;
 	if (response->status == 204U
-			|| (response->status == 304U && !response->content_length_set))
+			|| (response->status == 304U && !response->content_length_set)
+			|| (response->head_response && !response->content_length_set))
 	{
 		length = snprintf((char *)output, capacity,
 				"HTTP/1.1 %03u \r\n%s\r\n",

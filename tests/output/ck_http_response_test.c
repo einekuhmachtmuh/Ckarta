@@ -186,14 +186,31 @@ static void test_head_representation_length(void)
 			sizeof(representation) - 1U) == 0);
 	assert(ck_http_response_finish_head(&response) == 0);
 	assert(response.content_length == sizeof(representation) - 1U);
-	assert(ck_http_response_body_length(&response)
-			== sizeof(representation) - 1U);
+	assert(response.head_response == 1);
+	assert(ck_http_response_body_length(&response) == 0U);
 
 	ck_http_response_init(&response);
 	assert(ck_http_response_set_content_length(&response, 4U) == 0);
 	assert(ck_http_response_write_body(&response, representation, 3U) == 0);
 	assert(ck_http_response_finish_head(&response) == -2);
 	assert(ck_http_response_state(&response) == CK_HTTP_RESPONSE_FAILED);
+	/* Unknown representation length is not equivalent to known length zero. */
+	ck_http_response_init(&response);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish_head(&response) == 0);
+	assert(ck_http_response_body_length(&response) == 0U);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Content-Length:") == NULL);
+
+	/* An explicit zero represents a known-empty selected representation. */
+	ck_http_response_init(&response);
+	assert(ck_http_response_set_content_length(&response, 0U) == 0);
+	assert(ck_http_response_commit(&response) == 0);
+	assert(ck_http_response_finish_head(&response) == 0);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Content-Length: 0\r\n") != NULL);
 }
 
 static void test_head_status_specific_lengths(void)
@@ -253,6 +270,9 @@ static void test_force_connection_close_override(void)
 	assert(ck_http_response_commit(&response) == 0);
 	assert(ck_http_response_finish(&response) == 0);
 	assert(response.connection_close == 0);
+	assert(ck_http_response_serialize_headers(&response,
+			output, sizeof(output), &output_length) == 0);
+	assert(strstr((const char *)output, "Content-Length: 0\r\n") != NULL);
 	assert(ck_http_response_serialize_headers_with_close(&response, 1,
 			output, sizeof(output), &output_length) == 0);
 	assert(strstr((const char *)output, "Connection: close\r\n") != NULL);
